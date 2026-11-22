@@ -56,11 +56,13 @@ def stack_folder(script):
 
 
 def clean_env():
-    """The environment without git's own variables, which would point git at another repository."""
-    return {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
+    """The environment without git's own variables, which would point git at another repository, and without the
+    machine's and the user's git settings, so that only a test's own settings reach git."""
+    env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
+    return dict(env, GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")
 
 
-def fakes(tmp_path, arn=OURS):
+def fakes(tmp_path, arn=OURS, on_identity=""):
     """A fake `aws` and `sam` in tmp_path/bin; returns the environment that puts them first and the log's path. At a
     terminal, the fake `sam` also notes in tmp_path/echo.log whether the terminal echoes what is typed."""
     bin_dir = tmp_path / "bin"
@@ -69,7 +71,7 @@ def fakes(tmp_path, arn=OURS):
     echo_log = tmp_path / "echo.log"
     echoes = (f"if [ -t 0 ]; then if stty -a | tr ' ' '\\n' | grep -qx echo; then echo on; else echo off; fi"
               f" >> '{echo_log}'; fi\n")
-    for name, answer in [("aws", f'case "$1" in sts) echo "{arn}";; esac\n'), ("sam", echoes)]:
+    for name, answer in [("aws", f'case "$1" in sts) {on_identity}echo "{arn}";; esac\n'), ("sam", echoes)]:
         fake = bin_dir / name
         fake.write_text("#!/bin/sh\n"
                         f"printf '%s\\t' {name} \"$(pwd -P)\" \"$@\" >> '{log}'; echo >> '{log}'\n" + answer)
@@ -90,10 +92,11 @@ def read_calls(log):
     return calls
 
 
-def run_deploy(tmp_path, *arguments, arn=OURS, typed=ADDRESS + "\n", cwd=None, script=None):
-    """The script as the owner runs it, from a committed copy's root unless told otherwise, the address on stdin."""
+def run_deploy(tmp_path, *arguments, arn=OURS, typed=ADDRESS + "\n", cwd=None, script=None, on_identity=""):
+    """The script as the owner runs it, from a committed copy's root unless told otherwise, the address on stdin.
+    `on_identity` is shell the fake `aws` runs at the identity check, before the prompt."""
     script = script or checkout(tmp_path / "repo")
-    env, log = fakes(tmp_path, arn)
+    env, log = fakes(tmp_path, arn, on_identity)
     done = subprocess.run(["sh", str(script), *arguments], env=env, input=typed, capture_output=True, text=True,
                           cwd=cwd or script.parent.parent, timeout=60)
     return done, read_calls(log)
@@ -156,6 +159,42 @@ def test_changes_no_commit_holds_deploy_nothing(tmp_path, change):
     done, calls = run_deploy(tmp_path, "DISABLED", script=script)
     assert refused(done) and "git status --porcelain" in done.stderr
     assert calls == []
+
+
+def test_a_change_made_while_the_prompt_waits_deploys_nothing(tmp_path):
+    """The prompt waits on a person: a file changed meanwhile (here at the identity check, just before it) stops the
+    deploy before the build."""
+    script = checkout(tmp_path / "repo")
+    done, calls = run_deploy(tmp_path, "DISABLED", script=script,
+                             on_identity=f"echo changed >> '{script.parent.parent / 'README.md'}'; ")
+    assert refused(done) and "git status --porcelain" in done.stderr
+    assert [call for _, call in calls] == [IDENTITY]
+
+
+def test_a_new_file_counts_whatever_git_is_set_to_show(tmp_path):
+    """git status hides new files when status.showUntrackedFiles is no: the check counts them all the same."""
+    script = checkout(tmp_path / "repo")
+    root = script.parent.parent
+    subprocess.run([*GIT, "config", "status.showUntrackedFiles", "no"], cwd=root, check=True, env=clean_env())
+    (root / "new.txt").write_text("new\n")
+    done, calls = run_deploy(tmp_path, "DISABLED", script=script)
+    assert refused(done)
+    assert calls == []
+
+
+@pytest.mark.parametrize("dirty", ["the script's", "the starting folder's"])
+def test_the_tree_checked_is_the_scripts_own(tmp_path, dirty):
+    """Started from inside another checkout, the script checks its own: its own changes stop it, the other's do not."""
+    script = checkout(tmp_path / "repo")
+    other = checkout(tmp_path / "other").parent.parent
+    ((script.parent.parent if dirty == "the script's" else other) / "README.md").write_text("changed\n")
+    done, calls = run_deploy(tmp_path, "DISABLED", script=script, cwd=other)
+    if dirty == "the script's":
+        assert refused(done)
+        assert calls == []
+    else:
+        assert done.returncode == 0, done.stderr
+        assert [call for _, call in calls] == [IDENTITY, BUILD, deploy("DISABLED")]
 
 
 def test_an_ignored_file_is_not_a_change(tmp_path):

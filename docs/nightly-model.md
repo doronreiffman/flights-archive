@@ -13,7 +13,7 @@ Today the model is built by hand. `sh scripts/sync.sh` copies the archive to the
 - **One function, once a night.** A Lambda function (code that AWS runs on request and bills by the millisecond: the first runs' log lines, 2026-11-22, show 85,200.62 ms billed as 85,201 ms) copies the archive to its own temporary disk, runs the same `model.build.build()` the Mac runs, and uploads the five tables to a bucket of its own.
 - **Copy the archive, do not read it in place.** The build lists folders on a local disk, so with a local copy it runs unchanged. Reading S3 directly would mean editing `src/model/`, which is frozen under `record-v1`, and adding a DuckDB extension that is not in the package. With a copy, no frozen file changes.
 - **Start from an empty disk every night, for now.** Nothing is kept between nights, so nothing can drift. Today that build takes 48 s on this Mac, and 65 to 133 s in a small Linux container on it. Staging alone grows by about 2 s for every day of history; the whole from-scratch build grew about 4 s a day on this Mac's figures (48 s now, about 261 s at the gate). The copy from S3 comes on top and was not measured. When a night passes 300 s and staging is its largest step, the staged work moves to S3 (designed below).
-- **Size.** 3,008 MB of memory, a 10,240 MB temporary disk, the 900 s maximum timeout, arm64 processors. The build runs as on the Mac: DuckDB held to 1 GB, 2 threads.
+- **Size.** 3,008 MB of memory, a 10,240 MB temporary disk, a 900 s timeout, arm64 processors. The build runs as on the Mac: DuckDB held to 1 GB, 2 threads.
 - **It will outgrow Lambda, and the log will say when.** On this Mac's figures the 15-minute limit arrives between the record's gate (mid-January 2027) and the middle of 2027, depending on how fast a Lambda really is and how long the copy takes (not measured). The 10 GB disk fills at about eleven times today's archive, late May 2027. Each night logs its seconds, its peak memory and its peak disk use beside those limits.
 - **A reader never sees half a model.** Each night's tables go under a folder of their own. One small pointer file, written last, names the newest complete night. S3 replaces a single object in one step, so a reader gets the old night or the new one.
 - **A stack of its own**, `flights-archive-model`. It can read `raw/` and `receipts/` in the archive bucket and do nothing else there. Deploying it never puts a change on the collector's stack.
@@ -130,7 +130,7 @@ The stage is each day's per-board work, kept as Parquet so that the next build s
 | Monthly cost today / gate / one year, list price | $0.24 / $0.96 / does not fit | $0.20 / $0.80 / $2.54 | not priced |
 | The same, if Lambda's free allowance covers the run time | $0.06 / $0.22 / does not fit | $0.08 / $0.30 / $1.43 | not priced |
 
-The times leave out the copy from S3, which was not measured. The costs assume run lengths, because a Lambda's speed is not known: 150 s today and 600 s at the gate for (a); 100 s and 400 s for (b); the full 900 s at one year. The sums are under "Cost".
+The times leave out the copy from S3, which was not measured. The costs assume run lengths, because a Lambda's speed was not known when they were set (the first two runs, 2026-11-22, took 111.8 and 84.9 s in all, by their summary lines): 150 s today and 600 s at the gate for (a); 100 s and 400 s for (b); the full 900 s at one year. The sums are under "Cost".
 
 Why (a) first. It keeps nothing, so there is nothing to go stale and nothing to prove beyond the build itself. It is the least code. On the Mac's figures it has room through the gate.
 
@@ -156,7 +156,7 @@ Why not (c), EFS (a network file system a Lambda can mount, which lasts between 
 |---|---|---|
 | Memory | 3,008 MB | The build's footprint is 1.2 to 1.3 GB at a 1 GB DuckDB limit. Lambda gives processor time in proportion to memory, "the equivalent of one vCPU" at 1,769 MB (AWS's memory page), so 3,008 MB is 1.7 processors for 2 threads. The 2 GiB container finished every build, but its whole-history time varied four-fold. |
 | Temporary disk (`/tmp`) | 10,240 MB, the maximum (AWS's quotas page: "Between 512 MB and 10,240 MB") | The smallest, 512 MB, is already too small. The largest size costs about a cent a month at most, and a full disk fails the night. |
-| Timeout | 900 s, the maximum (this region's quota list: "Function timeout 900", read 2026-11-22) | A lower one would only cap the cost of a hung run, which is under 4 cents at the maximum. |
+| Timeout | 900 s (this region's quota list: "Function timeout 900.0", read 2026-11-22; AWS's quotas page gives more, see [Sources](#sources)) | A lower one would only cap the cost of a hung run, which is under 4 cents at 900 s. |
 | Processors | arm64 | 20% cheaper a second than x86-64 ($0.0000140001 against $0.0000175 a GB-second). The build was run and compared on Linux arm64 here. |
 | `memory_limit` | `1GB` | The build's default, and the limit every comparison so far ran at. |
 | `threads` | `2` | The default. On the Mac, 2 threads were faster than 8 on the 4-times archive ([lighter-build.md](lighter-build.md)). |
@@ -164,7 +164,7 @@ Why not (c), EFS (a network file system a Lambda can mount, which lasts between 
 | Retries | none, on the schedule and on the function | A build that failed will fail again the same way. The next night is the retry. |
 | Runtime updates | "Function update" | AWS then moves the function to a newer Python runtime only when the function is deployed ("Update to the most recent and secure runtime version when you update your function", AWS's page on runtime updates). A runtime change then always falls on a deploy, which is followed by the comparison under "The frozen record". |
 
-If AWS refuses 3,008 MB. "New AWS accounts have reduced concurrency and memory quotas" (AWS's Lambda quotas page). This account is from October 2026 and its quota is not known. If the deploy is refused, use 2,048 MB and 1 thread: 1.16 processors' worth, and the container's one-thread build took 109 s.
+If AWS refuses 3,008 MB. "New AWS accounts have reduced concurrency and memory quotas" (AWS's Lambda quotas page). This account is from October 2026 and its quota was not known; the first deploy, 2026-11-22, was accepted at 3,008 MB. Had it been refused, use 2,048 MB and 1 thread: 1.16 processors' worth, and the container's one-thread build took 109 s.
 
 If arm64 turns out slow. The x86-64 package exists (21.6 MB). Switching is one line in the template and one in the layer. The plan tries it once if the first arm64 run takes more than three times this Mac's 48 s.
 
@@ -301,7 +301,7 @@ Why one path is enough here. A missed night loses nothing: the archive is untouc
 
 - The layer is one folder with one requirements file, `duckdb==1.5.6`, built by SAM for `python3.13` and `arm64` (measured above: it builds on this Mac without Docker). The folder sits outside `src/`, beside the model's template: anything inside `src/` also lands in the collector's package (its `CodeUri` is `src/`). A test holds its version equal to the one in `requirements-dev.txt`, which is what the Mac and CI install.
 - The function's `CodeUri` is `src/`, as the collector's is, so it imports `model` exactly as the Mac does. Its own code is a new package beside `model/`. It gets the pinned `boto3` from `src/requirements.txt`, as the collector does.
-- Size: the layer is 55 MB unzipped and `src/` with `boto3` 28 MB (the collector's last local build), against a limit of 250 MB for a function with its layers (AWS's quotas page: "The maximum size of the contents of a deployment package, including layers and custom runtimes. (unzipped)"). Deployed 2026-11-22: function 17,056,306 bytes and layer 19,454,088 bytes, zipped, as Lambda reports them.
+- Size: the layer is 55 MB unzipped and `src/` with `boto3` 28 MB (the collector's last local build), against a limit of 250 MB for a function with its layers (AWS's quotas page: "The maximum size of the contents of a deployment package, including layers and custom runtimes. (unzipped)"). Deployed 2026-11-22: function 17,056,306 bytes and layer 19,454,088 bytes, zipped (`aws lambda get-function-configuration`, its `CodeSize` and the layer's).
 - The same layer serves q23, whose site build reads the tables with DuckDB. The site's code also converts times with Python's `zoneinfo` (`ZoneInfo("Asia/Jerusalem")`, `src/timeline/words.py`), which needs time-zone data that the model's build does not (DuckDB's connection converts with its own built-in `icu`). Whether the Python 3.13 Lambda image carries that data is not known; q23 may need the `tzdata` package in its layer.
 
 What the collector deploys. `src/requirements.txt` holds only `boto3` (DuckDB is in `requirements-dev.txt`), and that does not change: a test asserts it. The collector's template does not change. One side effect: the collector's `CodeUri` is also `src/`, so its package gains the new package's few files at its next deploy, unused, as it already carries `model/` and `timeline/` (its last local build, 2 November). The collector's code fingerprint covers `src/collector/` only and does not move. The function must not import from `collector/`, so that a need of the model's never becomes an edit to the collector.
@@ -418,7 +418,7 @@ Prices are AWS's public price list for il-central-1, files of 18 and 19 November
 - The schedule: free (the first 14 million scheduled invocations). Logs: a few KB a night at $0.50 a GB.
 - healthchecks.io: $0.
 
-Run lengths are assumed, because a Lambda was not measured: 150 s today and 600 s at the gate from scratch, 900 s at one year.
+Run lengths are assumed, because a Lambda had not been measured when this was written (the first two runs, 2026-11-22, took 111.8 and 84.9 s): 150 s today and 600 s at the gate from scratch, 900 s at one year.
 
 | | today | the gate | one year |
 |---|---|---|---|
@@ -501,7 +501,7 @@ My calls, 2026-11-19: all six as recommended. The questions as they were put:
 
 AWS's figures above, read 2026-11-22:
 
-- Quotas page, https://docs.aws.amazon.com/lambda/latest/dg/gettingstarted-limits.html: memory "128 MB to 10,240 MB"; `/tmp` "Between 512 MB and 10,240 MB, in 1-MB increments"; the 250 MB unzipped package limit, layers included. A read of the live page the same day reported its timeout row as 1,800 seconds (UNVERIFIED: an indexed copy of the page and this region's quota list both give 900 s).
+- Quotas page, https://docs.aws.amazon.com/lambda/latest/dg/gettingstarted-limits.html: memory "128 MB to 10,240 MB"; `/tmp` "Between 512 MB and 10,240 MB, in 1-MB increments"; the 250 MB unzipped package limit, layers included. Its timeout row, as two separate reads of the live page gave it on 2026-11-22: "1,800 seconds (30 minutes)". An older copy of the same page, and this region's quota list below, give 900 seconds. Which limit applies to this function in this region is not settled (UNVERIFIED); the function is set to 900 s, and nothing here needs more.
 - This region's quota list, `aws service-quotas list-aws-default-service-quotas --service-code lambda --region il-central-1`: "Function timeout 900.0", "Deployment package size (unzipped) 250.0 Megabytes".
 - Memory page, https://docs.aws.amazon.com/lambda/latest/dg/configuration-memory.html: "At 1,769 MB, a function has the equivalent of one vCPU".
 - EFS page, https://docs.aws.amazon.com/lambda/latest/dg/configuration-filesystem-efs.html: "A function connects to a file system over the local network in a VPC."
@@ -510,7 +510,7 @@ AWS's figures above, read 2026-11-22:
 
 ## Unverified
 
-- How a real Lambda counts memory. On the first two runs (2026-11-22) its `REPORT` line gave 2,071 and 2,211 MB used, the function's own peak (`ru_maxrss`) 1,118 and 1,126 MB; why the two differ is not known, and the 2,400 MB rule reads the function's figure. Its speed, copy and disk are measured from that day; a week of them goes under "Sizing".
+- How a real Lambda counts memory. On the first two runs (2026-11-22) its `REPORT` line gave 2,071 and 2,211 MB used, the function's own peak (`ru_maxrss`) 1,118 and 1,126 MB; why the two differ is not known, and the 2,400 MB rule reads the function's figure. If AWS's figure is the one held to the 3,008 MB size (not checked), then at the first runs' ratio, about 1.9, the function's 2,400 MB would be about 4,500 MB by AWS's count: the rule would warn only after a night had already run out of memory (which alerts). The first week's summaries are read beside AWS's figure for that reason. Its speed, copy and disk are measured from that day; a week of them goes under "Sizing".
 - Whether the account is inside any free allowance, and how much of Lambda's the collector uses.
 - Growth past 8 times today's archive, and the built code at 4 and 8 times: those rows are the prototype's, on synthetic archives.
 - Why the container's whole-history time varied from 20.9 to 88.5 s.

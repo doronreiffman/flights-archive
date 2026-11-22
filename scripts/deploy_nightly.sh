@@ -4,7 +4,8 @@
 #   sh scripts/deploy_nightly.sh ENABLED    # the schedule switched on
 # The state is always given: with a default, a redeploy that left it out would switch a live schedule off unasked.
 # This writes to AWS: run it only on the owner's go, in a terminal window of its own, since it needs a real terminal
-# to turn echo off and to ask for confirmation. It deploys only from a clean tree, what a commit holds. It asks for
+# to turn echo off and to ask for confirmation. It deploys only from a clean tree: no changed, staged or new file
+# (what git ignores does not count). It asks for
 # the healthchecks.io ping address, reads it with echo off and never prints it; sam deploy then asks for
 # confirmation before it applies the change set. Nothing is deployed unless every check passes.
 #
@@ -31,16 +32,21 @@ if ! grep -qsxF "stack_name = \"$STACK\"" "$FOLDER/samconfig.toml"; then
   echo "$FOLDER/samconfig.toml has no line stack_name = \"$STACK\"; nothing deployed" >&2
   exit 1
 fi
-# Only what a commit holds is deployed: a changed, staged or new file stops it. What git ignores does not, sam
-# build's own folder, model-stack/.aws-sam, among it.
-if ! changes=$(git -C "$ROOT" status --porcelain); then
-  echo "$ROOT is not a git checkout that git can read; nothing deployed" >&2
-  exit 1
-fi
-if [ -n "$changes" ]; then
-  echo "the tree has changes no commit holds (git status --porcelain lists them); nothing deployed" >&2
-  exit 1
-fi
+# A changed, staged or new file in this repository stops the deploy, whatever git's status.showUntrackedFiles says.
+# What git ignores does not: sam build's own folder, model-stack/.aws-sam, is ignored, but so would be a file inside
+# src/ that a .gitignore pattern matches, and sam packages all of src/. Checked before the identity check, and again
+# just before the build, since the prompt below waits on a person and the tree could change meanwhile.
+clean_tree() {
+  if ! changes=$(git -C "$ROOT" status --porcelain --untracked-files=normal); then
+    echo "$ROOT is not a git checkout that git can read; nothing deployed" >&2
+    exit 1
+  fi
+  if [ -n "$changes" ]; then
+    echo "the tree has changes no commit holds (git status --porcelain lists them); nothing deployed" >&2
+    exit 1
+  fi
+}
+clean_tree
 who=$(aws sts get-caller-identity --profile "$PROFILE" --query Arn --output text)
 if [ "$who" != "$EXPECTED" ]; then
   echo "profile $PROFILE is $who, not $EXPECTED (account 137953273942); nothing deployed" >&2
@@ -66,6 +72,7 @@ case "$url" in
   *) echo "the address is not an https address on hc-ping.com with a path; nothing deployed" >&2; exit 1 ;;
 esac
 
+clean_tree  # again: the tree may have changed while the prompt waited
 cd "$FOLDER"
 sam build --template-file template.yaml --build-dir .aws-sam/build
 sam deploy --template-file .aws-sam/build/template.yaml --stack-name "$STACK" --profile "$PROFILE" --region "$REGION" \

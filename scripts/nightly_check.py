@@ -181,7 +181,7 @@ def compare(models: Bucket, raw: Path, receipts: Path, work: Path) -> int:
     print(f"newest board {read['raw']['newest_key']}")
     print(f"inputs: {read['receipts']['objects']:,} receipts, {read['raw']['objects']:,} board files: digests equal")
     print(f"model fingerprint {found}: this checkout's equals the Lambda's")
-    ran = manifest["code"]  # the fingerprint holds the model's code and DuckDB; Python and the processor are apart
+    ran = manifest["code"]  # the fingerprint covers the model's code and DuckDB, not Python or the processor
     print(f"lambda: Python {ran['python']}, {ran['machine']}; "
           f"mac: Python {platform.python_version()}, {platform.machine()}")
     for table, a, b in zip(TABLES, _rows(lambda_model), _rows(mac_model)):
