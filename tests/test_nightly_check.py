@@ -10,6 +10,7 @@ from __future__ import annotations
 import hashlib
 import importlib.util
 import json
+import platform
 import shutil
 from pathlib import Path
 from types import SimpleNamespace
@@ -109,6 +110,8 @@ def test_the_same_boards_compare_identical(check, models, data, tmp_path, capsys
         f"newest board {raw['newest_key']}",
         f"inputs: {receipts['objects']:,} receipts, {raw['objects']:,} board files: digests equal",
         f"model fingerprint {fingerprint()}: this checkout's equals the Lambda's",
+        f"lambda: Python {manifest['code']['python']}, {manifest['code']['machine']}; "
+        f"mac: Python {platform.python_version()}, {platform.machine()}",
         *rows,
         check.IDENTICAL,
     ]
@@ -146,9 +149,9 @@ def test_one_changed_value_is_a_difference(check, models, data, tmp_path, capsys
     assert code == 1, out + err
     lines = out.splitlines()
     assert lines[0] == f"build {BUILD}, read from {POINTER} in {MODEL_BUCKET}" and check.IDENTICAL not in lines
-    assert [line.split(":")[0] for line in lines[5:10]] == list(TABLES)  # each table's rows, both sides
+    assert [line.split(":")[0] for line in lines[6:11]] == list(TABLES)  # each table's rows, both sides
     # the rows both ways (compare_tables), then load() (compare_load); progress.json is the same on both sides
-    assert lines[10:] == ["flights: 1 row only in lambda", "flights: 1 row only in mac", "load(): flights differ"]
+    assert lines[11:] == ["flights: 1 row only in lambda", "flights: 1 row only in mac", "load(): flights differ"]
 
 
 def test_a_progress_difference_is_a_difference(check, models, data, tmp_path, capsys, monkeypatch):
@@ -165,7 +168,19 @@ def test_a_progress_difference_is_a_difference(check, models, data, tmp_path, ca
     code, out, err = run_main(check, capsys, models, data, work)
     assert code == 1, out + err
     assert calls == [(work / "lambda", work / "mac", work / "record", ("lambda", "mac"))]
-    assert out.splitlines()[10:] == ["progress.json differs"] and check.IDENTICAL not in out
+    assert out.splitlines()[11:] == ["progress.json differs"] and check.IDENTICAL not in out
+
+
+def test_each_sides_python_and_machine_are_printed(check, models, data, tmp_path, capsys):
+    """The comparison is rerun after a change of Python or processor: its output names both, the Lambda's from its
+    manifest, this machine's from Python itself. A manifest that names others than this machine's is still compared."""
+    manifest = pointer(models)
+    manifest["code"].update(python="3.13.0", machine="aarch64-elsewhere")
+    set_pointer(models, manifest)
+    code, out, err = run_main(check, capsys, models, data, tmp_path / "work")
+    assert code == 0, out + err
+    assert out.splitlines()[5] == (f"lambda: Python 3.13.0, aarch64-elsewhere; "
+                                   f"mac: Python {platform.python_version()}, {platform.machine()}")
 
 
 def test_inputs_whose_digest_differs_are_refused(check, models, data, tmp_path, capsys):

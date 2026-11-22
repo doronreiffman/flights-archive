@@ -990,7 +990,12 @@ COLLECTOR_MUTATIONS = {
     "deploy: stack not named": (DEPLOY_NIGHTLY, ' --stack-name "$STACK"', ""),
     "deploy: build folder not named": (DEPLOY_NIGHTLY, " --build-dir .aws-sam/build", ""),
     "deploy: run where it was started": (DEPLOY_NIGHTLY, 'cd "$FOLDER"\n', ""),
-    "deploy: any argument accepted": (DEPLOY_NIGHTLY, '  *) echo "the only argument taken is DISABLED (the default) or ENABLED; nothing deployed" >&2; exit 1 ;;', "  *) state=${1:-DISABLED} ;;"),
+    "deploy: any argument accepted": (DEPLOY_NIGHTLY, '  *) echo "give the schedule\'s state, DISABLED or ENABLED, and nothing else; nothing deployed" >&2; exit 1 ;;', "  *) state=${1:-DISABLED} ;;"),
+    "deploy: no argument taken as DISABLED": (DEPLOY_NIGHTLY, "  1:DISABLED | 1:ENABLED) state=$1 ;;", "  0: | 1:DISABLED | 1:ENABLED) state=${1:-DISABLED} ;;"),
+    "deploy: changes no commit holds accepted": (DEPLOY_NIGHTLY, 'if [ -n "$changes" ]; then', "if false; then"),
+    "deploy: a tree git cannot read accepted": (DEPLOY_NIGHTLY, 'if ! changes=$(git -C "$ROOT" status --porcelain); then', 'if ! changes=$(git -C "$ROOT" status --porcelain 2>/dev/null || true); then'),
+    "deploy: ignored files counted as changes": (DEPLOY_NIGHTLY, "status --porcelain); then", "status --porcelain --ignored); then"),
+    "deploy: the starting folder's tree checked": (DEPLOY_NIGHTLY, 'git -C "$ROOT" status', "git status"),
     "deploy: the stack name check removed": (DEPLOY_NIGHTLY, 'if ! grep -qsxF "stack_name = \\"$STACK\\"" "$FOLDER/samconfig.toml"; then', "if false; then"),
     "deploy: any address accepted": (DEPLOY_NIGHTLY, "  https://hc-ping.com/?*) ;;", "  *) ;;"),
     "deploy: a bare address accepted": (DEPLOY_NIGHTLY, "  https://hc-ping.com/?*) ;;", "  https://hc-ping.com/*) ;;"),
@@ -1010,6 +1015,8 @@ COLLECTOR_MUTATIONS = {
     "nightly check: exit 0 on a difference": (NIGHTLY_CHECK, "    return 1 if lines else 0\n", "    return 0\n"),
     "nightly check: a work folder inside the archive accepted": (NIGHTLY_CHECK, "        if work.resolve().is_relative_to(archive):\n", "        if False:\n"),
     "nightly check: identity not checked": (NIGHTLY_CHECK, "    if arn != IDENTITY:\n", "    if False:\n"),
+    "nightly check: the Lambda's Python and processor read from this machine": (NIGHTLY_CHECK, """    print(f"lambda: Python {ran['python']}, {ran['machine']}; \"""", """    print(f"lambda: Python {platform.python_version()}, {platform.machine()}; \""""),
+    "nightly check: this machine's Python and processor read from the manifest": (NIGHTLY_CHECK, """          f"mac: Python {platform.python_version()}, {platform.machine()}")""", """          f"mac: Python {ran['python']}, {ran['machine']}")"""),
 }
 
 MUTATIONS = {name: (MODEL, old, new) for name, (old, new) in MODEL_MUTATIONS.items()} | COLLECTOR_MUTATIONS

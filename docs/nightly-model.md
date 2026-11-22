@@ -258,7 +258,7 @@ Two ways a deploy could reach the collector, both closed by the deploy script:
 - `samconfig.toml` names `flights-archive` as the default stack. A bare `sam deploy` of the model's template from the repository root would aim the model's resources at the collector's stack.
 - `sam build` writes to `.aws-sam/build` by default, and the collector's documented deploy is a bare `sam build` and `sam deploy` that use that folder. A model built there, followed by a bare `sam deploy`, would send the model's template to the collector's stack.
 
-So the model's template lives in a folder of its own, beside a `samconfig.toml` of its own that names `flights-archive-model`: a `sam` command typed in that folder aims at the model's stack, and its build folder is that folder's own `.aws-sam/`, never the collector's. And the model is built and deployed only by a script, as the site is uploaded only by `scripts/publish.sh`. It checks the AWS identity first, as `scripts/sync.sh` does. It names the template, the build folder and the stack `flights-archive-model` on every `sam` call. It refuses any other stack name. A test with a fake `sam` holds it to that. A `sam build` typed at the repository root with the model's template named is the one path left open: it would still use the root `.aws-sam/`. The deploy steps say to use the script.
+So the model's template lives in a folder of its own, beside a `samconfig.toml` of its own that names `flights-archive-model`: a `sam` command typed in that folder aims at the model's stack, and its build folder is that folder's own `.aws-sam/`, never the collector's. And the model is built and deployed only by a script, as the site is uploaded only by `scripts/publish.sh`. It checks the AWS identity first, as `scripts/sync.sh` does. It names the template, the build folder and the stack `flights-archive-model` on every `sam` call. It refuses any other stack name. Since 2026-11-22, after the first deploy, it also takes the schedule's state only as given (`DISABLED` or `ENABLED`, no default) and deploys only from a clean committed tree. A test with a fake `sam` holds it to that. A `sam build` typed at the repository root with the model's template named is the one path left open: it would still use the root `.aws-sam/`. The deploy steps say to use the script.
 
 Permissions (IAM, the rules for what a function may call). The function's role gets exactly:
 
@@ -341,7 +341,7 @@ After the first run in AWS, a local script (it cannot run in CI: the archive is 
 2. after `sh scripts/sync.sh`, lays out the same boards from `data/`: every receipt and board up to the manifest's newest keys. It computes the two listing digests. If they are not the manifest's, it stops: the inputs differ;
 3. checks that this checkout's `model.stage.fingerprint()` is the manifest's;
 4. builds that copy with `model.build` into a scratch folder, on a new stage;
-5. runs the four checks, the Mac's model against the Lambda's, and prints them as `tagged_check.py` does. Exit 0 only when identical.
+5. runs the four checks, the Mac's model against the Lambda's, and prints them as `tagged_check.py` does, with each side's Python version and processor. Exit 0 only when identical.
 
 Its output is recorded in this document with its date and command before the schedule is switched on. It is run again after any change of DuckDB version, Python version or processor architecture, and once more after the stage moves to S3.
 
@@ -401,7 +401,7 @@ CI lints the new template with the other two. That checks its shape, not its siz
 The owner runs the deploy script at the terminal, as with `scripts/publish.sh`: the coding agent's tooling refuses to run a production deploy even after the owner's go.
 
 1. The owner creates the healthchecks.io check (period 1 day, grace 1 hour) and keeps its address out of the repository.
-2. The deploy script, from a clean committed tree, with `ScheduleState` left `DISABLED`. The change set must show only new resources in a new stack. A refusal of 3,008 MB shows here. Afterwards the collector's stack shows no change, and its next receipt arrives on time.
+2. The deploy script, from a clean committed tree, with the schedule `DISABLED`. The change set must show only new resources in a new stack. A refusal of 3,008 MB shows here. Afterwards the collector's stack shows no change, and its next receipt arrives on time.
 3. One run by hand. Read the summary: seconds for each step, peak memory, peak disk. This is the first measurement in a Lambda and it settles the open figures.
 4. The comparison script. Its result goes into this document.
 5. The drill event: healthchecks.io shows a failure and the email arrives.

@@ -1,10 +1,12 @@
 #!/bin/sh
 # Build and deploy the nightly model build's stack, flights-archive-model (docs/nightly-model.md, section 5):
-#   sh scripts/deploy_nightly.sh            # the schedule left DISABLED
+#   sh scripts/deploy_nightly.sh DISABLED   # the schedule switched off
 #   sh scripts/deploy_nightly.sh ENABLED    # the schedule switched on
-# This writes to AWS: run it only on the owner's go, in a terminal window, not through the coding agent's ! prefix.
-# It asks for the healthchecks.io ping address, reads it with echo off and never prints it; sam deploy then asks
-# for confirmation before it applies the change set. Nothing is deployed unless every check passes.
+# The state is always given: with a default, a redeploy that left it out would switch a live schedule off unasked.
+# This writes to AWS: run it only on the owner's go, in a terminal window of its own, since it needs a real terminal
+# to turn echo off and to ask for confirmation. It deploys only from a clean tree, what a commit holds. It asks for
+# the healthchecks.io ping address, reads it with echo off and never prints it; sam deploy then asks for
+# confirmation before it applies the change set. Nothing is deployed unless every check passes.
 #
 # The collector's stack is two bare commands away: the root samconfig.toml names flights-archive, and the root
 # .aws-sam/build is the collector's build folder. So this script works in model-stack/ only, names the template and
@@ -20,13 +22,23 @@ ARCHIVE_BUCKET=flights-archive-archivebucket-onpwo5ns74tw
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 FOLDER=$ROOT/model-stack
 
-# One argument at most, DISABLED (the default) or ENABLED: anything else, a stack name included, is refused.
+# One argument, DISABLED or ENABLED: none, or anything else, a stack name included, is refused.
 case "$#:${1:-}" in
-  0: | 1:DISABLED | 1:ENABLED) state=${1:-DISABLED} ;;
-  *) echo "the only argument taken is DISABLED (the default) or ENABLED; nothing deployed" >&2; exit 1 ;;
+  1:DISABLED | 1:ENABLED) state=$1 ;;
+  *) echo "give the schedule's state, DISABLED or ENABLED, and nothing else; nothing deployed" >&2; exit 1 ;;
 esac
 if ! grep -qsxF "stack_name = \"$STACK\"" "$FOLDER/samconfig.toml"; then
   echo "$FOLDER/samconfig.toml has no line stack_name = \"$STACK\"; nothing deployed" >&2
+  exit 1
+fi
+# Only what a commit holds is deployed: a changed, staged or new file stops it. What git ignores does not, sam
+# build's own folder, model-stack/.aws-sam, among it.
+if ! changes=$(git -C "$ROOT" status --porcelain); then
+  echo "$ROOT is not a git checkout that git can read; nothing deployed" >&2
+  exit 1
+fi
+if [ -n "$changes" ]; then
+  echo "the tree has changes no commit holds (git status --porcelain lists them); nothing deployed" >&2
   exit 1
 fi
 who=$(aws sts get-caller-identity --profile "$PROFILE" --query Arn --output text)

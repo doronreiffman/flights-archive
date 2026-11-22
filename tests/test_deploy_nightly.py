@@ -15,7 +15,9 @@ import pytest
 
 ROOT = Path(__file__).parent.parent
 SCRIPT = ROOT / "scripts" / "deploy_nightly.sh"
-MODEL_STACK = (ROOT / "model-stack").resolve()
+SAMCONFIG = (ROOT / "model-stack" / "samconfig.toml").read_text()
+GIT = ["git", "-c", "user.name=test", "-c", "user.email=test@example.invalid", "-c", "commit.gpgsign=false",
+       "-c", "core.hooksPath=/dev/null", "-c", "init.defaultBranch=main"]
 OURS = "arn:aws:iam::137953273942:user/doron-admin"
 ADDRESS = "https://hc-ping.com/abc"
 PROMPT = "healthchecks.io ping address for the model check:"
@@ -29,6 +31,33 @@ def deploy(state):
             "--confirm-changeset", "--parameter-overrides",
             "ArchiveBucketName=flights-archive-archivebucket-onpwo5ns74tw", f"HealthcheckUrl={ADDRESS}",
             f"ScheduleState={state}"]
+
+
+def checkout(root, samconfig=SAMCONFIG, committed=True):
+    """A copy at `root` of what the script reads (itself, model-stack/samconfig.toml) with a tracked README.md and a
+    .gitignore that ignores ignored/, committed unless not `committed`, when it is no git checkout at all. The script
+    deploys only from a clean tree, and this repository's own tree is not clean while the mutation check edits a
+    file, so every test runs the script from a copy. Returns the copied script."""
+    (root / "scripts").mkdir(parents=True)
+    (root / "model-stack").mkdir()
+    script = root / "scripts" / "deploy_nightly.sh"
+    shutil.copy(SCRIPT, script)
+    (root / "model-stack" / "samconfig.toml").write_text(samconfig)
+    (root / "README.md").write_text("a tracked file\n")
+    (root / ".gitignore").write_text("ignored/\n")
+    if committed:
+        for step in (["init", "-q"], ["add", "-A"], ["commit", "-q", "-m", "copy"]):
+            subprocess.run([*GIT, *step], cwd=root, check=True, env=clean_env(), capture_output=True)
+    return script
+
+
+def stack_folder(script):
+    return (script.parent.parent / "model-stack").resolve()
+
+
+def clean_env():
+    """The environment without git's own variables, which would point git at another repository."""
+    return {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
 
 
 def fakes(tmp_path, arn=OURS):
@@ -45,7 +74,9 @@ def fakes(tmp_path, arn=OURS):
         fake.write_text("#!/bin/sh\n"
                         f"printf '%s\\t' {name} \"$(pwd -P)\" \"$@\" >> '{log}'; echo >> '{log}'\n" + answer)
         fake.chmod(fake.stat().st_mode | stat.S_IEXEC)
-    return dict(os.environ, PATH=f"{bin_dir}{os.pathsep}{os.environ['PATH']}"), log
+    # git looks no higher than tmp_path, so a copy left uncommitted is no checkout wherever tmp_path is
+    return dict(clean_env(), PATH=f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
+                GIT_CEILING_DIRECTORIES=str(tmp_path)), log
 
 
 def read_calls(log):
@@ -59,80 +90,117 @@ def read_calls(log):
     return calls
 
 
-def run_deploy(tmp_path, *arguments, arn=OURS, typed=ADDRESS + "\n", cwd=ROOT, script=SCRIPT):
-    """The script as the owner runs it, from the repository root unless told otherwise, the address on stdin."""
+def run_deploy(tmp_path, *arguments, arn=OURS, typed=ADDRESS + "\n", cwd=None, script=None):
+    """The script as the owner runs it, from a committed copy's root unless told otherwise, the address on stdin."""
+    script = script or checkout(tmp_path / "repo")
     env, log = fakes(tmp_path, arn)
     done = subprocess.run(["sh", str(script), *arguments], env=env, input=typed, capture_output=True, text=True,
-                          cwd=cwd, timeout=60)
+                          cwd=cwd or script.parent.parent, timeout=60)
     return done, read_calls(log)
 
 
-def test_checks_then_builds_then_deploys(tmp_path):
-    done, calls = run_deploy(tmp_path)
+def refused(done):
+    return done.returncode == 1 and done.stderr.rstrip().endswith("nothing deployed")
+
+
+@pytest.mark.parametrize("state", ["DISABLED", "ENABLED"])
+def test_checks_then_builds_then_deploys(tmp_path, state):
+    done, calls = run_deploy(tmp_path, state)
     assert done.returncode == 0, done.stderr
-    assert [call for _, call in calls] == [IDENTITY, BUILD, deploy("DISABLED")]
-    assert [folder for folder, call in calls if call[0] == "sam"] == [MODEL_STACK, MODEL_STACK]
+    assert [call for _, call in calls] == [IDENTITY, BUILD, deploy(state)]
+    assert [folder for folder, call in calls if call[0] == "sam"] == [(tmp_path / "repo" / "model-stack").resolve()] * 2
     assert PROMPT in done.stderr
 
 
-def test_enabled_reaches_the_schedule_state(tmp_path):
-    done, calls = run_deploy(tmp_path, "ENABLED")
-    assert done.returncode == 0, done.stderr
-    assert [call for _, call in calls] == [IDENTITY, BUILD, deploy("ENABLED")]
+def test_no_argument_deploys_nothing(tmp_path):
+    """The state is always given: with a default, a redeploy that left it out would switch a live schedule off."""
+    done, calls = run_deploy(tmp_path)
+    assert refused(done) and "DISABLED or ENABLED" in done.stderr
+    assert calls == []
 
 
 def test_another_account_deploys_nothing(tmp_path):
-    done, calls = run_deploy(tmp_path, arn="arn:aws:iam::999999999999:user/someone")
-    assert done.returncode == 1 and done.stderr.rstrip().endswith("nothing deployed")
+    done, calls = run_deploy(tmp_path, "DISABLED", arn="arn:aws:iam::999999999999:user/someone")
+    assert refused(done)
     assert [call for _, call in calls] == [IDENTITY]
 
 
-@pytest.mark.parametrize("arguments", [["enabled"], ["--stack-name", "flights-archive"], ["ENABLED", "extra"]])
+@pytest.mark.parametrize("arguments", [["enabled"], ["--stack-name", "flights-archive"], ["ENABLED", "extra"], [""]])
 def test_an_unknown_argument_deploys_nothing(tmp_path, arguments):
     done, calls = run_deploy(tmp_path, *arguments)
-    assert done.returncode == 1 and done.stderr.rstrip().endswith("nothing deployed")
+    assert refused(done)
     assert calls == []
 
 
 def test_a_samconfig_naming_another_stack_deploys_nothing(tmp_path):
     """The folder's samconfig.toml is what a sam command typed there follows: one aimed at the collector's stack is
     refused before anything runs, wherever the script's copy sits."""
-    repo = tmp_path / "repo"
-    (repo / "scripts").mkdir(parents=True)
-    (repo / "model-stack").mkdir()
-    shutil.copy(SCRIPT, repo / "scripts" / "deploy_nightly.sh")
-    (repo / "model-stack" / "samconfig.toml").write_text(
-        (ROOT / "model-stack" / "samconfig.toml").read_text().replace(
-            'stack_name = "flights-archive-model"', 'stack_name = "flights-archive"'))
-    done, calls = run_deploy(tmp_path, script=repo / "scripts" / "deploy_nightly.sh")
-    assert done.returncode == 1 and done.stderr.rstrip().endswith("nothing deployed")
+    script = checkout(tmp_path / "repo", samconfig=SAMCONFIG.replace('stack_name = "flights-archive-model"',
+                                                                     'stack_name = "flights-archive"'))
+    done, calls = run_deploy(tmp_path, "DISABLED", script=script)
+    assert refused(done) and "samconfig.toml" in done.stderr
+    assert calls == []
+
+
+@pytest.mark.parametrize("change", ["a changed file", "a staged file", "a new file"])
+def test_changes_no_commit_holds_deploy_nothing(tmp_path, change):
+    """Only what a commit holds is deployed: changed, staged or new files stop it before any AWS call."""
+    script = checkout(tmp_path / "repo")
+    root = script.parent.parent
+    if change == "a changed file":
+        (root / "README.md").write_text("changed\n")
+    else:
+        (root / "new.txt").write_text("new\n")
+        if change == "a staged file":
+            subprocess.run([*GIT, "add", "new.txt"], cwd=root, check=True, env=clean_env())
+    done, calls = run_deploy(tmp_path, "DISABLED", script=script)
+    assert refused(done) and "git status --porcelain" in done.stderr
+    assert calls == []
+
+
+def test_an_ignored_file_is_not_a_change(tmp_path):
+    """sam build's own folder, model-stack/.aws-sam, is ignored by git: what git ignores does not stop a deploy."""
+    script = checkout(tmp_path / "repo")
+    (script.parent.parent / "ignored").mkdir()
+    (script.parent.parent / "ignored" / "file").write_text("ignored\n")
+    done, calls = run_deploy(tmp_path, "DISABLED", script=script)
+    assert done.returncode == 0, done.stderr
+    assert [call for _, call in calls] == [IDENTITY, BUILD, deploy("DISABLED")]
+
+
+def test_outside_a_git_checkout_deploys_nothing(tmp_path):
+    script = checkout(tmp_path / "repo", committed=False)
+    done, calls = run_deploy(tmp_path, "DISABLED", script=script)
+    assert refused(done) and "not a git checkout" in done.stderr
     assert calls == []
 
 
 @pytest.mark.parametrize("typed", ["\n", "", "https://healthchecks.io/projects/x\n", "https://hc-ping.com/\n"],
                          ids=["an empty line", "no line at all", "the project's page", "the bare address"])
 def test_a_wrong_address_deploys_nothing(tmp_path, typed):
-    done, calls = run_deploy(tmp_path, typed=typed)
-    assert done.returncode == 1 and done.stderr.rstrip().endswith("nothing deployed")
+    done, calls = run_deploy(tmp_path, "DISABLED", typed=typed)
+    assert refused(done)
     assert [call for _, call in calls] == [IDENTITY]
     if typed.strip():
         assert typed.strip() not in done.stdout + done.stderr
 
 
 def test_the_address_is_never_printed(tmp_path):
-    done, calls = run_deploy(tmp_path)
+    done, calls = run_deploy(tmp_path, "DISABLED")
     assert done.returncode == 0, done.stderr
     assert ADDRESS not in done.stdout and ADDRESS not in done.stderr
     assert "hc-ping.com/abc" not in done.stdout + done.stderr
 
 
 def test_it_runs_from_anywhere(tmp_path):
+    """From a folder outside any checkout: the script works in its own repository, wherever it is started."""
     elsewhere = tmp_path / "elsewhere"
     elsewhere.mkdir()
-    done, calls = run_deploy(tmp_path, cwd=elsewhere)
+    script = checkout(tmp_path / "repo")
+    done, calls = run_deploy(tmp_path, "DISABLED", cwd=elsewhere, script=script)
     assert done.returncode == 0, done.stderr
     assert [(folder, call[:2]) for folder, call in calls if call[0] == "sam"] == [
-        (MODEL_STACK, ["sam", "build"]), (MODEL_STACK, ["sam", "deploy"])]
+        (stack_folder(script), ["sam", "build"]), (stack_folder(script), ["sam", "deploy"])]
 
 
 # At a terminal. The tests above give the address on a pipe, where nothing is ever echoed; at the owner's terminal the
@@ -172,12 +240,13 @@ def drained(fd):
 
 
 def run_at_a_terminal(tmp_path, interrupt=False):
+    script = checkout(tmp_path / "repo")
     env, log = fakes(tmp_path)
     terminal, script_end = os.openpty()
     try:
         assert echo_on(script_end)  # a new terminal echoes: without the script's stty, the address would show
-        with subprocess.Popen(["sh", str(SCRIPT)], stdin=script_end, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                              env=env, cwd=ROOT) as process:
+        with subprocess.Popen(["sh", str(script), "DISABLED"], stdin=script_end, stdout=subprocess.PIPE,
+                              stderr=subprocess.PIPE, env=env, cwd=script.parent.parent) as process:
             try:
                 wait_for(process.stderr, PROMPT)
                 if interrupt:
