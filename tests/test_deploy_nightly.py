@@ -147,7 +147,7 @@ def test_a_samconfig_naming_another_stack_deploys_nothing(tmp_path):
 
 @pytest.mark.parametrize("change", ["a changed file", "a staged file", "a new file"])
 def test_changes_no_commit_holds_deploy_nothing(tmp_path, change):
-    """Only what a commit holds is deployed: changed, staged or new files stop it before any AWS call."""
+    """Changed, staged or new files stop it before any AWS call (what git ignores is not checked)."""
     script = checkout(tmp_path / "repo")
     root = script.parent.parent
     if change == "a changed file":
@@ -161,9 +161,9 @@ def test_changes_no_commit_holds_deploy_nothing(tmp_path, change):
     assert calls == []
 
 
-def test_a_change_made_while_the_prompt_waits_deploys_nothing(tmp_path):
-    """The prompt waits on a person: a file changed meanwhile (here at the identity check, just before it) stops the
-    deploy before the build."""
+def test_a_change_made_after_the_first_check_deploys_nothing(tmp_path):
+    """A file changed after the first check (here at the identity check) stops the deploy before the build. The test
+    at a terminal below changes it while the prompt itself waits."""
     script = checkout(tmp_path / "repo")
     done, calls = run_deploy(tmp_path, "DISABLED", script=script,
                              on_identity=f"echo changed >> '{script.parent.parent / 'README.md'}'; ")
@@ -278,7 +278,9 @@ def drained(fd):
     return out
 
 
-def run_at_a_terminal(tmp_path, interrupt=False):
+def run_at_a_terminal(tmp_path, interrupt=False, change=False):
+    """The script at a pseudo-terminal: the address typed once the prompt shows, or an interrupt sent there instead;
+    with `change`, a tracked file is changed while the prompt waits, before the address is typed."""
     script = checkout(tmp_path / "repo")
     env, log = fakes(tmp_path)
     terminal, script_end = os.openpty()
@@ -288,6 +290,8 @@ def run_at_a_terminal(tmp_path, interrupt=False):
                               stderr=subprocess.PIPE, env=env, cwd=script.parent.parent) as process:
             try:
                 wait_for(process.stderr, PROMPT)
+                if change:
+                    (script.parent.parent / "README.md").write_text("changed while the prompt waited\n")
                 if interrupt:
                     process.send_signal(signal.SIGINT)
                 else:
@@ -317,5 +321,14 @@ def test_at_a_terminal_the_address_is_not_echoed_and_echo_comes_back(tmp_path):
 def test_an_interrupt_at_the_prompt_turns_echo_back_on_and_deploys_nothing(tmp_path):
     code, _, restored, calls = run_at_a_terminal(tmp_path, interrupt=True)
     assert code != 0
+    assert restored
+    assert [call for _, call in calls] == [IDENTITY]
+
+
+def test_a_change_made_while_the_prompt_waits_deploys_nothing(tmp_path):
+    """The prompt waits on a person, the longest pause in the script: a file changed then stops the deploy before the
+    build, and echo still comes back on."""
+    code, _, restored, calls = run_at_a_terminal(tmp_path, change=True)
+    assert code == 1
     assert restored
     assert [call for _, call in calls] == [IDENTITY]

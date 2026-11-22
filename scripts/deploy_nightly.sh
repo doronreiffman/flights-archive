@@ -34,7 +34,7 @@ if ! grep -qsxF "stack_name = \"$STACK\"" "$FOLDER/samconfig.toml"; then
 fi
 # A changed, staged or new file in this repository stops the deploy, whatever git's status.showUntrackedFiles says.
 # What git ignores does not: sam build's own folder, model-stack/.aws-sam, is ignored, but so would be a file inside
-# src/ that a .gitignore pattern matches, and sam packages all of src/. Checked before the identity check, and again
+# src/ that a .gitignore pattern matches, which this check does not see. Checked before the identity check, and again
 # just before the build, since the prompt below waits on a person and the tree could change meanwhile.
 clean_tree() {
   if ! changes=$(git -C "$ROOT" status --porcelain --untracked-files=normal); then
@@ -42,7 +42,7 @@ clean_tree() {
     exit 1
   fi
   if [ -n "$changes" ]; then
-    echo "the tree has changes no commit holds (git status --porcelain lists them); nothing deployed" >&2
+    echo "the tree has changes no commit holds (git status --porcelain --untracked-files=normal lists them); nothing deployed" >&2
     exit 1
   fi
 }
