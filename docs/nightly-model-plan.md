@@ -139,6 +139,7 @@ Where the plan departs from or adds to the design, and what in the design proved
     - that SAM builds `CodeUri: ../src/` from a template in a subfolder, which Task 6 checks with a local `sam build`;
     - the Lambda context's attribute names (`aws_request_id`, `memory_limit_in_mb`, `get_remaining_time_in_millis`), from memory, which the owner's first run checks;
     - that `ru_maxrss` is kilobytes on Linux and bytes on macOS, from memory, which Task 4's test checks on both platforms through CI.
+    - Settled by the deploy and the first runs, 2026-11-22: SAM built `CodeUri: ../src/` from the subfolder's template (deployed, and the function ran); the three context attributes (`src/nightly/handler.py`:237-238 reads them, and the first summary carries `memory_mb.size` 3008, `seconds_left` 787.6 and a build id ending in the request id's first eight characters, `cffad71f`). Still open: where SAM looks for `samconfig.toml` (moot while the script names every setting) and the synchronous invoke's retry (item 9; the runs use `Event`).
 
 ---
 
