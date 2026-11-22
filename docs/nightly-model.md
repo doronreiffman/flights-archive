@@ -12,7 +12,7 @@ Today the model is built by hand. `sh scripts/sync.sh` copies the archive to the
 
 - **One function, once a night.** A Lambda function (code that AWS runs on request and bills by the millisecond: the first runs' log lines, 2026-11-22, show 85,200.62 ms billed as 85,201 ms) copies the archive to its own temporary disk, runs the same `model.build.build()` the Mac runs, and uploads the five tables to a bucket of its own.
 - **Copy the archive, do not read it in place.** The build lists folders on a local disk, so with a local copy it runs unchanged. Reading S3 directly would mean editing `src/model/`, which is frozen under `record-v1`, and adding a DuckDB extension that is not in the package. With a copy, no frozen file changes.
-- **Start from an empty disk every night, for now.** Nothing is kept between nights, so nothing can drift. Today that build takes 48 s on this Mac, and 65 to 133 s in a small Linux container on it. Staging alone grows by about 2 s for every day of history; the whole from-scratch build grew about 4 s a day on this Mac's figures (48 s now, about 261 s at the gate). The copy from S3 comes on top and was not measured. When a night passes 300 s and staging is its largest step, the staged work moves to S3 (designed below).
+- **Start from an empty disk every night, for now.** Nothing is kept between nights, so nothing can drift. Today that build takes 48 s on this Mac, and 65 to 133 s in a small Linux container on it. Staging alone grows by about 2 s for every day of history; the whole from-scratch build grew about 4 s a day on this Mac's figures (48 s now, about 261 s at the gate). The copy from S3 comes on top; it was not measured when this was written (14.9 and 12.0 s on the first two runs, 2026-11-22). When a night passes 300 s and staging is its largest step, the staged work moves to S3 (designed below).
 - **Size.** 3,008 MB of memory, a 10,240 MB temporary disk, a 900 s timeout, arm64 processors. The build runs as on the Mac: DuckDB held to 1 GB, 2 threads.
 - **It will outgrow Lambda, and the log will say when.** On this Mac's figures the function's 900 s timeout (15 minutes) is reached between the record's gate (mid-January 2027) and the middle of 2027, depending on how fast a Lambda really is and how long the copy takes (not measured when this was written). A longer timeout would put it later, if AWS allows one here (UNVERIFIED, see [Sources](#sources)). The 10 GB disk fills at about eleven times today's archive, late May 2027. Each night logs its seconds, its peak memory and its peak disk use beside those limits.
 - **A reader never sees half a model.** Each night's tables go under a folder of their own. One small pointer file, written last, names the newest complete night. S3 replaces a single object in one step, so a reader gets the old night or the new one.
@@ -110,7 +110,7 @@ A copy that is not complete must fail, not build. Every page of both listings is
 | Disk | the archive copy, 95 MB today and 1.7 GB at one year | no copy |
 | Requests a month, today / gate / one year | $0.05 / $0.20 / $0.95 | not measured: fewer objects once a stage is kept, in a request pattern that is DuckDB's own |
 
-What the copy costs. Every night reads every object again: 3,982 today, about 15,200 at the gate, about 72,000 at one year. At $0.0044 per 10,000 GETs that is $0.05, $0.20 and $0.95 a month. Moving the bytes costs nothing: AWS does not charge for data sent from a bucket to an AWS service in the same Region (S3's price page, read today). How long the copy takes in a Lambda was not measured. The downloads run several at a time; how many is the plan's, from a measurement there.
+What the copy costs. Every night reads every object again: 3,982 today, about 15,200 at the gate, about 72,000 at one year. At $0.0044 per 10,000 GETs that is $0.05, $0.20 and $0.95 a month. Moving the bytes costs nothing: AWS does not charge for data sent from a bucket to an AWS service in the same Region (S3's price page, read today). How long the copy takes in a Lambda was not measured when this was written (14.9 and 12.0 s on the first two runs, 2026-11-22). The downloads run several at a time; how many is the plan's, from a measurement there.
 
 ### 2. The stage between nights
 
@@ -130,7 +130,7 @@ The stage is each day's per-board work, kept as Parquet so that the next build s
 | Monthly cost today / gate / one year, list price | $0.24 / $0.96 / does not fit | $0.20 / $0.80 / $2.54 | not priced |
 | The same, if Lambda's free allowance covers the run time | $0.06 / $0.22 / does not fit | $0.08 / $0.30 / $1.43 | not priced |
 
-The times leave out the copy from S3, which was not measured. The costs assume run lengths, because a Lambda's speed was not known when they were set (the first two runs, 2026-11-22, took 111.8 and 84.9 s in all, by their summary lines): 150 s today and 600 s at the gate for (a); 100 s and 400 s for (b); the full 900 s at one year. The sums are under "Cost".
+The times leave out the copy from S3, which was not measured when this was written (14.9 and 12.0 s on the first two runs, 2026-11-22). The costs assume run lengths, because a Lambda's speed was not known when they were set (the first two runs, 2026-11-22, took 111.8 and 84.9 s in all, by their summary lines): 150 s today and 600 s at the gate for (a); 100 s and 400 s for (b); the full 900 s at one year. The sums are under "Cost".
 
 Why (a) first. It keeps nothing, so there is nothing to go stale and nothing to prove beyond the build itself. It is the least code. On the Mac's figures it has room through the gate.
 
@@ -181,7 +181,7 @@ In the Linux container the same from-scratch build took 1.3 to 2.8 times the Mac
 
 When it outgrows Lambda, roughly:
 
-- **The 900 s timeout, from scratch.** At the Mac's own speed, not before the middle of 2027 if growth stays linear (it was not measured past 8 times). At half that speed, before the end of March 2027. Moving the stage to S3 takes staging out of the night and pushes this back by months. The copy from S3 adds to every figure here and was not measured.
+- **The 900 s timeout, from scratch.** At the Mac's own speed, not before the middle of 2027 if growth stays linear (it was not measured past 8 times). At half that speed, before the end of March 2027. Moving the stage to S3 takes staging out of the night and pushes this back by months. The copy from S3 adds to every figure here; it was not measured when this was written (14.9 and 12.0 s on the first two runs, 2026-11-22).
 - **The 10 GB disk.** Temp files grow by about 0.75 GB for each multiple of today's archive at a 1 GB limit. With the archive copy and the stage beside them the disk is full at about eleven times today's archive, late May 2027, whether or not the stage is kept. A higher DuckDB limit writes less to disk (3.3 GB at a 1 GB limit, 1.8 GB at 3 GB, on the 4-times archive at 8 threads), but needs more function memory than 3,008 MB.
 - **The copy.** 72,000 downloads a night at one year. Not measured.
 
