@@ -2,7 +2,7 @@
 
 Grade: production-lean, the data model's own grade ([data-model.md](data-model.md)): tested code, a mutation check (the code is broken on purpose and a test must fail), a fresh review before anything ships. Cheap, boring infrastructure: one function, one bucket, one schedule.
 
-Status: an approved design, built to [nightly-model-plan.md](nightly-model-plan.md); not deployed. Written 2026-11-19. The design and its measurements are an agent's (Fable 5.2); I settled the six calls under "For the owner" on 2026-11-19, all as recommended. Its figures and quotes were checked against their sources, and the Linux-against-Mac comparison was rerun, by the main session; a fresh reviewer (Opus 5.5) read it the same day, and its twelve findings are folded in (three important: two overlapping runs sharing a kept stage, the trigger for keeping the stage, and the pointer's build expiring during a long stop). It replaces step 2 of "Nightly run" in [data-model.md](data-model.md), the earlier sketch of this function. Every figure marked "this Mac" was measured on the 8 GB development Mac. Nothing was run in AWS.
+Status: an approved design, built to [nightly-model-plan.md](nightly-model-plan.md); deployed 2026-11-22 with the schedule off, while the checks under "Deploy and prove" run. Written 2026-11-19. The design and its measurements are an agent's (Fable 5.2); I settled the six calls under "For the owner" on 2026-11-19, all as recommended. Its figures and quotes were checked against their sources, and the Linux-against-Mac comparison was rerun, by the main session; a fresh reviewer (Opus 5.5) read it the same day, and its twelve findings are folded in (three important: two overlapping runs sharing a kept stage, the trigger for keeping the stage, and the pointer's build expiring during a long stop). It replaces step 2 of "Nightly run" in [data-model.md](data-model.md), the earlier sketch of this function. Every figure marked "this Mac" was measured on the 8 GB development Mac. Nothing was run in AWS while it was designed; the first run there is under "The frozen record".
 
 Data: Israel Airports Authority, published on data.gov.il (dataset `flydata`). The counts here are of archived boards, not official figures.
 
@@ -344,6 +344,30 @@ After the first run in AWS, a local script (it cannot run in CI: the archive is 
 5. runs the four checks, the Mac's model against the Lambda's, and prints them as `tagged_check.py` does. Exit 0 only when identical.
 
 Its output is recorded in this document with its date and command before the schedule is switched on. It is run again after any change of DuckDB version, Python version or processor architecture, and once more after the stage moves to S3.
+
+**2026-11-22, the first run in AWS.** The Lambda's build `20261122T082552Z-cffad71f`, run by hand (08:25:52 to 08:27:43 UTC, boards and receipts up to `081645Z-0f2f7871fcdd`), against a Mac build of the same boards, from `main` at e681ede, 08:29:51 to 08:31:41 UTC, after `sh scripts/sync.sh`:
+
+```
+PYTHONPATH=src .venv/bin/python scripts/nightly_check.py --bucket flights-archive-model-modelbucket-0p4dvw1b3qv7 --work <a new folder>
+```
+
+Exit 0. The output:
+
+```
+build 20261122T082552Z-cffad71f, read from latest.json in flights-archive-model-modelbucket-0p4dvw1b3qv7
+newest receipt receipts/date=2026-11-22/081645Z-0f2f7871fcdd.json
+newest board raw/date=2026-11-22/081645Z-0f2f7871fcdd/page-000.json.gz
+inputs: 2,383 receipts, 2,255 board files: digests equal
+model fingerprint 646e2ef55716bf7552aaed86fad754f244ef921737082ef0924e513457aaf7c0: this checkout's equals the Lambda's
+snapshots: lambda 2,255, mac 2,255 rows
+snapshot_runs: lambda 2,255, mac 2,255 rows
+observations: lambda 53,090, mac 53,090 rows
+flights: lambda 15,184, mac 15,184 rows
+receipts: lambda 2,383, mac 2,383 rows
+identical: columns, rows, load(), progress.json
+```
+
+The two sides: the Lambda on Python 3.13.18, aarch64, DuckDB 1.5.6, as its manifest gives them; the Mac on Python 3.13.18, arm64, macOS 14.8.2, DuckDB 1.5.6. `progress.json` reads "2 cancelled in the row, gate not reached" on both sides: a little more than the 18 November check's 0, still a weak check of the record.
 
 ## Tests and mutation checks
 
