@@ -65,7 +65,7 @@ Resources:
       CodeUri: ../src/
       Handler: nightly.handler.handler
       Runtime: python3.13
-      # Sizes from section 3: 1.7 processors' worth for DuckDB's 2 threads, the largest /tmp, the longest run.
+      # Sizes from section 3: 1.7 processors' worth for DuckDB's 2 threads, the largest /tmp, a 900 s timeout.
       Architectures:
         - arm64
       MemorySize: 3008

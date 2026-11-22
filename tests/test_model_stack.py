@@ -126,7 +126,7 @@ def test_the_schedule_starts_switched_off(template, function):
 
 
 def test_the_sizes(function):
-    """Section 3's table: 3,008 MB, the most /tmp and the longest run Lambda gives, on arm64."""
+    """Section 3's table: 3,008 MB, the most /tmp Lambda gives and a 900 s timeout, on arm64."""
     assert function["MemorySize"] == 3008
     assert function["EphemeralStorage"] == {"Size": 10240}
     assert function["Timeout"] == 900
