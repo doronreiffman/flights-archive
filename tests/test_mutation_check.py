@@ -8,7 +8,8 @@ is one the tests noticed (without the limit, the check itself would hang on it).
 in a session of its own and so does not get the terminal's interrupt. No run can use bytecode cached from another
 version of a file the check writes: it could run the last mutation's code. `main` is driven first with a fake `run_limited` whose answer the mutated file sets, over
 a file of the test's own, so no real mutation runs; the last tests run real processes and real pytest, with a time
-limit of a second where one is hit.
+limit of a second where one is hit, its clock started only once the run is ready: it has written its pids, or ended
+(`clock_starts_when`).
 """
 import importlib.util
 import os
@@ -208,11 +209,13 @@ def test_a_run_that_fills_both_pipes_does_not_stall(check):
 
 def started_with_a_child(ending: str, own_session: bool = False) -> str:
     """A process that starts one of its own (as a test that runs a shell script does), in its session or in one of
-    the child's own, writes both pids, then `ending`."""
+    the child's own, writes both pids (aside, then renamed, so the file is never seen half written), then `ending`."""
     return ("import os, subprocess, sys, time\n"
             "child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(20)'], "
             f"start_new_session={own_session})\n"
-            "open(sys.argv[1], 'w').write(f'{os.getpid()} {child.pid}')\n" + ending)
+            "with open(sys.argv[1] + '.part', 'w') as part:\n"
+            "    part.write(f'{os.getpid()} {child.pid}')\n"
+            "os.replace(sys.argv[1] + '.part', sys.argv[1])\n" + ending)
 
 
 HANGS_WITH_A_CHILD = started_with_a_child("time.sleep(20)\n")
@@ -251,36 +254,83 @@ def all_gone(pidfile: Path) -> bool:
     return len(pids) == 2 and all(gone(pid) for pid in pids)
 
 
-def test_a_run_past_the_limit_is_killed_with_everything_it_started(check, pidfile):
-    started = time.monotonic()
+READY_WITHIN = 60  # seconds a run may take to be ready, however busy the machine
+
+
+def clock_starts_when(monkeypatch, ready) -> dict:
+    """Start run_limited's clock only once `ready(process)` holds; returns {"at": the time it started}.
+
+    run_limited times a run from its first communicate(). The run must first start Python and its child, which on a
+    busy machine can take longer than these tests' 1 s limit: the run was killed before it wrote its pids, and the
+    test failed on a missing file (2 of 26 runs, 2026-11-22), or a run meant to end in time had not ended, so
+    run_limited rightly answered None. The wait goes in front of that first call, outside the limit; run_limited
+    itself runs unchanged, and a later call (the short read after the limit) goes straight through. The wait does
+    not read the pipes, so it suits only runs that write little before they are ready."""
+    communicate = subprocess.Popen.communicate
+    clock = {}
+
+    def communicate_once_ready(self, input=None, timeout=None):
+        if "at" not in clock:
+            end = time.monotonic() + READY_WITHIN
+            while not ready(self):
+                if time.monotonic() > end:
+                    pytest.fail(f"the run was not ready after {READY_WITHIN} s")
+                time.sleep(0.01)
+            clock["at"] = time.monotonic()
+        return communicate(self, input, timeout)
+
+    monkeypatch.setattr(subprocess.Popen, "communicate", communicate_once_ready)
+    return clock
+
+
+def wrote_its_pids(pidfile: Path):
+    return lambda process: pidfile.exists()
+
+
+def has_ended(process) -> bool:
+    """True once the run's first process has ended; it is left unreaped, as it would be at the limit."""
+    return os.waitid(os.P_PID, process.pid, os.WEXITED | os.WNOHANG | os.WNOWAIT) is not None
+
+
+def test_a_run_past_the_limit_is_killed_with_everything_it_started(check, pidfile, monkeypatch):
+    clock = clock_starts_when(monkeypatch, wrote_its_pids(pidfile))
     assert check.run_limited([sys.executable, "-c", HANGS_WITH_A_CHILD, str(pidfile)], 1.0) is None
-    assert time.monotonic() - started < 10  # the limit, not the 20 s it would hang
+    assert time.monotonic() - clock["at"] < 10  # the limit, not the 20 s it would hang
     assert all_gone(pidfile)
 
 
-def test_a_run_that_ended_in_time_keeps_its_exit_code_though_its_child_held_the_pipes(check, pidfile):
+def test_a_run_that_ended_in_time_keeps_its_exit_code_though_its_child_held_the_pipes(check, pidfile, monkeypatch):
     """The pipes stay open past the limit, held by the child; the run itself had ended, so its exit code stands."""
+    clock_starts_when(monkeypatch, has_ended)
     run = check.run_limited([sys.executable, "-c", ENDS_LEAVING_A_CHILD, str(pidfile)], 1.0)
     assert (run.returncode, run.stdout) == (3, "done\n")
     assert all_gone(pidfile)
 
 
-def test_a_process_that_left_the_session_holding_the_pipes_does_not_hold_up_the_run(check, pidfile):
+def test_a_process_that_left_the_session_holding_the_pipes_does_not_hold_up_the_run(check, pidfile, monkeypatch):
     """The run ended in time, but its child left for a session of its own with the pipes, where the group kill cannot
     reach it: the rest of the output is read for a short while only, then the pipes close, and the run's exit code
     stands. (The fixture kills the child.)"""
-    started = time.monotonic()
+    clock = clock_starts_when(monkeypatch, has_ended)
     run = check.run_limited([sys.executable, "-c", ENDS_LEAVING_AN_ESCAPED_CHILD, str(pidfile)], 1.0, drain=0.5)
-    assert time.monotonic() - started < 10  # the limit and the short read, not the 20 s the child holds the pipes
+    assert time.monotonic() - clock["at"] < 10  # the limit and the short read, not the 20 s the child holds the pipes
     assert (run.returncode, run.stdout) == (3, "done\n")
 
 
-def test_an_interrupt_kills_the_run_with_everything_it_started(check, pidfile):
-    """The run is in a session of its own, so a Ctrl-C at the terminal does not reach it: run_limited kills it."""
+def test_an_interrupt_kills_the_run_with_everything_it_started(check, pidfile, monkeypatch):
+    """The run is in a session of its own, so a Ctrl-C at the terminal does not reach it: run_limited kills it. The
+    Ctrl-C comes a moment after the run has started its child."""
     def interrupt(signum, frame):
         raise KeyboardInterrupt
+
+    def started_then_interrupted(process):
+        if not pidfile.exists():
+            return False
+        signal.setitimer(signal.ITIMER_REAL, 0.1)
+        return True
+
+    clock_starts_when(monkeypatch, started_then_interrupted)
     previous = signal.signal(signal.SIGALRM, interrupt)
-    signal.setitimer(signal.ITIMER_REAL, 1.0)
     try:
         with pytest.raises(KeyboardInterrupt):
             check.run_limited([sys.executable, "-c", HANGS_WITH_A_CHILD, str(pidfile)], 30)
