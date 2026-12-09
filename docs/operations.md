@@ -104,7 +104,7 @@ The tests use 38 real rows of the board (see `tests/fixtures/README.md`). Once t
 
 ## Nightly model build
 
-Deployed 2026-11-22, the schedule on since that day (the checks before it: [nightly-model.md](nightly-model.md), "Deploy and prove"). Design, sizes and the reasons: [nightly-model.md](nightly-model.md); how it was built, and where the build departed from the plan: [nightly-model-plan.md](nightly-model-plan.md), "Deviations". Once a night (01:40 UTC) a second Lambda function, in a stack of its own, `flights-archive-model` (`model-stack/template.yaml`), does this:
+Deployed 2026-11-22, the schedule on since that day, the first scheduled night 2026-11-23 (the checks before it: [nightly-model.md](nightly-model.md), "Deploy and prove"). Design, sizes and the reasons: [nightly-model.md](nightly-model.md); how it was built, and where the build departed from the plan: [nightly-model-plan.md](nightly-model-plan.md), "Deviations". Once a night (01:40 UTC) a second Lambda function, in a stack of its own, `flights-archive-model` (`model-stack/template.yaml`), does this:
 
 1. Pings healthchecks.io's `/start`, empties its work folder under `/tmp` and checks that DuckDB has nothing installed beyond its built-in extensions.
 2. Lists `receipts/` and `raw/` in the archive bucket and stops if either listing is smaller than the last build's. It then copies exactly what it listed and builds the five model tables on the copy (a 1 GB DuckDB limit, 2 threads).

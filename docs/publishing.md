@@ -8,7 +8,7 @@ Goal: one HTTPS link to the history site that I can send, for a few cents a mont
 
 - **Public is copyable.** Taking our copy down takes minutes; copies others make (archive.org, scrapers) can outlive it. The terms reading (`docs/terms.md`) is what makes this acceptable.
 - **`noindex` stays on every page** (`docs/site-redesign.md`, "Pages"), so search engines will not list the site; people arrive by the link I share. Dropping it is a one-line change, my call.
-- **The site is a snapshot.** It shows the data as of the last upload, until a nightly build exists (q5, q2). Every page says when it was last updated ("Updated 3 hours ago", or its date and time without scripts).
+- **The site is a snapshot.** It shows the data as of the last upload. The model is built every night (q2, live since 2026-11-22), but the site is not yet rebuilt from it (q23). Every page says when it was last updated ("Updated 3 hours ago", or its date and time without scripts).
 - **The address is a random `dxxxx.cloudfront.net` name.** A custom domain is a later, separate decision with its own cost.
 - **Pay-as-you-go has no spending cap.** The account's existing "My Monthly Cost Budget" ($5, emails at 85% and 100% of actual, 100% of forecast) is the guard.
 - **My name goes on the site.** Every page's footer carries a built-by line and a link to the code; the line held a placeholder until I wrote it (`BUILT_BY`, `src/timeline/words.py`); the upload check still refuses a site that contains the placeholder.
@@ -79,7 +79,7 @@ Resources:
 - CloudFront's flat-rate Free plan: no overage charges, but a console opt-in and an eligibility check; revisit if traffic ever costs money.
 - S3 static website hosting: needs a public bucket and serves HTTP only.
 - Adding the site to `template.yaml`: one deploy would touch both the archive and the site.
-- Publishing automatically after each build: needs the nightly build (q5, q2) first.
+- Publishing automatically after each build: left to q23, which builds on the nightly model build (live since 2026-11-22).
 - A build-time banned-phrase stop beside the upload check: one check, where publication happens, is what the terms record promises.
 - A `--terms-date` flag: it proves nothing a reader of `docs/terms.md` could not type.
 
