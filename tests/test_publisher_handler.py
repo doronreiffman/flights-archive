@@ -467,6 +467,17 @@ def test_a_failed_upload_writes_no_state_and_no_note(world, pages):
     failed_with(world, info.value)
 
 
+def test_a_failed_upload_sends_no_email(world, pages):
+    """The email goes only once the site is published (docs/nightly-site.md, "What one night does", steps 9 to 12):
+    a night whose waiting list gains a code and whose upload fails sends nothing, and records nothing as emailed."""
+    world.site.fail[("put", "style.css")] = [RuntimeError("S3 refused style.css")]
+    with pytest.raises(RuntimeError) as info:
+        world.night(fake_build(pages, facts(waiting=[AC]), []))
+    assert world.mails == []
+    assert world.state.objects == {}
+    failed_with(world, info.value)
+
+
 @pytest.mark.parametrize("case", ["matched", "a file lost before the front page"])
 def test_the_note_is_written_once_after_the_listing_matched(world, pages, tmp_path, case):
     clock = iter([NOW, NOW + timedelta(seconds=5), NOW + timedelta(seconds=9)]).__next__
