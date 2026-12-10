@@ -1267,6 +1267,20 @@ def test_a_partner_line_whose_airport_name_is_empty_stops_the_build(empty):
     assert "no name for it" in str(stopped.value)
 
 
+def test_an_empty_published_name_does_not_stop_the_numbers_own_page():
+    """The stop is for the fallback only: the number's own page (no partner line, "its airline") builds."""
+    fs = [flight("zz", airline="ZZ", flight_no="1", airline_name=""), flight("ly", flight_no="9001")]
+    assert "is also sold as" not in text(page_of(*fs, only="zz"))
+
+
+def test_an_empty_published_name_does_not_stop_a_partner_page_with_a_kept_name():
+    """A partner page whose grouping airline has a kept spoken name never reads the published one: it names LOT."""
+    assert names.spoken("LO") == "LOT"
+    fs = [flight("lo", airline="LO", flight_no="155", airline_name="  "), flight("ly", flight_no="9001")]
+    assert ("LY 9001 is also sold as LO 155, so the numbers here are worked out from LOT's history."
+            in text(page_of(*fs, only="ly")))
+
+
 def test_the_all_airlines_forms_and_bounds():
     """docs/flight-lookup.md, "the lines in smaller type": six prepared forms, one per stretch, each with its bounds
     for the script and the figure of the point at its far end, hidden; the "more than 3 days" line, hidden; the form
