@@ -2,7 +2,7 @@
 
 Grade: production-lean, the data model's own grade ([data-model.md](data-model.md)): tested code, a mutation check (the code is broken on purpose and a test must fail), a fresh review before anything ships. Cheap, boring infrastructure: one function, one bucket, one schedule.
 
-Status: an approved design, built to [nightly-model-plan.md](nightly-model-plan.md); deployed 2026-11-22, the schedule on since 08:43 UTC that day, after the checks under "Deploy and prove" passed; all 17 scheduled nights, 2026-11-23 to 2026-12-09, built. Written 2026-11-19. The design and its measurements are an agent's (Fable 5.2); I settled the six calls under "For the owner" on 2026-11-19, all as recommended. Its figures and quotes were checked against their sources, and the Linux-against-Mac comparison was rerun, by the main session; a fresh reviewer (Opus 5.5) read it the same day, and its twelve findings are folded in (three important: two overlapping runs sharing a kept stage, the trigger for keeping the stage, and the pointer's build expiring during a long stop). It replaces step 2 of "Nightly run" in [data-model.md](data-model.md), the earlier sketch of this function. Every figure marked "this Mac" was measured on the 8 GB development Mac. Nothing was run in AWS while it was designed; the first run there is under "The frozen record".
+Status: an approved design, built to [nightly-model-plan.md](nightly-model-plan.md); deployed 2026-11-22, the schedule on since 08:43 UTC that day, after the checks under "Deploy and prove" passed; all 18 scheduled nights, 2026-11-23 to 2026-12-10, built (their table is under "Sizing"). Written 2026-11-19. The design and its measurements are an agent's (Fable 5.2); I settled the six calls under "For the owner" on 2026-11-19, all as recommended. Its figures and quotes were checked against their sources, and the Linux-against-Mac comparison was rerun, by the main session; a fresh reviewer (Opus 5.5) read it the same day, and its twelve findings are folded in (three important: two overlapping runs sharing a kept stage, the trigger for keeping the stage, and the pointer's build expiring during a long stop). It replaces step 2 of "Nightly run" in [data-model.md](data-model.md), the earlier sketch of this function. Every figure marked "this Mac" was measured on the 8 GB development Mac. Nothing was run in AWS while it was designed; the first run there is under "The frozen record".
 
 Data: Israel Airports Authority, published on data.gov.il (dataset `flydata`). The counts here are of archived boards, not official figures.
 
@@ -21,7 +21,7 @@ Before this function, the model was built only by hand. `sh scripts/sync.sh` cop
 - **DuckDB arrives as a layer** (a separate zip of libraries that the function loads), built by SAM for Linux arm64. The collector's requirements and template do not change. The Linux package has every extension the build uses built in: a build with the network cut ran to the end.
 - **Proof.** The model from AWS is compared with a Mac build of the same boards by the four checks the lighter build used. A Linux arm64 build in a container on this Mac already passes all four against the Mac's.
 - **Cost.** About $0.24 a month today at list price and about $1 at the gate; $0.06 and $0.22 if Lambda's free allowance covers the run time.
-- **Measured since 2026-11-22: a Lambda.** Its speed decides how long this design lasts. The first two runs took 111.8 and 84.9 s in all, by their summary lines; a week of nights goes under "Sizing".
+- **Measured since 2026-11-22: a Lambda.** Its speed decides how long this design lasts. The first two runs took 111.8 and 84.9 s in all, by their summary lines; the scheduled nights from 2026-11-23 to 2026-12-10 took 92.9 to 192.2 s (under "Sizing").
 
 ## What was measured, and how
 
@@ -202,7 +202,34 @@ What the function logs each night, in one JSON line, as the collector does:
 - rows in each table that `build()` reports, and each table's size;
 - the build id, the model's fingerprint and the DuckDB version.
 
-Lambda's own `REPORT` line adds the billed duration and "Max Memory Used". The same summary is the body of the success ping, so recent nights can be read in healthchecks.io: about fifty of them, since it keeps 100 log entries and a night sends two. Act when a night passes 300 s with staging its largest step (build (b)). Plan the step after when a night passes 300 s with the copy its largest step, or when, with the stage kept, a night passes 450 s, temp files pass 5 GB, or memory passes 2,400 MB. That memory figure is the function's own; Lambda's `REPORT` figure was about twice it on the first runs, so the rule may not fire before a night runs out ("Unverified").
+Lambda's own `REPORT` line adds the billed duration and "Max Memory Used". The same summary is the body of the success ping, so recent nights can be read in healthchecks.io: about fifty of them, since it keeps 100 log entries and a night sends two. Act when a night passes 300 s with staging its largest step (build (b)). Plan the step after when a night passes 300 s with the copy its largest step, or when, with the stage kept, a night passes 450 s, temp files pass 5 GB, or memory passes 2,400 MB. That memory figure is the function's own; Lambda's `REPORT` figure was about twice it on the first runs and 2.6 times it on 2026-12-10, growing with the files on the temporary disk (below), so the rule may not fire before a night runs out ("Unverified").
+
+The Lambda's nights, read from the log group on 2026-12-10 (the plan's checklist, step 7, and its deviation 12). Every scheduled night from 2026-11-23 to 2026-12-10 built and moved the pointer, with no error line. "Boards" are the boards copied that night; "rest of the build" is `build` minus `staging`; the copy is apart from both. The two runs by hand on 2026-11-22 are under "The frozen record".
+
+| night (UTC) | boards | total | staging | rest of the build | copy | function's memory peak | AWS's "Max Memory Used" | `/tmp` peak |
+|---|---|---|---|---|---|---|---|---|
+| 2026-11-23 | 2,323 | 111.4 s | 68.4 s | 25.2 s | 15.8 s | 1,117.4 MB | 2,192 MB | 984.2 MB |
+| 2026-11-24 | 2,417 | 92.9 s | 55.3 s | 19.4 s | 16.4 s | 1,130.6 MB | 2,206 MB | 980.5 MB |
+| 2026-11-25 | 2,512 | 123.0 s | 76.0 s | 27.4 s | 17.8 s | 1,117.0 MB | 2,271 MB | 1,058.8 MB |
+| 2026-11-26 | 2,607 | 99.1 s | 59.1 s | 20.2 s | 18.0 s | 1,123.2 MB | 2,358 MB | 1,138.1 MB |
+| 2026-11-27 | 2,701 | 130.5 s | 81.6 s | 28.5 s | 18.5 s | 1,122.2 MB | 2,361 MB | 1,141.1 MB |
+| 2026-11-28 | 2,796 | 108.1 s | 63.4 s | 24.3 s | 18.5 s | 1,155.9 MB | 2,389 MB | 1,160.6 MB |
+| 2026-11-29 | 2,891 | 148.6 s | 89.1 s | 37.2 s | 20.1 s | 1,145.9 MB | 2,491 MB | 1,262.2 MB |
+| 2026-11-30 | 2,985 | 144.4 s | 89.2 s | 33.0 s | 20.2 s | 1,125.8 MB | 2,494 MB | 1,262.0 MB |
+| 2026-12-01 | 3,080 | 146.6 s | 91.3 s | 33.2 s | 20.1 s | 1,125.3 MB | 2,560 MB | 1,328.3 MB |
+| 2026-12-02 | 3,175 | 163.5 s | 102.0 s | 36.7 s | 22.7 s | 1,128.8 MB | 2,541 MB | 1,302.6 MB |
+| 2026-12-03 | 3,270 | 163.9 s | 99.8 s | 39.5 s | 22.4 s | 1,142.8 MB | 2,671 MB | 1,419.3 MB |
+| 2026-12-04 | 3,365 | 172.1 s | 105.6 s | 41.2 s | 23.2 s | 1,141.2 MB | 2,691 MB | 1,450.4 MB |
+| 2026-12-05 | 3,460 | 177.6 s | 108.8 s | 42.1 s | 24.5 s | 1,167.6 MB | 2,754 MB | 1,512.3 MB |
+| 2026-12-06 | 3,555 | 175.2 s | 106.4 s | 42.1 s | 24.3 s | 1,144.9 MB | 2,805 MB | 1,546.0 MB |
+| 2026-12-07 | 3,649 | 182.2 s | 113.5 s | 41.4 s | 24.8 s | 1,140.8 MB | 2,875 MB | 1,614.5 MB |
+| 2026-12-08 | 3,744 | 191.5 s | 115.6 s | 48.0 s | 25.5 s | 1,173.8 MB | 2,985 MB | 1,744.6 MB |
+| 2026-12-09 | 3,838 | 191.3 s | 115.8 s | 45.4 s | 28.0 s | 1,138.8 MB | 2,994 MB | 1,783.3 MB |
+| 2026-12-10 | 3,932 | 192.2 s | 116.8 s | 45.0 s | 28.0 s | 1,148.9 MB | 2,993 MB | 1,772.9 MB |
+
+- **Time.** 92.9 to 192.2 s a night, about 5.9 s more each night on a straight line through the 18 nights (4.5 s over the last seven). Staging was the largest step every night, then the rest of the build, then the copy.
+- **The rules.** No night came near 300 s, so neither rule fires and the stage is still built afresh each night. The second rule's other lines apply only once the stage is kept; even so, the temporary disk peaked at 1.8 GB counting everything on it (the line for temp files is 5 GB), and the function's own memory at 1,173.8 MB (the line is 2,400 MB). On a straight line a night passes 300 s about 18 nights after 2026-12-10 at the 18 nights' rate, or about 24 at the last seven's: late December or early January, with staging its largest step, which calls for keeping the stage in S3 ("The stage between nights"). That date is a straight-line guess, not a measurement.
+- **Memory.** AWS's figure rose from 2,192 to 2,994 MB, about 50 MB a night (65 MB over the last seven), while the function's own peak stayed between 1,117 and 1,174 MB. Every night AWS's figure was the function's peak plus the `/tmp` peak plus 67 to 120 MB, so its growth follows the files on the temporary disk; that they are counted as the system's file cache is a guess. It reached 2,994 of the function's 3,008 MB on 2026-12-09 and was 2,993 on 2026-12-10, a night whose `/tmp` peak was 10 MB lower. No night has yet passed 3,008 MB by AWS's count, so what happens to one that does is not known ("Unverified").
 
 ### 4. Output and readers
 
@@ -406,7 +433,7 @@ The owner runs the deploy script at the terminal, as with `scripts/publish.sh`: 
 4. The comparison script. Its result goes into this document.
 5. The drill event: healthchecks.io shows a failure and the email arrives.
 6. Deploy again with `ScheduleState=ENABLED`. The next morning: a start and a success in healthchecks.io, and a new `latest.json`.
-7. After a week: the seven summaries beside the table under "Sizing", and the call on the stage.
+7. After a week: the seven summaries beside the table under "Sizing", and the call on the stage. Done 2026-12-10 with 18 nights; no night came near 300 s, so the stage is still built afresh each night.
 
 **The first runs by hand, 2026-11-22**, from the log group `/flights-archive-model/nightly` (kept 30 days), the summary line and Lambda's `REPORT` line of each. The first at 08:25 UTC, the second at 08:39, after the drill (step 5) to clear it. The build took 95.1 and 71.2 s, under the 144 s that would have called for one x86-64 run, so none was made.
 
@@ -520,7 +547,7 @@ AWS's figures above, read 2026-11-22:
 ## Unverified
 
 - This account's memory quota above 3,008 MB: the first deploy shows only that 3,008 MB was accepted, and the first step after the 300 s rule turns on it.
-- How a real Lambda counts memory. On the first two runs (2026-11-22) its `REPORT` line gave 2,071 and 2,211 MB used, the function's own peak (`ru_maxrss`) 1,118 and 1,126 MB; why the two differ is not known, and the 2,400 MB rule reads the function's figure. If AWS's figure is the one held to the 3,008 MB size (not checked), then at the first runs' ratio, about 1.9, the function's 2,400 MB would be about 4,500 MB by AWS's count: the rule would warn only after a night had already run out of memory (which alerts). Counted either way, as that ratio or as the fixed gap of about 950 to 1,085 MB the two runs show, the function's own figure would reach the limit at about 1,530 to 2,060 MB, below the rule's 2,400: the rule would not fire first. The first week's summaries are read beside AWS's figure for that reason. Its speed, its copy time and its peak disk use are measured from that day ("Deploy and prove", the first runs); a week of them goes under "Sizing". Its disk's speed is not measured.
+- How a real Lambda counts memory, and whether its count can stop a night. On the first two runs (2026-11-22) and on the 18 scheduled nights since, AWS's `REPORT` figure ("Max Memory Used") was the function's own peak (`ru_maxrss`) plus the `/tmp` peak plus 67 to 120 MB (the nights' table under "Sizing"). Why the disk's files count is not known; the system's file cache is a guess. If AWS stops a night whose count passes the function's 3,008 MB, the 2,400 MB rule, which reads the function's own figure (about 1,150 MB), does not fire first: the first warning is a failed night, which leaves the pointer on the night before and alerts once the function pings a check of its own (until then it pings the collector's, whose pings every 2 minutes hide a missing success: the plan's deviation 13). If the count is cache that is given back when needed, AWS's figure overstates what the build needs. The count reached 2,994 MB on 2026-12-09 and 2,993 on 2026-12-10, and both nights built; the first night past 3,008 MB by AWS's count settles which. Its disk's speed is not measured.
 - Whether the account is inside any free allowance, and how much of Lambda's the collector uses.
 - Growth past 8 times today's archive, and the built code at 4 and 8 times: those rows are the prototype's, on synthetic archives.
 - Why the container's whole-history time varied from 20.9 to 88.5 s.
@@ -535,4 +562,4 @@ AWS's figures above, read 2026-11-22:
 - Lambda's `Errors` metric counting an out-of-memory kill. AWS's page names timeouts; it lists memory exhaustion among invoke failures elsewhere.
 - The exact words of healthchecks.io's and DuckDB's documentation: they are given here in paraphrase, from pages read today. The DuckDB page read was the current one, for version 2.0, not 1.5.6.
 
-Settled by the deploy and the first runs, 2026-11-22: the account took 3,008 MB and a reserved concurrency of 1 (`aws lambda get-account-settings` gives the account's 400 and the 399 left unreserved); DuckDB ran in the Lambda, on the Python 3.13 image; SAM uploaded and attached the layer as built; the owner's healthchecks.io account took the new check.
+Settled by the deploy and the first runs, 2026-11-22: the account took 3,008 MB and a reserved concurrency of 1 (`aws lambda get-account-settings` gives the account's 400 and the 399 left unreserved); DuckDB ran in the Lambda, on the Python 3.13 image; SAM uploaded and attached the layer as built; the owner's healthchecks.io account took the drill's failure ping. Which check took it was not checked: on 2026-12-10 the function's ping address proved to be the collector's (the plan's deviation 13).
