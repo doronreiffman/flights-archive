@@ -1,0 +1,191 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Transform: AWS::Serverless-2016-10-31
+Description: >-
+  flights-archive nightly site publish (docs/nightly-site.md): once a night a Lambda reads the newest model build,
+  builds the site, checks it and uploads it to the site bucket. Separate from the collector's, the model's and the
+  site's stacks so a change to the publish never puts a change set on them; it imports nothing and exports nothing, so
+  no stack depends on it.
+
+Parameters:
+  ModelBucketName:
+    Type: String
+    AllowedPattern: '^flights-archive-model-modelbucket-[a-z0-9]+$'
+    Description: The model stack's bucket, read only. Given here, not imported from the model's stack, so the two stay apart.
+  SiteBucketName:
+    Type: String
+    AllowedPattern: '^flights-archive-site-sitebucket-[a-z0-9]+$'
+    Description: The site stack's bucket, which CloudFront serves. Given here, not imported from the site's stack.
+  HealthcheckUrl:
+    Type: String
+    NoEcho: true
+    MinLength: 20
+    Description: This function's own healthchecks.io ping URL, e.g. https://hc-ping.com/<uuid>. Typed at the prompt, never in a file.
+  # Single-quoted: \s is not an escape a double-quoted YAML string allows.
+  AlertEmail:
+    Type: String
+    NoEcho: true
+    AllowedPattern: '^[^@\s]+@[^@\s]+\.[^@\s]+$'
+    Description: Gets an email when an airline starts to need a spoken name. Typed at the prompt, never in a file.
+  Commit:
+    Type: String
+    AllowedPattern: '^[0-9a-f]{40}$'
+    Description: The deployed commit (git rev-parse HEAD), written into each dated note.
+  ScheduleState:
+    Type: String
+    Default: DISABLED
+    AllowedValues: [ENABLED, DISABLED]
+    Description: Start DISABLED to test the stack without the nightly run; redeploy with ENABLED to go live.
+
+Resources:
+  # What the function remembers between nights (state/), each dry run's file list (dry-run/) and a dated note of every
+  # publish (published/), kept out of the site bucket, where CloudFront serves every key (section 5). Kept when the
+  # stack is deleted or the bucket replaced, and no rule expires its objects: the notes say what was public when.
+  StateBucket:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      OwnershipControls:
+        Rules:
+          - ObjectOwnership: BucketOwnerEnforced
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+
+  # The email when an airline starts to need a spoken name (section 8), the pattern of the collector's AlertTopic.
+  # AWS sends one confirmation email first; the subscription receives nothing until it is confirmed.
+  PublishTopic:
+    Type: AWS::SNS::Topic
+    Properties:
+      Subscription:
+        - Protocol: email
+          Endpoint: !Ref AlertEmail
+
+  # DuckDB, the model layer's pin, and the tzdata package the function reads zone data from (section 10). Both stay
+  # out of src/requirements.txt, which would put them in the collector's package too.
+  DuckDBLayer:
+    Type: AWS::Serverless::LayerVersion
+    Properties:
+      ContentUri: layer/
+      CompatibleRuntimes:
+        - python3.13
+      CompatibleArchitectures:
+        - arm64
+    Metadata:
+      BuildMethod: python3.13
+      BuildArchitecture: arm64
+
+  PublishFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: ../src/
+      Handler: publisher.handler.handler
+      Runtime: python3.13
+      # Sizes from section 6: 3,008 MB as the model's function, the default 512 MB /tmp, a 900 s timeout.
+      Architectures:
+        - arm64
+      MemorySize: 3008
+      EphemeralStorage:
+        Size: 512
+      Timeout: 900
+      # One run at a time (section 1); a second would find nothing new.
+      ReservedConcurrentExecutions: 1
+      Layers:
+        - !Ref DuckDBLayer
+      # A newer Python runtime arrives only with a deploy.
+      RuntimeManagementConfig:
+        UpdateRuntimeOn: FunctionUpdate
+      # A failed night fails again the same way: the next night is the retry. A throttled or late copy of a night's
+      # event is dropped after 60 s, the shortest Lambda allows.
+      EventInvokeConfig:
+        MaximumRetryAttempts: 0
+        MaximumEventAgeInSeconds: 60
+      LoggingConfig:
+        LogGroup: !Ref PublishLogs
+      Environment:
+        Variables:
+          MODEL_BUCKET: !Ref ModelBucketName
+          SITE_BUCKET: !Ref SiteBucketName
+          STATE_BUCKET: !Ref StateBucket
+          TOPIC_ARN: !Ref PublishTopic
+          HEALTHCHECK_URL: !Ref HealthcheckUrl
+          COMMIT: !Ref Commit
+          # Empty: zoneinfo skips the image's zone data and reads the layer's tzdata package (section 10).
+          PYTHONTZPATH: ""
+      # Section 5's table, with the dry runs put only. Nothing names the archive or CloudFront, and nothing deletes
+      # from the state bucket. Logs: SAM's default AWSLambdaBasicExecutionRole, as the model's function has.
+      Policies:
+        - Statement:
+            # No list on the model bucket: the reader never lists, so a missing pointer answers 403, read as no model.
+            - Sid: ReadTheModel
+              Effect: Allow
+              Action: s3:GetObject
+              Resource:
+                - !Sub "arn:aws:s3:::${ModelBucketName}/latest.json"
+                - !Sub "arn:aws:s3:::${ModelBucketName}/models/*"
+            - Sid: WriteTheSite
+              Effect: Allow
+              Action:
+                - s3:PutObject
+                - s3:DeleteObject
+              Resource: !Sub "arn:aws:s3:::${SiteBucketName}/*"
+            - Sid: ListTheSite
+              Effect: Allow
+              Action: s3:ListBucket
+              Resource: !Sub "arn:aws:s3:::${SiteBucketName}"
+            - Sid: KeepTheState
+              Effect: Allow
+              Action:
+                - s3:GetObject
+                - s3:PutObject
+              Resource: !Sub "${StateBucket.Arn}/state/*"
+            # Put only: the function never reads a dry run's list; the owner's proof script does, under the owner's login.
+            - Sid: WriteTheDryRuns
+              Effect: Allow
+              Action: s3:PutObject
+              Resource: !Sub "${StateBucket.Arn}/dry-run/*"
+            # The dated notes, each written once: put only, never read back or deleted by the function.
+            - Sid: WriteTheNotes
+              Effect: Allow
+              Action: s3:PutObject
+              Resource: !Sub "${StateBucket.Arn}/published/*"
+            # Without ListBucket, S3 answers a missing state file with 403 instead of 404, and the first night needs 404.
+            - Sid: ListTheState
+              Effect: Allow
+              Action: s3:ListBucket
+              Resource: !GetAtt StateBucket.Arn
+            - Sid: SendTheEmail
+              Effect: Allow
+              Action: sns:Publish
+              Resource: !Ref PublishTopic
+      Events:
+        # 02:00 UTC: the model's function starts at 01:40 with a 900 s timeout, so it has ended by 01:55 (section 1).
+        Nightly:
+          Type: ScheduleV2
+          Properties:
+            ScheduleExpression: cron(0 2 * * ? *)
+            State: !Ref ScheduleState
+            RetryPolicy:
+              MaximumRetryAttempts: 0
+
+  # Created before the function, under its own name, so the first run can't race CloudFormation by
+  # auto-creating /aws/lambda/<name>.
+  PublishLogs:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub "/${AWS::StackName}/publish"
+      RetentionInDays: 30
+
+Outputs:
+  StateBucketName:
+    Value: !Ref StateBucket
+  PublishFunctionName:
+    Value: !Ref PublishFunction
+  PublishTopicArn:
+    Value: !Ref PublishTopic

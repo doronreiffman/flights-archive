@@ -1,6 +1,6 @@
 // The site's page script (docs/flight-lookup.md, "Pages", `fromhere.js`). The build writes every time it reads as a
 // UTC instant in a data- attribute: the page's last update in data-updated, a day's scheduled time in data-sched. It
-// compares them with the visitor's clock, so the visitor's time zone does not matter. Uploads are by hand, so a page
+// compares them with the visitor's clock, so the visitor's time zone does not matter. Pages are rebuilt and uploaded once a night, so a page
 // can be a day or more old when it is read; this script keeps an old page reading right, and works it out again each
 // time the page is shown again, so a tab left open does too.
 //

@@ -89,6 +89,9 @@ NAME_LIST = ("src/timeline/names.py", ["tests/test_names.py"])
 NAMES = "tests/test_timeline_views.py::test_the_page_holds_every_name_fromhere_js_reads"
 VIEWS_NAMES = ("src/timeline/views.py", [NAMES])
 FROMHERE_NAMES = ("src/timeline/static/fromhere.js", [NAMES])
+# The sentence checks (src/timeline/sentences.py, docs/nightly-site.md, "The sentence checks"): each count and each
+# stop, at the owner's numbers.
+SENTENCES = ("src/timeline/sentences.py", ["tests/test_timeline_sentences.py"])
 # The stage (src/model/stage.py): its own tests, and the day-boundary cases built by both the tagged rules and the
 # staged build and compared (tests/test_model_tagged.py), for a break that changes a result without refusing a build.
 STAGE = ("src/model/stage.py", ["tests/test_model_stage.py"])
@@ -121,6 +124,39 @@ DEPLOY_NIGHTLY = ("scripts/deploy_nightly.sh", ["tests/test_deploy_nightly.py"])
 # boards laid out from data/ with the digests compared, the model code's fingerprint, and the four checks
 # (docs/nightly-model.md, "The frozen record").
 NIGHTLY_CHECK = ("scripts/nightly_check.py", ["tests/test_nightly_check.py"])
+# The nightly site publish (src/publisher/, docs/nightly-site.md): the site bucket's S3 calls; the built folder's files,
+# typed as scripts/publish.sh types them, and the site code's fingerprint.
+PUBLISHER_BUCKET = ("src/publisher/bucket.py", ["tests/test_publisher_bucket.py"])
+PUBLISHER_SITE = ("src/publisher/site.py", ["tests/test_publisher_site.py"])
+# The upload: the bucket's name and the deletions guarded; new files, then replaced ones, the front page last, then the
+# deletions; the listing after compared with the build.
+PUBLISHER_UPLOAD = ("src/publisher/upload.py", ["tests/test_publisher_upload.py"])
+# Reading the model: latest.json read once, a missing one no model; a model of other model code refused; the three
+# tables timeline.load.load() reads fetched, each checked by size and SHA-256.
+PUBLISHER_SOURCE = ("src/publisher/source.py", ["tests/test_publisher_source.py"])
+# The state bucket: the state between nights replaced only while it is the object read; the dated note of each publish
+# written once, its times in --first-upload's form; the email only when the waiting list gains a code.
+PUBLISHER_NOTES = ("src/publisher/notes.py", ["tests/test_publisher_notes.py"])
+# The night (src/publisher/handler.py): read, build, check and upload in the design's order; nothing new uploads
+# nothing; the board's age, the wording and the guards stop a night before the upload; the dated note after the
+# listing matched, the email only when a name waits, the state last; the work folder, the pings and the drill.
+PUBLISHER_HANDLER = ("src/publisher/handler.py", ["tests/test_publisher_handler.py"])
+# The publish stack (publish-stack/, docs/nightly-site.md, sections 1, 5, 6, 8 and 10): its template, the layer's
+# DuckDB and tzdata pins and the folder's own samconfig.toml; and the development requirements' tzdata, the release CI
+# tests the site's Israel time with. The deploy script's tests read the folder's samconfig.toml too: the script refuses
+# one that does not name the publish stack.
+PUBLISH_STACK = ("publish-stack/template.yaml", ["tests/test_publish_stack.py"])
+PUBLISH_LAYER = ("publish-stack/layer/requirements.txt", ["tests/test_publish_stack.py"])
+PUBLISH_SAMCONFIG = ("publish-stack/samconfig.toml", ["tests/test_publish_stack.py", "tests/test_deploy_publish.py"])
+DEV_REQUIREMENTS = ("requirements-dev.txt", ["tests/test_publish_stack.py"])
+# The publish stack's deploy script (scripts/deploy_publish.sh): identity first, both bucket names read from their
+# stacks and checked, the publish stack and its own build folder named, HEAD's commit passed, the ping address read with
+# echo off at a terminal and neither address printed (docs/nightly-site.md, "Deploy and prove").
+DEPLOY_PUBLISH = ("scripts/deploy_publish.sh", ["tests/test_deploy_publish.py"])
+# The proof script (scripts/publish_check.py): the newest dry run's file list against a build on this machine of the
+# same model, by key, size, SHA-256 and content type, with both code fingerprints checked first (docs/nightly-site.md,
+# "Deploy and prove").
+PUBLISH_CHECK = ("scripts/publish_check.py", ["tests/test_publish_check.py"])
 
 # name -> (file, text as it stands, the broken replacement) ; model entries use MODEL below
 MODEL_MUTATIONS = {
@@ -804,7 +840,10 @@ COLLECTOR_MUTATIONS = {
     'views: partner line with the published name': (VIEWS, 'words.partner(own.name, lead, spoken, e, d)', 'words.partner(own.name, lead, whose.name, e, d)'),
     'views: airline dates where the worked-out line gives them': (VIEWS, '_so_far(whose, seen is None or not seen.names_airline_week)', '_so_far(whose, True)'),
     'views: no-flight-ahead chance from the 3-hour row': (VIEWS, 'next_flight = cancel(blend.row_for(None))', 'next_flight = cancel(3)'),
-    'site: names stop off': (SITE, '    if unnamed:\n        raise ValueError(', '    if False:\n        raise ValueError('),
+    "site: fallback list left empty": (SITE, "names_fallback=tuple(fallback))", "names_fallback=())"),
+    "site: waiting list swapped for the fallback list": (SITE, "names_waiting=tuple(names.waiting(records, table, c1_flights)),", "names_waiting=tuple(fallback),"),
+    "site: board time from the first board": (SITE, "Facts(board_time=last_check,", "Facts(board_time=first_check,"),
+    "site: story without its day": (SITE, 'f"{told[1]}, {story.day.day} {story.day:%B}"', "told[1]"),
     'site: the airline of each day': (SITE, 'for airline in [views.page_flight(page_rows, last_check, page_flights[page]).airline]', 'for airline in {f.airline for f in page_flights[page]}'),
     "views: the number's dates where the worked-out line gives them": (VIEWS, '_so_far(own, seen is None or not seen.names_number_week)', '_so_far(own, True)'),
     'views: a so-far line with no flights': (VIEWS, '    if own.flights:\n', '    if True:\n'),
@@ -821,7 +860,8 @@ COLLECTOR_MUTATIONS = {
     "views: a later day's chances on two lines": (VIEWS, 'body = _figs(figures) if top else [', 'body = _figs(figures) if True else ['),
     "views: a day already showing DELAYED shows the delay chance too": (VIEWS, "figures = headline[:1] if r.delayed else headline", "figures = headline"),
     "views: since line counts a flight removed before the last cancellation": (VIEWS, " and r.last_seen_at > last for r in rows", " for r in rows"),
-    'views: partner line without a spoken name': (VIEWS, '        if spoken is None:\n            raise ValueError(', '        if False:\n            raise ValueError('),
+    "views: no fallback on a partner page": (VIEWS, "        spoken = names.fallback(records.published[airline])\n", "        spoken = spoken\n"),
+    "views: fallback on the number's own page": (VIEWS, "    if airline != latest.airline and spoken is None:", "    if spoken is None:"),
     "views: #now renamed away from fromhere.js": (VIEWS_NAMES, """'<div id="now">'""", """'<div id="top">'"""),
     "views: a day's own lines renamed away from fromhere.js": (VIEWS_NAMES, """'<div class="own">'""", """'<div class="mine">'"""),
     "views: a pair renamed away from fromhere.js": (VIEWS_NAMES, '<div class="pair" data-after=', '<div class="option" data-after='),
@@ -885,6 +925,27 @@ COLLECTOR_MUTATIONS = {
     "names: one flight printed in the plural": (NAME_LIST, "'flight' if flights_n == 1 else 'flights'", "'flights'"),
     "names: no model exits 0": (NAME_LIST, "        return 2\n", "        return 0\n"),
     "names: the header does not say the count is not the pages' figure": (NAME_LIST, " (not the figure on the pages)", ""),
+    "names: fallback not title-cased": (NAME_LIST, "word[1:].lower()", "word[1:]"),
+    "names: fallback keeps runs of spaces": (NAME_LIST, "for word in published.split())", 'for word in published.split(" "))'),
+    "names: waiting keeps the kept names": (NAME_LIST, " if spoken(row[0]) is None]", "]"),
+    # the sentence checks: each count and each stop at the owner's numbers, and the build stopped by them
+    "sentences: first sight read on any number": (SENTENCES, 'upper = sum(all(by_id[fid]["canceled_at_first_sight"]', 'upper = sum(any(by_id[fid]["canceled_at_first_sight"]'),
+    "sentences: first-sight stop at 1 in 100": (SENTENCES, "holds=not upper * 200 > lower)", "holds=not upper * 100 > lower)"),
+    "sentences: a page of 14 counted short": (SENTENCES, "t.flights < words.MOSTLY_BELOW_NUMBER", "t.flights <= words.MOSTLY_BELOW_NUMBER"),
+    "sentences: the short share turned round": (SENTENCES, "holds=not upper * 4 < lower)", "holds=not upper * 4 > lower)"),
+    "sentences: an hour in the band": (SENTENCES, "15 <= m < 60", "15 <= m <= 60"),
+    "sentences: the band read on the smallest minutes": (SENTENCES, "return max(flown, default=None)", "return min(flown, default=None)"),
+    "sentences: band stop at 54%": (SENTENCES, "holds=not upper * 100 < lower * 55)", "holds=not upper * 100 < lower * 54)"),
+    "sentences: the floor not read": (SENTENCES, "holds=floor and falls and falls_again)", "holds=falls and falls_again)"),
+    "sentences: equal shares accepted": (SENTENCES, "falls = r3.cancelled * r24.flights < r24.cancelled * r3.flights", "falls = r3.cancelled * r24.flights <= r24.cancelled * r3.flights"),
+    "sentences: 24 and 70 not compared": (SENTENCES, "falls_again = r24.cancelled * r70.flights < r70.cancelled * r24.flights", "falls_again = True"),
+    "sentences: counts compared, not shares": (SENTENCES, "falls = r3.cancelled * r24.flights < r24.cancelled * r3.flights", "falls = r3.cancelled < r24.cancelled"),
+    "sentences: 24 and 70 equal accepted": (SENTENCES, "falls_again = r24.cancelled * r70.flights < r70.cancelled * r24.flights", "falls_again = r24.cancelled * r70.flights <= r70.cancelled * r24.flights"),
+    "sentences: floor read on the 3-hour row only": (SENTENCES, "    floor = all(r.clears_floor for r in (r3, r24, r70))\n", "    floor = r3.clears_floor\n"),
+    "sentences: check raises nothing": (SENTENCES, "    if failing:\n", "    if False:\n"),
+    "site: sentence checks not called": (SITE, "        sentences.check(readings)\n", ""),
+    "site: sentence checks off by default": (SITE, "snaps: list[dict], *, check_sentences: bool = True) -> Site:", "snaps: list[dict], *, check_sentences: bool = False) -> Site:"),
+    "site: build turns the checks off": (SITE, "render(table, obs, snaps, check_sentences=check_sentences)", "render(table, obs, snaps, check_sentences=False)"),
     # the runner itself: only a failing test is a catch, a run past the limit is killed whole and counts as caught
     'runner: any non-zero exit counts as caught': (RUNNER, '    if returncode == ExitCode.TESTS_FAILED:\n        return "CAUGHT"', '    if returncode != ExitCode.OK:\n        return "CAUGHT"'),
     'runner: an error does not fail the check': (RUNNER, '    return 1 if missed or errors else 0\n', '    return 1 if missed else 0\n'),
@@ -1020,6 +1081,149 @@ COLLECTOR_MUTATIONS = {
     "nightly check: identity not checked": (NIGHTLY_CHECK, "    if arn != IDENTITY:\n", "    if False:\n"),
     "nightly check: the Lambda's Python and processor read from this machine": (NIGHTLY_CHECK, """    print(f"lambda: Python {ran['python']}, {ran['machine']}; \"""", """    print(f"lambda: Python {platform.python_version()}, {platform.machine()}; \""""),
     "nightly check: this machine's Python and processor read from the manifest": (NIGHTLY_CHECK, """          f"mac: Python {platform.python_version()}, {platform.machine()}")""", """          f"mac: Python {ran['python']}, {ran['machine']}")"""),
+    # the site bucket: each file with its content type and max-age=300; every page of the listing; the in-memory
+    # bucket's hooks run outside its lock, so uploads at once reach them together
+    "publisher: page sent without its content type": (PUBLISHER_BUCKET, "                               ContentType=content_type,\n", ""),
+    "publisher: cache header not sent": (PUBLISHER_BUCKET, "                               CacheControl=cache_control,\n", ""),
+    "publisher: site listing stops after the first page": (PUBLISHER_BUCKET, '            if not page.get("IsTruncated"):\n', "            if True:\n"),
+    "publisher: the memory bucket's hook run inside its lock": (PUBLISHER_BUCKET, "            hook = self.hooks.pop((op, key), None)\n        if hook is not None:\n            hook()\n", "            hook = self.hooks.pop((op, key), None)\n            if hook is not None:\n                hook()\n"),
+    # the built folder: publish.sh's five types only, the marker never sent, the file-name rule, the front page; the
+    # list digest; the site code's fingerprint over every file but cached bytecode and dot-files
+    "publisher: any type accepted": (PUBLISHER_SITE, " for key in paths if Path(key).suffix not in TYPES]", " for key in paths if False]"),
+    "publisher: marker listed": (PUBLISHER_SITE, "    paths.pop(MARKER, None)\n", ""),
+    "publisher: a content type swapped": (PUBLISHER_SITE, '    ".css": "text/css; charset=utf-8",\n', '    ".css": "text/javascript; charset=utf-8",\n'),
+    "publisher: key rule off": (PUBLISHER_SITE, " for key in paths if not KEY.fullmatch(key)]", " for key in paths if False]"),
+    "publisher: list digest ignores the type": (PUBLISHER_SITE, r'f"{f.key}\t{f.size}\t{f.sha256}\t{f.content_type}\n"', r'f"{f.key}\t{f.size}\t{f.sha256}\n"'),
+    "publisher: fingerprint reads only .py files": (PUBLISHER_SITE, '        for path in folder.rglob("*"):\n', '        for path in folder.rglob("*.py"):\n'),
+    "publisher: fingerprint counts __pycache__": (PUBLISHER_SITE, 'part == "__pycache__" or ', ""),
+    "publisher: the allowlist widened": (PUBLISHER_SITE, '    ".txt": "text/plain; charset=utf-8",\n', '    ".txt": "text/plain; charset=utf-8",\n    ".ico": "image/x-icon",\n'),
+    "publisher: front page check off": (PUBLISHER_SITE, "    if FRONT_PAGE not in paths:\n", "    if False:\n"),
+    # the upload: the guards before the first file moves; new files, then replaced ones, the front page alone and last,
+    # then the deletions, each phase finished without an error before the next; the listing after, by name and size
+    "publisher: replaced files before new ones": (PUBLISHER_UPLOAD, "    _at_once(put, new, workers)  # 1. no live page links to these yet\n    _at_once(put, replaced, workers)  # 2. every link in these already resolves\n", "    _at_once(put, replaced, workers)  # 2. every link in these already resolves\n    _at_once(put, new, workers)  # 1. no live page links to these yet\n"),
+    "publisher: front page not last": (PUBLISHER_UPLOAD, "    _at_once(put, replaced, workers)  # 2. every link in these already resolves\n    _at_once(put, front, 1)  # 3. the front page, alone and last\n", "    _at_once(put, front, 1)  # 3. the front page, alone and last\n    _at_once(put, replaced, workers)  # 2. every link in these already resolves\n"),
+    "publisher: deletions before the uploads": (PUBLISHER_UPLOAD, "    _at_once(put, new, workers)  # 1. no live page links to these yet\n    _at_once(put, replaced, workers)  # 2. every link in these already resolves\n    _at_once(put, front, 1)  # 3. the front page, alone and last\n    for key in plan.deleted:  # 4. one at a time, after every upload\n        site.delete(key)\n", "    for key in plan.deleted:  # 4. one at a time, after every upload\n        site.delete(key)\n    _at_once(put, new, workers)  # 1. no live page links to these yet\n    _at_once(put, replaced, workers)  # 2. every link in these already resolves\n    _at_once(put, front, 1)  # 3. the front page, alone and last\n"),
+    "publisher: 25 deletions refused": (PUBLISHER_UPLOAD, "    if len(plan.deleted) > max_deletions:\n", "    if len(plan.deleted) >= max_deletions:\n"),
+    "publisher: deletion guard off": (PUBLISHER_UPLOAD, "    if len(plan.deleted) > max_deletions:\n", "    if False:\n"),
+    "publisher: bucket name guard off": (PUBLISHER_UPLOAD, "    if not (bucket_name.startswith(BUCKET_PREFIX) and len(bucket_name) > len(BUCKET_PREFIX)):\n", "    if False:\n"),
+    "publisher: a failed upload ignored": (PUBLISHER_UPLOAD, "        future.result()\n", "        pass\n"),
+    "publisher: one upload at a time": (PUBLISHER_UPLOAD, "ThreadPoolExecutor(max_workers=workers)", "ThreadPoolExecutor(max_workers=1)"),
+    "publisher: listing after ignores sizes": (PUBLISHER_UPLOAD, " if listed[key] != built[key])", " if False)"),
+    "publisher: listing after ignores extra keys": (PUBLISHER_UPLOAD, "    extra = sorted(listed.keys() - built.keys())\n", "    extra = []\n"),
+    "publisher: listing after ignores missing keys": (PUBLISHER_UPLOAD, "    missing = sorted(built.keys() - listed.keys())\n", "    missing = []\n"),
+    # reading the model: a missing pointer is no model, not an empty manifest; the model code's fingerprint; the three
+    # tables load() reads, each checked by size and by SHA-256
+    "publisher: table hash not checked": (PUBLISHER_SOURCE, "        if digest != sha256:\n", "        if False:\n"),
+    "publisher: table size not checked": (PUBLISHER_SOURCE, "        if got != size:\n", "        if False:\n"),
+    "publisher: model fingerprint guard off": (PUBLISHER_SOURCE, "    if theirs != own:\n", "    if False:\n"),
+    "publisher: a missing pointer read as an empty manifest": (PUBLISHER_SOURCE, '    if found is None:\n        raise ModelError(f"no {output.POINTER} in {models.name}: {NO_MODEL}")\n    manifest, _etag = found\n', "    manifest, _etag = found or ({}, None)\n"),
+    "publisher: snapshots not fetched": (PUBLISHER_SOURCE, 'TABLES = ("flights", "observations", "snapshots")', 'TABLES = ("flights", "observations")'),
+    # the state bucket: a note written once, keyed to the second, its times ending in Z; a state of another format, or
+    # with a field of another type, refused; a later state replaced only while it is the one read; a code emailed once
+    # while it waits, again if it comes back; the email naming the fallback the pages show
+    "publisher: note overwritable": (PUBLISHER_NOTES, "    state.put_new(key, body)\n", "    state.delete(key)\n    state.put_new(key, body)\n"),
+    "publisher: note key without seconds": (PUBLISHER_NOTES, 'KEY_TIME = "%Y%m%dT%H%M%SZ"', 'KEY_TIME = "%Y%m%dT%H%MZ"'),
+    "publisher: publish time written with its offset": (PUBLISHER_NOTES, "    return moment.strftime(Z_TIME)\n", "    return moment.isoformat()\n"),
+    "publisher: state format not checked": (PUBLISHER_NOTES, '    if doc.get("format") != FORMAT:\n', "    if False:\n"),
+    "publisher: state field types not checked": (PUBLISHER_NOTES, "    wrong = _wrong_types(doc)\n", "    wrong = []\n"),
+    "publisher: state always written new": (PUBLISHER_NOTES, "        state.replace(STATE_KEY, body, etag)\n", "        state.put_new(STATE_KEY, body)\n"),
+    "publisher: every waiting code is new": (PUBLISHER_NOTES, "    return sorted(set(waiting) - set(emailed))\n", "    return sorted(set(waiting))\n"),
+    "publisher: a code that left stays emailed": (PUBLISHER_NOTES, "    return sorted((set(emailed) & set(waiting)) | set(sent))\n", "    return sorted(set(emailed) | set(sent))\n"),
+    "publisher: email without the fallback": (PUBLISHER_NOTES, '"{names.fallback(published)}"', '"{published}"'),
+    "publisher: the code half of nothing-new dropped": (PUBLISHER_HANDLER, "\n                   and previous[\"site_code_sha256\"] == SITE_CODE_SHA256)", ")"),
+    "publisher: an unchanged night skips the age check": (PUBLISHER_HANDLER, "        board_time = notes.parse_z(previous[\"board_time\"])\n        _check_age(board_time, now)\n", "        board_time = notes.parse_z(previous[\"board_time\"])\n"),
+    "publisher: age limit off": (PUBLISHER_HANDLER, "    if age > MAX_AGE:\n", "    if False:\n"),
+    "publisher: board time read as this machine's local time": (PUBLISHER_HANDLER, "built.facts.board_time.replace(tzinfo=timezone.utc)", "built.facts.board_time.astimezone(timezone.utc)"),
+    "publisher: wording check not called": (PUBLISHER_HANDLER, "        _check_wording(out)\n", ""),
+    "publisher: wording result ignored": (PUBLISHER_HANDLER, "    found = check.scan(folder) + check.missing_notices(folder)\n    if found:\n", "    found = check.scan(folder) + check.missing_notices(folder)\n    if False:\n"),
+    "publisher: guards not called": (PUBLISHER_HANDLER, "        upload.guard(site.name, the_plan)\n", ""),
+    "publisher: dry run uploads": (PUBLISHER_HANDLER, "    if mode == \"dry_run\":\n", "    if False:\n"),
+    "publisher: state written before the upload": (PUBLISHER_HANDLER, "    with _timed(seconds, \"upload\"):\n        began = clock()\n        upload.upload(site, out, the_plan)\n        upload.verify(site, files)  # the listing after the last file: name for name, size for size\n        published = clock()\n    note = notes.note_key(published)\n    notes.write_note(state, note, notes.note_body(published, began, build_id, board_time, own, SITE_CODE_SHA256,\n                                                  cfg.commit, len(files), sum(file.size for file in files), digest))\n    sent, email = _send(mailer, new, message)\n    notes.write_state(state, notes.state_body(build_id, SITE_CODE_SHA256, board_time, len(files), waiting,\n                                              names_emailed=notes.emailed_after(waiting, emailed, sent)),\n                      previous_etag)\n", "    sent, email = _send(mailer, new, message)\n    notes.write_state(state, notes.state_body(build_id, SITE_CODE_SHA256, board_time, len(files), waiting,\n                                              names_emailed=notes.emailed_after(waiting, emailed, sent)),\n                      previous_etag)\n    with _timed(seconds, \"upload\"):\n        began = clock()\n        upload.upload(site, out, the_plan)\n        upload.verify(site, files)  # the listing after the last file: name for name, size for size\n        published = clock()\n    note = notes.note_key(published)\n    notes.write_note(state, note, notes.note_body(published, began, build_id, board_time, own, SITE_CODE_SHA256,\n                                                  cfg.commit, len(files), sum(file.size for file in files), digest))\n"),
+    "publisher: note written before the upload": (PUBLISHER_HANDLER, "    with _timed(seconds, \"upload\"):\n        began = clock()\n        upload.upload(site, out, the_plan)\n        upload.verify(site, files)  # the listing after the last file: name for name, size for size\n        published = clock()\n    note = notes.note_key(published)\n    notes.write_note(state, note, notes.note_body(published, began, build_id, board_time, own, SITE_CODE_SHA256,\n                                                  cfg.commit, len(files), sum(file.size for file in files), digest))\n", "    began = published = now\n    note = notes.note_key(published)\n    notes.write_note(state, note, notes.note_body(published, began, build_id, board_time, own, SITE_CODE_SHA256,\n                                                  cfg.commit, len(files), sum(file.size for file in files), digest))\n    with _timed(seconds, \"upload\"):\n        upload.upload(site, out, the_plan)\n        upload.verify(site, files)  # the listing after the last file: name for name, size for size\n"),
+    "publisher: a note on an unchanged night": (PUBLISHER_HANDLER, "        _check_age(board_time, now)\n        return _summary(\"unchanged\"", "        _check_age(board_time, now)\n        notes.write_note(state, notes.note_key(now), b\"{}\")\n        return _summary(\"unchanged\""),
+    "publisher: unchanged night rewrites the state": (PUBLISHER_HANDLER, "        _check_age(board_time, now)\n        return _summary(\"unchanged\"", "        _check_age(board_time, now)\n        notes.write_state(state, notes.state_body(build_id, SITE_CODE_SHA256, now, previous[\"files\"], previous[\"names_waiting\"], previous[\"names_emailed\"]), previous_etag)\n        return _summary(\"unchanged\""),
+    "publisher: a fault writing the email does not fail the night": (PUBLISHER_HANDLER, "    new, message = _compose(built.facts.names_waiting, emailed, board_time, build_id)\n", "    try:\n        new, message = _compose(built.facts.names_waiting, emailed, board_time, build_id)\n    except Exception:  # as when the words were written inside the send\'s try\n        new, message = [], None\n"),
+    "publisher: dry run skips writing the email": (PUBLISHER_HANDLER, "    new, message = _compose(built.facts.names_waiting, emailed, board_time, build_id)\n", "    new, message = (_compose(built.facts.names_waiting, emailed, board_time, build_id) if mode == \"publish\"\n                    else ([], None))\n"),
+    "publisher: email before the upload": (PUBLISHER_HANDLER, "    with _timed(seconds, \"upload\"):\n        began = clock()\n        upload.upload(site, out, the_plan)\n        upload.verify(site, files)  # the listing after the last file: name for name, size for size\n        published = clock()\n    note = notes.note_key(published)\n    notes.write_note(state, note, notes.note_body(published, began, build_id, board_time, own, SITE_CODE_SHA256,\n                                                  cfg.commit, len(files), sum(file.size for file in files), digest))\n    sent, email = _send(mailer, new, message)\n", "    sent, email = _send(mailer, new, message)\n    with _timed(seconds, \"upload\"):\n        began = clock()\n        upload.upload(site, out, the_plan)\n        upload.verify(site, files)  # the listing after the last file: name for name, size for size\n        published = clock()\n    note = notes.note_key(published)\n    notes.write_note(state, note, notes.note_body(published, began, build_id, board_time, own, SITE_CODE_SHA256,\n                                                  cfg.commit, len(files), sum(file.size for file in files), digest))\n"),
+    "publisher: email before the note": (PUBLISHER_HANDLER, "    note = notes.note_key(published)\n    notes.write_note(state, note, notes.note_body(published, began, build_id, board_time, own, SITE_CODE_SHA256,\n                                                  cfg.commit, len(files), sum(file.size for file in files), digest))\n    sent, email = _send(mailer, new, message)\n", "    sent, email = _send(mailer, new, message)\n    note = notes.note_key(published)\n    notes.write_note(state, note, notes.note_body(published, began, build_id, board_time, own, SITE_CODE_SHA256,\n                                                  cfg.commit, len(files), sum(file.size for file in files), digest))\n"),
+    "publisher: codes recorded when the send failed": (PUBLISHER_HANDLER, "        return [], f\"failed: {type(err).__name__}: {err}\"", "        return new, f\"failed: {type(err).__name__}: {err}\""),
+    "publisher: work folder not emptied first": (PUBLISHER_HANDLER, "    if work.exists():\n        shutil.rmtree(work)\n    work.mkdir(parents=True)\n", "    work.mkdir(parents=True, exist_ok=True)\n"),
+    "publisher: current folder not restored": (PUBLISHER_HANDLER, "            finally:\n                os.chdir(here)\n", "            finally:\n                pass\n"),
+    "publisher: build outside the work folder": (PUBLISHER_HANDLER, "            os.chdir(work)\n", ""),
+    "publisher: listing after not called": (PUBLISHER_HANDLER, "        upload.verify(site, files)  # the listing after the last file: name for name, size for size\n", ""),
+    "publisher: fingerprint guard not called": (PUBLISHER_HANDLER, "        source.check_code(manifest, own)\n", ""),
+    "publisher: drill after the reads": (PUBLISHER_HANDLER, "        raise DrillError(", "        source.read_pointer(models)\n        raise DrillError("),
+    "publisher: no start ping": (PUBLISHER_HANDLER, "    pinger(f\"{url}/start\" if url else \"\", \"\")\n", ""),
+    "publisher: no reason in the fail ping": (PUBLISHER_HANDLER, "pinger(f\"{url}/fail\" if url else \"\", f\"{type(err).__name__}: {err}\")", "pinger(f\"{url}/fail\" if url else \"\", \"\")"),
+    "publisher: summary not sent": (PUBLISHER_HANDLER, "        pinger(url, line)\n", ""),
+    "publisher: extensions not checked before": (PUBLISHER_HANDLER, "    _no_extensions(extensions, \"before the build\")\n", ""),
+    "publisher: extensions not checked after": (PUBLISHER_HANDLER, "    _no_extensions(extensions, \"after the build\")\n", ""),
+    "publisher: imports timeline.record": (PUBLISHER_HANDLER, "from __future__ import annotations\n", "from __future__ import annotations\nimport timeline.record\n"),
+    # the publish stack: no hold on the archive or CloudFront; the site bucket put, delete and list; the model bucket
+    # read on the pointer and the builds only; the dry runs and the notes put only, and nothing deletes from the state
+    # bucket, which is private, kept with the stack and never expires; nothing imported or exported; the start after
+    # the model's last possible end, switched off by default, no retries; the sizes; the layer's zone data; the
+    # addresses secret; one DuckDB, one tzdata, and the folder's samconfig.toml aimed at its own stack
+    "publish stack: the archive readable": (PUBLISH_STACK, '                - !Sub "arn:aws:s3:::${ModelBucketName}/models/*"\n', '                - !Sub "arn:aws:s3:::${ModelBucketName}/models/*"\n                - "arn:aws:s3:::flights-archive-archivebucket-onpwo5ns74tw/*"\n'),
+    "publish stack: a CloudFront permission": (PUBLISH_STACK, "            - Sid: WriteTheSite\n              Effect: Allow\n              Action:\n                - s3:PutObject\n                - s3:DeleteObject\n", "            - Sid: WriteTheSite\n              Effect: Allow\n              Action:\n                - s3:PutObject\n                - s3:DeleteObject\n                - cloudfront:CreateInvalidation\n"),
+    "publish stack: site bucket readable": (PUBLISH_STACK, "            - Sid: WriteTheSite\n              Effect: Allow\n              Action:\n                - s3:PutObject\n                - s3:DeleteObject\n", "            - Sid: WriteTheSite\n              Effect: Allow\n              Action:\n                - s3:PutObject\n                - s3:DeleteObject\n                - s3:GetObject\n"),
+    "publish stack: dry runs readable": (PUBLISH_STACK, "            - Sid: WriteTheDryRuns\n              Effect: Allow\n              Action: s3:PutObject\n", "            - Sid: WriteTheDryRuns\n              Effect: Allow\n              Action:\n                - s3:PutObject\n                - s3:GetObject\n"),
+    "publish stack: model bucket writable": (PUBLISH_STACK, "            - Sid: ReadTheModel\n              Effect: Allow\n              Action: s3:GetObject\n", "            - Sid: ReadTheModel\n              Effect: Allow\n              Action:\n                - s3:GetObject\n                - s3:PutObject\n"),
+    "publish stack: notes deletable": (PUBLISH_STACK, "            - Sid: WriteTheNotes\n              Effect: Allow\n              Action: s3:PutObject\n", "            - Sid: WriteTheNotes\n              Effect: Allow\n              Action:\n                - s3:PutObject\n                - s3:DeleteObject\n"),
+    "publish stack: state bucket public": (PUBLISH_STACK, "        BlockPublicPolicy: true\n", "        BlockPublicPolicy: false\n"),
+    "publish stack: state bucket deleted with the stack": (PUBLISH_STACK, "    DeletionPolicy: Retain\n", "    DeletionPolicy: Delete\n"),
+    "publish stack: state bucket expires": (PUBLISH_STACK, "      BucketEncryption:\n", "      LifecycleConfiguration:\n        Rules:\n          - Id: expire-after-a-year\n            Status: Enabled\n            ExpirationInDays: 365\n      BucketEncryption:\n"),
+    "publish stack: an exported output": (PUBLISH_STACK, "  PublishTopicArn:\n    Value: !Ref PublishTopic\n", "  PublishTopicArn:\n    Value: !Ref PublishTopic\n    Export:\n      Name: flights-archive-publish-topic\n"),
+    "publish stack: starts at 01:50": (PUBLISH_STACK, "ScheduleExpression: cron(0 2 * * ? *)", "ScheduleExpression: cron(50 1 * * ? *)"),
+    "publish stack: schedule on by default": (PUBLISH_STACK, "    Default: DISABLED\n", "    Default: ENABLED\n"),
+    "publish stack: function retries": (PUBLISH_STACK, "      EventInvokeConfig:\n        MaximumRetryAttempts: 0\n", "      EventInvokeConfig:\n        MaximumRetryAttempts: 2\n"),
+    "publish stack: schedule retries": (PUBLISH_STACK, "            RetryPolicy:\n              MaximumRetryAttempts: 0\n", "            RetryPolicy:\n              MaximumRetryAttempts: 2\n"),
+    "publish stack: more than one run at a time": (PUBLISH_STACK, "      ReservedConcurrentExecutions: 1\n", "      ReservedConcurrentExecutions: 2\n"),
+    "publish stack: memory 2048": (PUBLISH_STACK, "      MemorySize: 3008\n", "      MemorySize: 2048\n"),
+    "publish stack: system zone data": (PUBLISH_STACK, '          PYTHONTZPATH: ""\n', ""),
+    "publish stack: email address shown": (PUBLISH_STACK, "  AlertEmail:\n    Type: String\n    NoEcho: true\n", "  AlertEmail:\n    Type: String\n"),
+    "publish layer: another DuckDB": (PUBLISH_LAYER, "duckdb==1.5.6", "duckdb==1.5.5"),
+    "publish layer: tzdata unpinned": (PUBLISH_LAYER, "tzdata==2026.5", "tzdata>=2026.5"),
+    "dev requirements: another tzdata": (DEV_REQUIREMENTS, "tzdata==2026.5", "tzdata==2026.4"),
+    "publish samconfig: aimed at the model": (PUBLISH_SAMCONFIG, 'stack_name = "flights-archive-publish"', 'stack_name = "flights-archive-model"'),
+    # the publish stack's deploy script: the state given, the folder's samconfig.toml its own stack's, a clean tree
+    # before the AWS calls and again before the commit is read, identity first, both buckets within their stacks'
+    # prefixes, the stack and the build folder named, HEAD's commit passed, both addresses checked and never shown
+    "deploy publish: identity not checked": (DEPLOY_PUBLISH, 'if [ "$who" != "$EXPECTED" ]; then', "if false; then"),
+    "deploy publish: stack not named": (DEPLOY_PUBLISH, ' --stack-name "$STACK"', ""),
+    "deploy publish: build folder not named": (DEPLOY_PUBLISH, " --build-dir .aws-sam/build", ""),
+    "deploy publish: commit not HEAD's": (DEPLOY_PUBLISH, 'commit=$(git -C "$ROOT" rev-parse HEAD)', 'commit=$(git -C "$ROOT" rev-parse HEAD~0^{tree})'),
+    "deploy publish: any argument accepted": (DEPLOY_PUBLISH, '  *) echo "give the schedule\'s state, DISABLED or ENABLED, and nothing else; nothing deployed" >&2; exit 1 ;;', "  *) state=${1:-DISABLED} ;;"),
+    "deploy publish: no argument taken as DISABLED": (DEPLOY_PUBLISH, "  1:DISABLED | 1:ENABLED) state=$1 ;;", "  0: | 1:DISABLED | 1:ENABLED) state=${1:-DISABLED} ;;"),
+    "deploy publish: the stack name check removed": (DEPLOY_PUBLISH, 'if ! grep -qsxF "stack_name = \\"$STACK\\"" "$FOLDER/samconfig.toml"; then', "if false; then"),
+    "deploy publish: changes no commit holds accepted": (DEPLOY_PUBLISH, 'if [ -n "$changes" ]; then', "if false; then"),
+    "deploy publish: a tree git cannot read accepted": (DEPLOY_PUBLISH, 'if ! changes=$(git -C "$ROOT" status --porcelain --untracked-files=normal); then', 'if ! changes=$(git -C "$ROOT" status --porcelain --untracked-files=normal 2>/dev/null || true); then'),
+    "deploy publish: ignored files counted as changes": (DEPLOY_PUBLISH, "--untracked-files=normal); then", "--untracked-files=normal --ignored); then"),
+    "deploy publish: git's setting for new files followed": (DEPLOY_PUBLISH, " status --porcelain --untracked-files=normal)", " status --porcelain)"),
+    "deploy publish: the tree checked only after the identity check": (DEPLOY_PUBLISH, "\nclean_tree\nwho=$(", "\nwho=$("),
+    "deploy publish: the tree not checked again before the commit is read": (DEPLOY_PUBLISH, "clean_tree  # again: the tree may have changed while the prompts waited\n", ""),
+    "deploy publish: the starting folder's tree checked": (DEPLOY_PUBLISH, 'git -C "$ROOT" status', "git status"),
+    "deploy publish: site bucket not checked": (DEPLOY_PUBLISH, "  flights-archive-site-sitebucket-?*) ;;", "  *) ;;"),
+    "deploy publish: model bucket not checked": (DEPLOY_PUBLISH, "  flights-archive-model-modelbucket-?*) ;;", "  *) ;;"),
+    "deploy publish: any ping address accepted": (DEPLOY_PUBLISH, "  https://hc-ping.com/?*) ;;", "  *) ;;"),
+    "deploy publish: a bare ping address accepted": (DEPLOY_PUBLISH, "  https://hc-ping.com/?*) ;;", "  https://hc-ping.com/*) ;;"),
+    "deploy publish: the ping address printed": (DEPLOY_PUBLISH, "  https://hc-ping.com/?*) ;;", '  https://hc-ping.com/?*) echo "ping address: $url" ;;'),
+    "deploy publish: ping address with a space accepted": (DEPLOY_PUBLISH, '  *[[:space:]]*) echo "the ping address has a space in it; nothing deployed" >&2; exit 1 ;;\n', ""),
+    "deploy publish: any email accepted": (DEPLOY_PUBLISH, '  *) echo "the email address is not of the form name@domain.tld; nothing deployed" >&2; exit 1 ;;', "  *) ;;"),
+    "deploy publish: an email with a space accepted": (DEPLOY_PUBLISH, '  *[[:space:]]*) echo "the email address has a space in it; nothing deployed" >&2; exit 1 ;;\n', ""),
+    "deploy publish: the email printed": (DEPLOY_PUBLISH, "  ?*@?*.?*) ;;", '  ?*@?*.?*) echo "email address: $email" ;;'),
+    "deploy publish: run where it was started": (DEPLOY_PUBLISH, 'cd "$FOLDER"\n', ""),
+    "deploy publish: the address echoed at a terminal": (DEPLOY_PUBLISH, "  stty -echo\n", ""),
+    "deploy publish: echo left off after an interrupt": (DEPLOY_PUBLISH, "  trap 'stty echo' EXIT\n", ""),
+    "deploy publish: echo off through the email and sam deploy's confirmation": (DEPLOY_PUBLISH, "  stty echo\n", ""),
+    "publish check: hashes not compared": (PUBLISH_CHECK, '        if a["size"] != b["size"] or a["sha256"] != b["sha256"]:\n', '        if a["size"] != b["size"]:\n'),
+    "publish check: content types not compared": (PUBLISH_CHECK, '        if a["content_type"] != b["content_type"]:\n', "        if False:\n"),
+    "publish check: files only on the Mac not reported": (PUBLISH_CHECK, '    lines += [f"only in mac: {key}" for key in sorted(mac.keys() - lam.keys())]\n', ""),
+    "publish check: files only in the function not reported": (PUBLISH_CHECK, '    lines = [f"only in lambda: {key}" for key in sorted(lam.keys() - mac.keys())]\n', "    lines = []\n"),
+    "publish check: site code not compared": (PUBLISH_CHECK, '    if SITE_CODE_SHA256 != doc["site_code_sha256"]:\n', "    if False:\n"),
+    "publish check: model code not compared": (PUBLISH_CHECK, '    if own != doc["model_fingerprint"]:\n', "    if False:\n"),
+    "publish check: exit 0 on a difference": (PUBLISH_CHECK, "    return 1 if lines else 0\n", "    return 0\n"),
+    "publish check: the oldest dry run read": (PUBLISH_CHECK, "    key = max(item.key for item in items)\n", "    key = min(item.key for item in items)\n"),
 }
 
 MUTATIONS = {name: (MODEL, old, new) for name, (old, new) in MODEL_MUTATIONS.items()} | COLLECTOR_MUTATIONS

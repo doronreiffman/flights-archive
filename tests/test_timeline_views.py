@@ -1236,14 +1236,22 @@ def test_one_airline_per_page_when_the_grouping_differs_by_day():
     assert "is also sold as LO 155" in text(newest_lot) and "is also sold as" not in text(newest_alone)
 
 
-def test_a_partner_line_needs_a_spoken_name():
-    """Question 5: the partner line always names its airline by its spoken name, never "its airline's history"; a page
-    whose grouping airline has none stops, naming it (build.render stops first, naming every one)."""
+def test_a_partner_line_without_a_spoken_name_takes_the_airports_name():
+    """docs/nightly-site.md, "A missing spoken name": the partner line always names its airline, never "its airline's
+    history"; when the airline has no kept name, the page takes the airport's own name, its runs of spaces closed up
+    and each word given one capital, as data and with the possessive rule. The airline's own page is unchanged: it
+    still says "its airline" (given 100 or more flights, so that the page names the airline's history at all; below
+    that it prints a literal "its airline" whatever the name)."""
     assert names.spoken("ZZ") is None
-    fs = [flight("zz", airline="ZZ", flight_no="1"), flight("ly", flight_no="9001")]
-    with pytest.raises(ValueError, match=r"\bZZ\b"):
-        page_of(*fs, only="ly")
-    assert "its airline" in text(page_of(*fs, only="zz"))  # its own page takes the "its airline" forms
+    fs = [flight("zz", airline="ZZ", flight_no="1", airline_name="ZED  AIRWAYS"), flight("ly", flight_no="9001")]
+    page = page_of(*fs, only="ly")
+    assert ("LY 9001 is also sold as ZZ 1, so the numbers here are worked out from Zed Airways' history."
+            in text(page))
+    assert '<span class="d">Zed Airways</span>' in page
+    one_word = [flight("zz", airline="ZZ", flight_no="1", airline_name="ZEDAIR"), flight("ly", flight_no="9001")]
+    assert "worked out from Zedair's history." in text(page_of(*one_word, only="ly"))
+    own = text(page_of(*fs, only="zz", records=records_of(fs, ZZ=blend.Tally(127, 0, 127, 0, (), None))))
+    assert "its airline's history" in own and "Zed Airways" not in own
 
 
 def test_the_all_airlines_forms_and_bounds():
@@ -1749,7 +1757,7 @@ SECTIONS = {
         "Then, how soon the flight leaves. The closer a flight gets, the fewer cancellations are still to come. Of flights still on 3 days before, 1.6% were cancelled later. Of flights still on 3 hours before, 0.4%. So a flight's chance is adjusted for the time it has left. If flights this close to leaving are cancelled half as often as flights in general, the flight's chance is halved. When the time left falls between two rows of the front page's table, the site uses the row with more time to go: with 10 hours left, the “12 hours away” row. A page with no flight ahead uses the “3 days away” row.",
         "A chance is never zero. Even a flight number with no cancelled flight takes a share of its airline's figure. Below 1%, a chance reads “under 1%”. A flight number with a clean history can still show a higher chance, when its airline cancels often. A flight number with no flights yet gets its airline's figure, and an airline with none gets the figure for all flights.",
         "The chance of a delay is worked out the same way, counting flights delayed an hour or more in place of cancelled flights. Three things differ. It counts only flights that flew. It starts from all departures or all arrivals at Ben Gurion, whichever the flight is. And it isn't adjusted for how soon the flight leaves, because the chance of a delay is about the same however soon you fly. Among departures that flew, about 8% were delayed an hour or more. Among arrivals, about 5%.",
-        "What this can't do yet. This is a simple first version, and the record only goes back to 27 October 2026. One bad week can move a short history a long way. That is why a flight's page gives the dates when one bad week is behind its figures. The adjustment for how soon a flight leaves is the same for every airline and every flight. And so far the record holds no really bad day at the airport. A storm, a strike or a security closure is when you'd most want this site, and it's when these numbers are most wrong. A tested version is planned to take this one's place.",
+        "What this can't do yet. This is a simple first version, and the record only goes back to 27 October 2026. One bad week can move a short history a long way. That is why a flight's page gives the dates when one bad week is behind its figures. The adjustment for how soon a flight leaves is the same for every airline and every flight. And the numbers know nothing about the news or the weather. A storm, a strike or a security closure is when you'd most want this site, and it's when these numbers are most wrong. A tested version is planned to take this one's place.",
     ],
     "The table for all flights, and who is counted": [
         "What the table shows. The table on the front page looks at six moments before a flight's scheduled time: 3 days, 2 days, 1 day, 12 hours, 6 hours and 3 hours. For each one it takes every flight that was still on then, and gives the share that were cancelled later.",
@@ -1815,7 +1823,7 @@ SECTIONS = {
     "How it's built": [
         "Collecting. The program runs on AWS Lambda and saves each version once, to storage where it is locked for ten years. The lock is S3 Object Lock in governance mode, set on each saved version for 3,650 days from the moment it is saved. The saved versions aren't published. This site shows only what is worked out from them.",
         "From saved versions to pages. A Python data model turns the saved versions into one history per flight, and this site is generated from that model. The model is kept as Parquet files, and the site's build reads them with DuckDB. The same data always gives the same pages, byte for byte: the build uses no clock and no random numbers.",
-        "The pages are plain HTML and CSS with two small scripts. One runs the search box. The other works out how old the page is, and how long is left before a flight, from the clock on your own device. Every page can still be read with scripts turned off, and nothing is loaded from any other site. I upload the pages by hand. Before each upload, a check reads every page and refuses the upload if it finds wording that claims more than the airport's list showed.",
+        "The pages are plain HTML and CSS with two small scripts. One runs the search box. The other works out how old the page is, and how long is left before a flight, from the clock on your own device. Every page can still be read with scripts turned off, and nothing is loaded from any other site. A program builds the pages again every night and uploads them. If a night's build fails, the pages from the night before stay up. Before each upload, a check reads every page and refuses the upload if it finds wording that claims more than the airport's list showed.",
         "The ranges are two standard errors either side of a figure on the logit scale, so they never fall below zero. The standard error is the larger of two grouped ones: flights grouped by airline and week, and by day.",
         "Tests. Every rule has tests, and the tests are themselves checked by breaking the code on purpose and confirming that a test fails.",
         "What is frozen. The counting rules and the sign test are fixed in the code tagged record-v1. The mix behind a flight's chance is separate code and no part of that freeze.",

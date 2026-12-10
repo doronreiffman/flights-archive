@@ -371,8 +371,9 @@ def flight_page(rows: list[Row], partners: dict[str, tuple[Row, ...]],
     flights table by flight_id, for the partner line's number, C8's lead of the traveller's (or newest) day's flight.
     Each day ahead labelled UPCOMING carries its prepared chances, one already showing DELAYED its cancellation chance
     alone (_chances); any other day ahead carries none, and neither does a page whose airport has no rate to start
-    from (Question 1's structure). ValueError when the partner line's airline
-    has no spoken name (build.render stops first, naming every one)."""
+    from (Question 1's structure). When the partner line's airline has no kept spoken name, the whole page names it
+    by the airport's own name, title-cased (names.fallback; docs/nightly-site.md, "A missing spoken name"); a page
+    with no partner line keeps "its airline" where no name is kept."""
     by_time, ahead = _days(rows, updated)
     later = ahead[1:]
     past = [r for r in reversed(by_time) if r.sched_utc_final <= updated]
@@ -392,6 +393,8 @@ def flight_page(rows: list[Row], partners: dict[str, tuple[Row, ...]],
 
     grouped = page_flight(rows, updated, flights_)
     airline, spoken = grouped.airline, names.spoken(grouped.airline)
+    if airline != latest.airline and spoken is None:  # the partner line's airline, with no kept name
+        spoken = names.fallback(records.published[airline])
     mine, theirs = records.numbers[(latest.airline, latest.flight_no, latest.direction)], records.airlines[airline]
     cancel = partial(blend.cancel_chance, mine, theirs, records.airport)
     next_flight = cancel(blend.row_for(None))  # no flight ahead: the 70-hour row
@@ -400,8 +403,6 @@ def flight_page(rows: list[Row], partners: dict[str, tuple[Row, ...]],
     carries = {r.flight_id for r in ahead if chances and r.label == words.UPCOMING}
     lead = None
     if airline != latest.airline:  # "LY 9255 is also sold as LO 155, so the numbers here are worked out from LOT's …"
-        if spoken is None:
-            raise ValueError(f"{number}'s partner line names {airline}, which has no spoken name (timeline/names.py)")
         grouping = blend.lead(grouped, by_id)
         lead = f"{grouping['airline']} {grouping['flight_no']}"
     last = mine.last_cancelled
@@ -608,7 +609,7 @@ def how_it_works_page(summary: Summary, airport: blend.Airport, attribution: str
 <p><b>Then, how soon the flight leaves.</b> The closer a flight gets, the fewer cancellations are still to come.{_shares(airport)} So a flight's chance is adjusted for the time it has left. If flights this close to leaving are cancelled half as often as flights in general, the flight's chance is halved. When the time left falls between two rows of the front page's table, the site uses the row with more time to go: with 10 hours left, the “12 hours away” row. A page with no flight ahead uses the “3 days away” row.</p>
 <p><b>A chance is never zero.</b> Even a flight number with no cancelled flight takes a share of its airline's figure. Below 1%, a chance reads “under 1%”. A flight number with a clean history can still show a higher chance, when its airline cancels often. A flight number with no flights yet gets its airline's figure, and an airline with none gets the figure for all flights.</p>
 <p><b>The chance of a delay is worked out the same way,</b> counting flights delayed an hour or more in place of cancelled flights. Three things differ. It counts only flights that flew. It starts from all departures or all arrivals at Ben Gurion, whichever the flight is. And it isn't adjusted for how soon the flight leaves, because the chance of a delay is about the same however soon you fly.{_delays(airport)}</p>
-<p><b>What this can't do yet.</b> This is a simple first version, and the record only goes back to {since}. One bad week can move a short history a long way. That is why a flight's page gives the dates when one bad week is behind its figures. The adjustment for how soon a flight leaves is the same for every airline and every flight. And so far the record holds no really bad day at the airport. A storm, a strike or a security closure is when you'd most want this site, and it's when these numbers are most wrong. A tested version is planned to take this one's place.</p>
+<p><b>What this can't do yet.</b> This is a simple first version, and the record only goes back to {since}. One bad week can move a short history a long way. That is why a flight's page gives the dates when one bad week is behind its figures. The adjustment for how soon a flight leaves is the same for every airline and every flight. And the numbers know nothing about the news or the weather. A storm, a strike or a security closure is when you'd most want this site, and it's when these numbers are most wrong. A tested version is planned to take this one's place.</p>
 </section>
 <section>
 <h2>The table for all flights, and who is counted</h2>
@@ -671,7 +672,7 @@ def how_it_works_page(summary: Summary, airport: blend.Airport, attribution: str
 <h2>How it's built</h2>
 <p><b>Collecting.</b> The program runs on AWS Lambda and saves each version once, to storage where it is locked for ten years. The lock is S3 Object Lock in governance mode, set on each saved version for 3,650 days from the moment it is saved. The saved versions aren't published. This site shows only what is worked out from them.</p>
 <p><b>From saved versions to pages.</b> A Python data model turns the saved versions into one history per flight, and this site is generated from that model. The model is kept as Parquet files, and the site's build reads them with DuckDB. The same data always gives the same pages, byte for byte: the build uses no clock and no random numbers.</p>
-<p><b>The pages</b> are plain HTML and CSS with two small scripts. One runs the search box. The other works out how old the page is, and how long is left before a flight, from the clock on your own device. Every page can still be read with scripts turned off, and nothing is loaded from any other site. I upload the pages by hand. Before each upload, a check reads every page and refuses the upload if it finds wording that claims more than the airport's list showed.</p>
+<p><b>The pages</b> are plain HTML and CSS with two small scripts. One runs the search box. The other works out how old the page is, and how long is left before a flight, from the clock on your own device. Every page can still be read with scripts turned off, and nothing is loaded from any other site. A program builds the pages again every night and uploads them. If a night's build fails, the pages from the night before stay up. Before each upload, a check reads every page and refuses the upload if it finds wording that claims more than the airport's list showed.</p>
 <p><b>The ranges</b> are two standard errors either side of a figure on the logit scale, so they never fall below zero. The standard error is the larger of two grouped ones: flights grouped by airline and week, and by day.</p>
 <p><b>Tests.</b> Every rule has tests, and the tests are themselves checked by breaking the code on purpose and confirming that a test fails.</p>
 <p><b>What is frozen.</b> The counting rules and the sign test are fixed in the code tagged {tagged}. The mix behind a flight's chance is separate code and no part of that freeze.</p>

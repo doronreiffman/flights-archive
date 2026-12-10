@@ -89,12 +89,12 @@ From the repo root:
 ```bash
 python3.13 -m venv .venv && source .venv/bin/activate
 pip install -r requirements-dev.txt
-pytest --cov=collector --cov=model --cov=nightly --cov=timeline
-cfn-lint --regions il-central-1 -- template.yaml site-template.yaml model-stack/template.yaml
+pytest --cov=collector --cov=model --cov=nightly --cov=timeline --cov=publisher
+cfn-lint --regions il-central-1 -- template.yaml site-template.yaml model-stack/template.yaml publish-stack/template.yaml
 python scripts/mutation_check.py
 ```
 
-The mutation check breaks each rule in turn and expects a test to fail; it is 850 short pytest runs, about 25 minutes on my Mac (measured at 840). It edits source files in place while it runs, so run nothing else from the checkout meanwhile. The tests in `tests/test_timeline_search.py` and `tests/test_timeline_fromhere.py` run the search box's JavaScript and the page script every page loads (`fromhere.js`) under Node; each module is skipped as a whole where Node is missing. CI runs pytest, which includes both Node modules, and `scripts/mutation_check.py` on every push, which costs nothing on GitHub's free tier at this repo's push rate.
+The mutation check breaks each rule in turn and expects a test to fail; it is 998 short pytest runs, about 15 minutes on my Mac (measured at 998 on 2026-12-10). It edits source files in place while it runs, so run nothing else from the checkout meanwhile. The tests in `tests/test_timeline_search.py` and `tests/test_timeline_fromhere.py` run the search box's JavaScript and the page script every page loads (`fromhere.js`) under Node; each module is skipped as a whole where Node is missing. CI runs pytest, which includes both Node modules, and `scripts/mutation_check.py` on every push, which costs nothing on GitHub's free tier at this repo's push rate.
 
 The tests use 38 real rows of the board (see `tests/fixtures/README.md`). Once the collector has stored its first reply, swap those rows for rows from it. `tests/test_template.py` pins the infrastructure settings safety depends on: no retries, the timeout, the lock and the permissions.
 
@@ -143,6 +143,72 @@ It reads `latest.json` and the five tables from the model bucket, refuses tables
 **The alert** is one healthchecks.io check, period 1 day, grace 1 hour. It gets a start ping and then a success or a failure; a killed night sends no success and is marked down after the grace. A night that never ran (schedule off, function broken, account trouble) leaves the check without a ping for a day and an hour, and an email goes out. The check sits outside AWS. If healthchecks.io itself is down, no alert goes out. Until 2026-12-10 the function pinged the collector's check, not one of its own ([nightly-model-plan.md](nightly-model-plan.md), deviation 13), so a killed night or one that never ran would have sent no alert. It was deployed again that day with its own check's address, and the drill showed the failure on that check alone.
 
 **Cost**: see [nightly-model.md](nightly-model.md), "Cost".
+
+## Nightly site publish
+
+Status: built, not yet deployed. Design, sizes and the reasons: [nightly-site.md](nightly-site.md); how it was built, and where the build departed from the plan: [nightly-site-plan.md](nightly-site-plan.md), "Deviations". Once a night (02:00 UTC, after the model's function has ended) a function in a stack of its own, `flights-archive-publish` (`publish-stack/template.yaml`), does this:
+
+1. Pings healthchecks.io's `/start`, empties its work folder under `/tmp`, reads `latest.json` from the model bucket once and reads its own `state/published.json`. It stops if the model was built by other model code or another DuckDB than its own package holds.
+2. If the pointer names the build already published, by the same site code, it uploads nothing: it checks the published board's age and reports "unchanged".
+3. Otherwise it downloads the three tables the pointer names (`flights`, `observations`, `snapshots`), each checked by size and SHA-256, and builds the site with `timeline.build.build()`, whose own checks, the sentence checks among them, stop the night. It stops on a board more than 26 hours old, and on the wording check's hits.
+4. It types every file, lists the site bucket and checks the guards (the bucket's name, and no more than 25 deletions). It then uploads: new files, then replaced files with the front page last, then deletions.
+5. It lists the site bucket again, which must match the build name for name and size for size. It then writes the dated note of this publish, once, sends the email if an airline has started to need a spoken name, and writes `state/published.json`.
+6. It logs one summary line and sends it as the success ping. Any error is logged, sent to `/fail` and raised. An error before the upload leaves the public site as it was.
+
+The function reads the model bucket (`latest.json` and `models/*`) and writes the site bucket and its own state bucket; it never reads the archive bucket and never calls data.gov.il. The stack imports nothing and exports nothing, so a change to it puts no change set on the other three.
+
+**Deploying** (on the owner's go, from a clean committed tree). Run `sh scripts/deploy_publish.sh DISABLED` (or `ENABLED`) in a terminal window: the script needs a real terminal to turn echo off and to ask for confirmation. The state is always given, and no argument is refused. It refuses a tree with changes no commit holds, before any AWS call and again before the build, checks that the `flights-sam` profile is the project's user, and reads the model's and the site's bucket names from those stacks' outputs, refusing a name outside their own prefix. It asks for two addresses: this check's own healthchecks.io ping address (echo off, never printed; the collector's and the model's checks have addresses of the same form, and neither is this one) and the address the emails go to. It passes the commit, `git rev-parse HEAD`, to the stack for the dated notes, builds in `publish-stack/` and runs `sam deploy` with `--confirm-changeset`: review the change set, which on the first deploy must hold only new resources in `flights-archive-publish`, and confirm. Afterwards the other three stacks show no change. On the first deploy, AWS sends one email to confirm the subscription.
+
+**The order of deploys.** A change to `src/model/` or to DuckDB is deployed to the model's stack first (`sh scripts/deploy_nightly.sh ENABLED`), then to this one, the same day. The function refuses a model built by other model code. If the second deploy is forgotten, the night fails, the check emails, and the site stays as the night before left it.
+
+The first deploy leaves the schedule off. The owner's checklist, in [nightly-site-plan.md](nightly-site-plan.md), "Deploy and prove: the owner's checklist", then runs the dry run, the proof and the drill (below), a first publish by hand with the owner watching, and only then `sh scripts/deploy_publish.sh ENABLED`. Between the merge and that first publish, do not upload a new build with `scripts/publish.sh`: its "How it's built" sentence says a program uploads the pages every night, and that is not yet true.
+
+**A run by hand.** `{}` as the payload is a real publish, as the schedule's event is. The function name and `StateBucketName` are the stack's outputs. Write the output file outside the checkout (here `/tmp/publish-out.json`), so that the deploy script's clean-tree check has nothing to refuse:
+
+```bash
+aws lambda invoke --function-name <PublishFunctionName> --invocation-type Event --payload '{}' \
+  --cli-binary-format raw-in-base64-out /tmp/publish-out.json --profile flights-sam --region il-central-1
+```
+
+The summary is the success ping's body in healthchecks.io, and in the log group `/flights-archive-publish/publish`.
+
+**The dry run** is the same command with `--payload '{"dry_run": true}'`. It reads, builds and checks as a night does, even when nothing is new, then touches nothing public: no upload, no state, no dated note, no email sent. It writes the email's words as a night would, so a fault in them fails the dry run too. It writes one file, `dry-run/<UTC time>.json`, to the state bucket: the build's fields and every file's key, size, SHA-256 and content type. It is also the first measurement in a Lambda: seconds by step, memory, disk, and `tzpath`.
+
+**The proof script** compares that dry run with a build on the Mac of the same model build, from this checkout:
+
+```bash
+PYTHONPATH=src .venv/bin/python scripts/publish_check.py --state-bucket <StateBucketName> \
+  --model-bucket <ModelBucketName> --work <a new folder>
+```
+
+It reads the newest dry run's file, and refuses to compare unless this checkout's site code and model code fingerprints are the function's, naming the commit to check out. It downloads the three tables of the model build the dry run read, builds the site with every check on, and compares file by file: a key on one side only, a size or SHA-256 that differs, a content type that differs. It prints `identical: every file's key, size, SHA-256 and content type` and exits 0 when nothing differs; 1 on any difference or an unexpected error; 2 when it refuses to compare. Nothing is written to either bucket. `--work` must be a new or empty folder.
+
+**The drill** fails on purpose before anything is read, to prove the alert, and sends one test email through the topic: the same command with `--payload '{"drill": true}'`. This function's own check, not the collector's or the model's, should show a failure whose reason says the alert drill of the nightly site publish and that the test email was sent, and the test email should arrive. A dry run clears the failure. Run the drill after every deploy of this stack: the email is the only sign that the address still receives, and it can lapse unseen.
+
+**The summary line** is one JSON line with:
+
+- `action` (`published`, `unchanged` or `dry_run`), `model_build_id`, `board_time` and `board_age_hours`;
+- `files` (`total`, `new`, `replaced` and `deleted`, as planned against the site bucket's listing), `bytes` and `pages` (`day` and `flight`), each null on a night that built nothing;
+- `story`, the flight the front page features, and `sentences`, the counts each sentence check measured (sentences 2 to 4 as the upper and lower counts, sentence 5 as the cancelled and flights counts of its three rows);
+- `names_waiting`, the airlines that need a spoken name (the whole standing list, every night), and `names_fallback`, the airlines whose pages used the fallback name that night;
+- `email` (`none`, `sent: <codes>` or `failed: <reason>`), `note` (the dated note's key, empty when none was written) and `dry_run` (a dry run's file key, empty otherwise);
+- `seconds` by step (`read`, `build`, `check`, `upload` and `total`; an unchanged night has only `read` and `total`) and `seconds_left`;
+- `memory_mb` (the peak and the function's configured memory) and `tmp_mb` (the peak and the disk's total size, as read);
+- `model_fingerprint`, `site_code_sha256`, `commit`, `duckdb`, `python`, `tzdata` (the package's version, or null) and `tzpath` (where the zone data was read from; `[]` means the layer's `tzdata` package).
+
+**The memory rule** is the model's: act when memory passes 2,400 MB on the function's own figure, `memory_mb.peak`. AWS's `REPORT` line counts more, as the model's does (see above), and this function has no measure of it yet ([nightly-site.md](nightly-site.md), "Sizing"). The rules for acting on the seconds are set after the first seven nights.
+
+**The dated notes.** On every night that publishes, after the listing after the upload has matched and before the state is written, the function writes one small JSON object to the state bucket (`StateBucketName` in the stack's outputs): `published/<UTC time>.json`, for example `published/20261211T020312Z.json`. It holds `format`, `published_at` (the moment the listing matched, in the form `timeline.record`'s `--first-upload` takes), `upload_began_at`, `model_build_id`, `board_time`, `model_fingerprint`, `site_code_sha256`, `commit` (the commit the function was deployed from), `files`, `bytes` and `file_list_sha256`. A note is written once, with a condition that refuses an existing key, and the function's role can put but not read or delete in `published/`; no rule expires the notes, and the bucket is kept when the stack is deleted. A night that finds nothing new, a dry run, a drill and a night that fails before the listing after its upload has matched write none, and nor does `scripts/publish.sh`: a hand upload's time is noted by the owner. If the note cannot be written, the night fails after the site is published, and the next night publishes again and writes its own. Read the notes with `aws s3 ls s3://<StateBucketName>/published/ --profile flights-sam --region il-central-1` and `aws s3 cp s3://<StateBucketName>/published/<key> - --profile flights-sam --region il-central-1`. The same bucket holds `state/published.json` and the dry runs' files.
+
+**The alerts.** The check is one healthchecks.io check of its own, period 1 day, grace 1 hour, created before the first deploy, its address kept out of the repository. It gets a start ping and then a success or a failure; a killed night sends no success and is marked down after the grace, and a night that never ran leaves it without a ping for a day and an hour. The check sits outside AWS: if healthchecks.io is down, no alert goes out. A ping that cannot be sent is logged and never fails the night.
+
+**The email** goes through an SNS topic in this stack, to the address given at the deploy prompt, only when the standing list gains an airline, not every night it is non-empty. It names each new airline (its code, the airport's name for it, its counted flights and why it is needed), the fallback its pages show meanwhile and the whole standing list, and says what to do: add the name to `SPOKEN_NAMES` in `src/timeline/names.py`, read the pages in a build on the Mac, and deploy. A code is recorded as emailed only after AWS accepted the email, and one that leaves the list and comes back emails again. A failed send is logged, never fails the night, and is tried again on the next night that publishes. The site keeps publishing meanwhile, with the fallback name.
+
+**The terms reminder** is a second healthchecks.io check, period 30 days, grace 3 days, with no code behind it: after reading the terms page's update date in my browser, I open its address once. If a month passes without that, healthchecks.io emails. Publishing never waits for it ([nightly-site.md](nightly-site.md), "The terms reminder").
+
+**Takedown.** Switch the schedule off first: `sh scripts/deploy_publish.sh DISABLED` (it asks for both addresses at its prompts, as any deploy does). Then empty the site bucket and invalidate `/*`, the two commands in [publishing.md](publishing.md). In the other order the next 02:00 UTC run puts the whole site back. The dated notes stay in the state bucket.
+
+**Cost**: see [nightly-site.md](nightly-site.md), "Cost".
 
 ## Timeline
 
