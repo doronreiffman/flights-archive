@@ -2,7 +2,7 @@
 
 Grade: production-lean, the data model's own grade ([data-model.md](data-model.md)): tested code, a mutation check (the code is broken on purpose and a test must fail), a fresh review before anything ships. Cheap, boring infrastructure: one function, one schedule, one small private bucket, one email topic.
 
-Status: a design, not yet built. Written 2026-12-10. The design and its measurements are an agent's (Fable 5.2). I answered its questions on 2026-12-10 ("My calls" below). I approved the design that day, with the words, names, numbers and calls listed under "Approved by me". A fact check and a builder's check, each by a fresh agent, read the first draft that day, and their fixes are in this text. No reviewer has read this revision yet.
+Status: built to [nightly-site-plan.md](nightly-site-plan.md); not deployed. Designed 2026-12-10. The design and its measurements are an agent's (Fable 5.2). I answered its questions on 2026-12-10 ("My calls" below). I approved the design that day, with the words, names, numbers and calls listed under "Approved by me". A fact check and a builder's check, each by a fresh agent, read the first draft that day, and their fixes are in this text. Before the build a fresh agent (Opus 5.5) read the plan against this revision, and after it another (Fable 5.2) read the built branch against it, both on 2026-12-10.
 
 Data: Israel Airports Authority, published on data.gov.il (dataset `flydata`). The counts here are of archived boards, not official figures.
 

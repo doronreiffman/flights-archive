@@ -476,6 +476,8 @@ Lambda's free allowance is 400,000 GB-seconds a month across the account. The ni
 
 ## What q23 needs, and what is left to it
 
+q23 is built, and not yet deployed: its design is [nightly-site.md](nightly-site.md), and it is built to [nightly-site-plan.md](nightly-site-plan.md). The lists below are as they stood when this design was written.
+
 What q2 gives q23:
 
 - **A model to read.** `latest.json` in the model bucket, and the reading rule in section 4. q23 needs `s3:GetObject` on that bucket and nothing in the archive bucket.

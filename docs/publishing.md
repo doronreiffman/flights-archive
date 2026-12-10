@@ -39,12 +39,7 @@ Resources:
   5. five syncs (three before q27), one per file type, each an allowlist with its content type set rather than guessed: `--exclude '*' --include '*.html' --content-type 'text/html; charset=utf-8'`, then `*.css` as `text/css; charset=utf-8`, `*.js` as `text/javascript; charset=utf-8`, `*.woff2` as `font/woff2` and `*.txt` (the fonts' licence) as `text/plain; charset=utf-8`, each with `--delete` (which, under the filters, removes only stale files of that type) and `Cache-Control: max-age=300`. Nothing else in `site/` (the marker, a `.DS_Store`) is uploaded;
   6. a CloudFront invalidation of the literal `'/*'`.
 - **The terms date** (`docs/terms.md`, clause 2) is not a script flag: anyone could copy it from our own doc. I read the date on the live page before each upload; my go means it still reads 30/08/2025, and I name the date only when it has changed, which stops the upload until the terms are read again.
-- **The sentences on "How this works" that rest on the data** (my decision at the q27 hand check, 2026-11-17): they stay, and before each upload, beside the terms date, they are re-read on the build being uploaded, and each must still hold: no check in the build reads them. As the build writes them (`views.how_it_works_page`; the last in "What the numbers mean", `words.WHAT_THE_NUMBERS_MEAN`):
-  - "And so far the record holds no really bad day at the airport."
-  - "A flight that is already cancelled when it first shows up is almost never seen, so the table is about flights that reached the list normally."
-  - "A flight number's own history is often short: one with 6 flights and none cancelled could be a flight that is never cancelled, or one that is cancelled a third of the time."
-  - "Most departures show an expected time 15 to 59 minutes after the scheduled time."
-  - "Then it's adjusted for how soon the flight leaves, because the closer a flight gets, the less likely it is to be cancelled."
+- **The sentences on "How this works" that rest on the data** (my decision at the q27 hand check, 2026-11-17, changed 2026-12-10): the first is reworded to rest on no data, and each of the other four now has a check in the build that stops it when the sentence no longer holds ([nightly-site.md](nightly-site.md), "The sentence checks"). Nothing is re-read by hand before an upload.
 - **Takedown**: `aws s3 rm s3://<site bucket>/ --recursive`, then invalidate `'/*'`; minutes, and the stack can go later.
 
 ### Tests and mutation checks
