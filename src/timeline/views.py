@@ -395,6 +395,9 @@ def flight_page(rows: list[Row], partners: dict[str, tuple[Row, ...]],
     airline, spoken = grouped.airline, names.spoken(grouped.airline)
     if airline != latest.airline and spoken is None:  # the partner line's airline, with no kept name
         spoken = names.fallback(records.published[airline])
+        if not spoken:  # the airport's published name is empty: the page would print "worked out from 's history"
+            raise ValueError(f"{airline}: the airport's published name is empty, so the page of {number} would have "
+                             f"no name for it")
     mine, theirs = records.numbers[(latest.airline, latest.flight_no, latest.direction)], records.airlines[airline]
     cancel = partial(blend.cancel_chance, mine, theirs, records.airport)
     next_flight = cancel(blend.row_for(None))  # no flight ahead: the 70-hour row

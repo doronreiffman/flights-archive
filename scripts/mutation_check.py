@@ -861,6 +861,7 @@ COLLECTOR_MUTATIONS = {
     "views: a day already showing DELAYED shows the delay chance too": (VIEWS, "figures = headline[:1] if r.delayed else headline", "figures = headline"),
     "views: since line counts a flight removed before the last cancellation": (VIEWS, " and r.last_seen_at > last for r in rows", " for r in rows"),
     "views: no fallback on a partner page": (VIEWS, "        spoken = names.fallback(records.published[airline])\n", "        spoken = spoken\n"),
+    "views: an empty fallback name printed": (VIEWS, "        if not spoken:  # the airport's published name is empty", "        if False:  # the airport's published name is empty"),
     "views: fallback on the number's own page": (VIEWS, "    if airline != latest.airline and spoken is None:", "    if spoken is None:"),
     "views: #now renamed away from fromhere.js": (VIEWS_NAMES, """'<div id="now">'""", """'<div id="top">'"""),
     "views: a day's own lines renamed away from fromhere.js": (VIEWS_NAMES, """'<div class="own">'""", """'<div class="mine">'"""),
