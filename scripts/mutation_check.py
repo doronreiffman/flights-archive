@@ -1081,12 +1081,14 @@ COLLECTOR_MUTATIONS = {
     "nightly check: identity not checked": (NIGHTLY_CHECK, "    if arn != IDENTITY:\n", "    if False:\n"),
     "nightly check: the Lambda's Python and processor read from this machine": (NIGHTLY_CHECK, """    print(f"lambda: Python {ran['python']}, {ran['machine']}; \"""", """    print(f"lambda: Python {platform.python_version()}, {platform.machine()}; \""""),
     "nightly check: this machine's Python and processor read from the manifest": (NIGHTLY_CHECK, """          f"mac: Python {platform.python_version()}, {platform.machine()}")""", """          f"mac: Python {ran['python']}, {ran['machine']}")"""),
-    # the site bucket: each file with its content type and max-age=300; every page of the listing
+    # the site bucket: each file with its content type and max-age=300; every page of the listing; the in-memory
+    # bucket's hooks run outside its lock, so uploads at once reach them together
     "publisher: page sent without its content type": (PUBLISHER_BUCKET, "                               ContentType=content_type,\n", ""),
     "publisher: cache header not sent": (PUBLISHER_BUCKET, "                               CacheControl=cache_control,\n", ""),
     "publisher: site listing stops after the first page": (PUBLISHER_BUCKET, '            if not page.get("IsTruncated"):\n', "            if True:\n"),
-    # the built folder: publish.sh's five types only, the marker never sent, the file-name rule; the list digest; the
-    # site code's fingerprint over every file but cached bytecode and dot-files
+    "publisher: the memory bucket's hook run inside its lock": (PUBLISHER_BUCKET, "            hook = self.hooks.pop((op, key), None)\n        if hook is not None:\n            hook()\n", "            hook = self.hooks.pop((op, key), None)\n            if hook is not None:\n                hook()\n"),
+    # the built folder: publish.sh's five types only, the marker never sent, the file-name rule, the front page; the
+    # list digest; the site code's fingerprint over every file but cached bytecode and dot-files
     "publisher: any type accepted": (PUBLISHER_SITE, " for key in paths if Path(key).suffix not in TYPES]", " for key in paths if False]"),
     "publisher: marker listed": (PUBLISHER_SITE, "    paths.pop(MARKER, None)\n", ""),
     "publisher: a content type swapped": (PUBLISHER_SITE, '    ".css": "text/css; charset=utf-8",\n', '    ".css": "text/javascript; charset=utf-8",\n'),
@@ -1094,6 +1096,8 @@ COLLECTOR_MUTATIONS = {
     "publisher: list digest ignores the type": (PUBLISHER_SITE, r'f"{f.key}\t{f.size}\t{f.sha256}\t{f.content_type}\n"', r'f"{f.key}\t{f.size}\t{f.sha256}\n"'),
     "publisher: fingerprint reads only .py files": (PUBLISHER_SITE, '        for path in folder.rglob("*"):\n', '        for path in folder.rglob("*.py"):\n'),
     "publisher: fingerprint counts __pycache__": (PUBLISHER_SITE, 'part == "__pycache__" or ', ""),
+    "publisher: the allowlist widened": (PUBLISHER_SITE, '    ".txt": "text/plain; charset=utf-8",\n', '    ".txt": "text/plain; charset=utf-8",\n    ".ico": "image/x-icon",\n'),
+    "publisher: front page check off": (PUBLISHER_SITE, "    if FRONT_PAGE not in paths:\n", "    if False:\n"),
     # the upload: the guards before the first file moves; new files, then replaced ones, the front page alone and last,
     # then the deletions, each phase finished without an error before the next; the listing after, by name and size
     "publisher: replaced files before new ones": (PUBLISHER_UPLOAD, "    _at_once(put, new, workers)  # 1. no live page links to these yet\n    _at_once(put, replaced, workers)  # 2. every link in these already resolves\n", "    _at_once(put, replaced, workers)  # 2. every link in these already resolves\n    _at_once(put, new, workers)  # 1. no live page links to these yet\n"),
@@ -1106,6 +1110,7 @@ COLLECTOR_MUTATIONS = {
     "publisher: one upload at a time": (PUBLISHER_UPLOAD, "ThreadPoolExecutor(max_workers=workers)", "ThreadPoolExecutor(max_workers=1)"),
     "publisher: listing after ignores sizes": (PUBLISHER_UPLOAD, " if listed[key] != built[key])", " if False)"),
     "publisher: listing after ignores extra keys": (PUBLISHER_UPLOAD, "    extra = sorted(listed.keys() - built.keys())\n", "    extra = []\n"),
+    "publisher: listing after ignores missing keys": (PUBLISHER_UPLOAD, "    missing = sorted(built.keys() - listed.keys())\n", "    missing = []\n"),
     # reading the model: a missing pointer is no model, not an empty manifest; the model code's fingerprint; the three
     # tables load() reads, each checked by size and by SHA-256
     "publisher: table hash not checked": (PUBLISHER_SOURCE, "        if digest != sha256:\n", "        if False:\n"),
@@ -1211,6 +1216,7 @@ COLLECTOR_MUTATIONS = {
     "publish check: hashes not compared": (PUBLISH_CHECK, '        if a["size"] != b["size"] or a["sha256"] != b["sha256"]:\n', '        if a["size"] != b["size"]:\n'),
     "publish check: content types not compared": (PUBLISH_CHECK, '        if a["content_type"] != b["content_type"]:\n', "        if False:\n"),
     "publish check: files only on the Mac not reported": (PUBLISH_CHECK, '    lines += [f"only in mac: {key}" for key in sorted(mac.keys() - lam.keys())]\n', ""),
+    "publish check: files only in the function not reported": (PUBLISH_CHECK, '    lines = [f"only in lambda: {key}" for key in sorted(lam.keys() - mac.keys())]\n', "    lines = []\n"),
     "publish check: site code not compared": (PUBLISH_CHECK, '    if SITE_CODE_SHA256 != doc["site_code_sha256"]:\n', "    if False:\n"),
     "publish check: model code not compared": (PUBLISH_CHECK, '    if own != doc["model_fingerprint"]:\n', "    if False:\n"),
     "publish check: exit 0 on a difference": (PUBLISH_CHECK, "    return 1 if lines else 0\n", "    return 0\n"),
