@@ -54,7 +54,7 @@ Resources:
 
 1. Identity check, then `aws cloudformation deploy --template-file site-template.yaml --stack-name flights-archive-site --profile flights-sam --region il-central-1`.
 2. `scripts/sync.sh`, model build, timeline build.
-3. The "How this works" sentences above are re-read on the build; I read the terms page's update date and give the go (a changed date stops it); `sh scripts/publish.sh`.
+3. I read the terms page's update date and give the go (a changed date stops it); `sh scripts/publish.sh`.
 4. I open the link and check a day page, a flight and the search.
 
 ## Cost (monthly)
