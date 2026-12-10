@@ -426,6 +426,29 @@ The owner runs the deploy script at the terminal. `scripts/deploy_publish.sh` fo
 9. The deploy script with `ENABLED`. The next morning: a start and a success on healthchecks.io, and the pages read "Updated ... hours ago".
 10. After seven nights: the seven summaries in a table under "Sizing", the rules for acting set, and the `noindex` follow-on open to decide.
 
+### The first deploy, dry run and proof (2026-12-10)
+
+- **Deploy**, schedule `DISABLED`, from commit 09c210b: the stack `flights-archive-publish` was created, its schedule `PublishFunctionNightly` is off, and the other three stacks' last-update times did not move (collector 2026-11-02 11:50, model 2026-12-10 07:45, site 2026-10-30 09:32 UTC). The collector's next receipt arrived on time (22:16:45Z). Only the site's healthchecks.io check exists so far; the terms reminder waits.
+- **Dry run**, 22:15 UTC, the first measurement in a Lambda: model build 20261210T074913Z-6beddde9, board 14.5 hours old; 1,321 files (204 new, 1,117 replaced, none to delete), 39,041,046 bytes; the four sentence checks held with the counts under "The sentence checks"; 28.3 seconds (read 0.4, build 17.0, check 10.5), 871 seconds of the limit left; memory 472.8 MB by the function's own figure and 568 MB by AWS's "Max Memory Used", of 3,008; `/tmp` 47.8 MB; `tzpath` `[]` (the time-zone data is the layer's); DuckDB 1.5.6, Python 3.13.18, tzdata 2026.5.
+- **Proof**, on the Mac right after:
+
+  ```
+  PYTHONPATH=src .venv/bin/python scripts/publish_check.py --state-bucket <StateBucketName> --model-bucket <ModelBucketName> --work /tmp/publish-proof-1
+  ```
+
+  ```
+  dry run dry-run/20261210T221517Z.json, read from <StateBucketName>
+  model build 20261210T074913Z-6beddde9, read from models/20261210T074913Z-6beddde9/manifest.json in <ModelBucketName>
+  board time 2026-12-10T07:46:45Z
+  commit 09c210bdcdcdb6b6d095e9c715121bc13b514a30, the one the function was deployed from
+  site code SHA-256 643cbb3d8be4ac0563ba728cc16272909a11f2f5328081d8cf5c3494557ea519: this checkout's equals the function's
+  model fingerprint 646e2ef55716bf7552aaed86fad754f244ef921737082ef0924e513457aaf7c0: this checkout's equals the function's
+  files: lambda 1,321, mac 1,321
+  identical: every file's key, size, SHA-256 and content type
+  ```
+
+  Exit 0: the function in AWS and this Mac build the same site from the same model, file for file.
+
 ## Takedown
 
 Switch the schedule off first: `sh scripts/deploy_publish.sh DISABLED`. Then the two commands in [publishing.md](publishing.md): empty the site bucket and invalidate `/*`. In the other order, the next 02:00 UTC run puts the whole site back. The dated notes stay where they are, in the state bucket.
