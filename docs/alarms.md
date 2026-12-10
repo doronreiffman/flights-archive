@@ -74,7 +74,7 @@ All changes are in `template.yaml` (stack `flights-archive`), plus two text fixe
 ### Docs
 
 - `docs/operations.md`: "Outages aren't blocks" (the alarm no longer counts errors); deploy step 6 (the drill proves healthchecks.io; the alarm emails are proven by the deploy and with `set-alarm-state`, below); "If it's blocked" (the block email now comes from `BlockedAlarm`); the `AlertEmail` description in the template ("Gets an email when board versions are being lost or data.gov.il has blocked the collector.").
-- `docs/data-model.md`, "Nightly run" step 2 (a proposal when this was written; the nightly function is live since 2026-11-22, with its own healthchecks.io alert, `docs/nightly-model.md`, section 6): it says "the existing SNS alarm" covers the nightly function's failures. No alarm counts errors after this change, so it says the nightly function needs its own alert, chosen when that function is designed (provisional).
+- `docs/data-model.md`, "Nightly run" step 2 (a proposal when this was written; the nightly function is live since 2026-11-22, with its own healthchecks.io alert since 2026-12-10 (until then it pinged the collector's check: `docs/nightly-model-plan.md`, deviation 13), `docs/nightly-model.md`, section 6): it says "the existing SNS alarm" covers the nightly function's failures. No alarm counts errors after this change, so it says the nightly function needs its own alert, chosen when that function is designed (provisional).
 - README: no change; it names CloudWatch and SNS in the stack and points to `docs/operations.md` for the alerts, both still true.
 
 ## Tests and mutation checks
