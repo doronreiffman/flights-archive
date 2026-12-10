@@ -141,6 +141,13 @@ PUBLISHER_NOTES = ("src/publisher/notes.py", ["tests/test_publisher_notes.py"])
 # nothing; the board's age, the wording and the guards stop a night before the upload; the dated note after the
 # listing matched, the email only when a name waits, the state last; the work folder, the pings and the drill.
 PUBLISHER_HANDLER = ("src/publisher/handler.py", ["tests/test_publisher_handler.py"])
+# The publish stack (publish-stack/, docs/nightly-site.md, sections 1, 5, 6, 8 and 10): its template, the layer's
+# DuckDB and tzdata pins and the folder's own samconfig.toml; and the development requirements' tzdata, the release CI
+# tests the site's Israel time with.
+PUBLISH_STACK = ("publish-stack/template.yaml", ["tests/test_publish_stack.py"])
+PUBLISH_LAYER = ("publish-stack/layer/requirements.txt", ["tests/test_publish_stack.py"])
+PUBLISH_SAMCONFIG = ("publish-stack/samconfig.toml", ["tests/test_publish_stack.py"])
+DEV_REQUIREMENTS = ("requirements-dev.txt", ["tests/test_publish_stack.py"])
 
 # name -> (file, text as it stands, the broken replacement) ; model entries use MODEL below
 MODEL_MUTATIONS = {
@@ -1132,6 +1139,33 @@ COLLECTOR_MUTATIONS = {
     "publisher: extensions not checked before": (PUBLISHER_HANDLER, "    _no_extensions(extensions, \"before the build\")\n", ""),
     "publisher: extensions not checked after": (PUBLISHER_HANDLER, "    _no_extensions(extensions, \"after the build\")\n", ""),
     "publisher: imports timeline.record": (PUBLISHER_HANDLER, "from __future__ import annotations\n", "from __future__ import annotations\nimport timeline.record\n"),
+    # the publish stack: no hold on the archive or CloudFront; the site bucket put, delete and list; the model bucket
+    # read on the pointer and the builds only; the dry runs and the notes put only, and nothing deletes from the state
+    # bucket, which is private, kept with the stack and never expires; nothing imported or exported; the start after
+    # the model's last possible end, switched off by default, no retries; the sizes; the layer's zone data; the
+    # addresses secret; one DuckDB, one tzdata, and the folder's samconfig.toml aimed at its own stack
+    "publish stack: the archive readable": (PUBLISH_STACK, '                - !Sub "arn:aws:s3:::${ModelBucketName}/models/*"\n', '                - !Sub "arn:aws:s3:::${ModelBucketName}/models/*"\n                - "arn:aws:s3:::flights-archive-archivebucket-onpwo5ns74tw/*"\n'),
+    "publish stack: a CloudFront permission": (PUBLISH_STACK, "            - Sid: WriteTheSite\n              Effect: Allow\n              Action:\n                - s3:PutObject\n                - s3:DeleteObject\n", "            - Sid: WriteTheSite\n              Effect: Allow\n              Action:\n                - s3:PutObject\n                - s3:DeleteObject\n                - cloudfront:CreateInvalidation\n"),
+    "publish stack: site bucket readable": (PUBLISH_STACK, "            - Sid: WriteTheSite\n              Effect: Allow\n              Action:\n                - s3:PutObject\n                - s3:DeleteObject\n", "            - Sid: WriteTheSite\n              Effect: Allow\n              Action:\n                - s3:PutObject\n                - s3:DeleteObject\n                - s3:GetObject\n"),
+    "publish stack: dry runs readable": (PUBLISH_STACK, "            - Sid: WriteTheDryRuns\n              Effect: Allow\n              Action: s3:PutObject\n", "            - Sid: WriteTheDryRuns\n              Effect: Allow\n              Action:\n                - s3:PutObject\n                - s3:GetObject\n"),
+    "publish stack: model bucket writable": (PUBLISH_STACK, "            - Sid: ReadTheModel\n              Effect: Allow\n              Action: s3:GetObject\n", "            - Sid: ReadTheModel\n              Effect: Allow\n              Action:\n                - s3:GetObject\n                - s3:PutObject\n"),
+    "publish stack: notes deletable": (PUBLISH_STACK, "            - Sid: WriteTheNotes\n              Effect: Allow\n              Action: s3:PutObject\n", "            - Sid: WriteTheNotes\n              Effect: Allow\n              Action:\n                - s3:PutObject\n                - s3:DeleteObject\n"),
+    "publish stack: state bucket public": (PUBLISH_STACK, "        BlockPublicPolicy: true\n", "        BlockPublicPolicy: false\n"),
+    "publish stack: state bucket deleted with the stack": (PUBLISH_STACK, "    DeletionPolicy: Retain\n", "    DeletionPolicy: Delete\n"),
+    "publish stack: state bucket expires": (PUBLISH_STACK, "      BucketEncryption:\n", "      LifecycleConfiguration:\n        Rules:\n          - Id: expire-after-a-year\n            Status: Enabled\n            ExpirationInDays: 365\n      BucketEncryption:\n"),
+    "publish stack: an exported output": (PUBLISH_STACK, "  PublishTopicArn:\n    Value: !Ref PublishTopic\n", "  PublishTopicArn:\n    Value: !Ref PublishTopic\n    Export:\n      Name: flights-archive-publish-topic\n"),
+    "publish stack: starts at 01:50": (PUBLISH_STACK, "ScheduleExpression: cron(0 2 * * ? *)", "ScheduleExpression: cron(50 1 * * ? *)"),
+    "publish stack: schedule on by default": (PUBLISH_STACK, "    Default: DISABLED\n", "    Default: ENABLED\n"),
+    "publish stack: function retries": (PUBLISH_STACK, "      EventInvokeConfig:\n        MaximumRetryAttempts: 0\n", "      EventInvokeConfig:\n        MaximumRetryAttempts: 2\n"),
+    "publish stack: schedule retries": (PUBLISH_STACK, "            RetryPolicy:\n              MaximumRetryAttempts: 0\n", "            RetryPolicy:\n              MaximumRetryAttempts: 2\n"),
+    "publish stack: more than one run at a time": (PUBLISH_STACK, "      ReservedConcurrentExecutions: 1\n", "      ReservedConcurrentExecutions: 2\n"),
+    "publish stack: memory 2048": (PUBLISH_STACK, "      MemorySize: 3008\n", "      MemorySize: 2048\n"),
+    "publish stack: system zone data": (PUBLISH_STACK, '          PYTHONTZPATH: ""\n', ""),
+    "publish stack: email address shown": (PUBLISH_STACK, "  AlertEmail:\n    Type: String\n    NoEcho: true\n", "  AlertEmail:\n    Type: String\n"),
+    "publish layer: another DuckDB": (PUBLISH_LAYER, "duckdb==1.5.6", "duckdb==1.5.5"),
+    "publish layer: tzdata unpinned": (PUBLISH_LAYER, "tzdata==2026.5", "tzdata>=2026.5"),
+    "dev requirements: another tzdata": (DEV_REQUIREMENTS, "tzdata==2026.5", "tzdata==2026.4"),
+    "publish samconfig: aimed at the model": (PUBLISH_SAMCONFIG, 'stack_name = "flights-archive-publish"', 'stack_name = "flights-archive-model"'),
 }
 
 MUTATIONS = {name: (MODEL, old, new) for name, (old, new) in MODEL_MUTATIONS.items()} | COLLECTOR_MUTATIONS
