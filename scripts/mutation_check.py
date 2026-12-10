@@ -1206,6 +1206,7 @@ COLLECTOR_MUTATIONS = {
     "deploy publish: any ping address accepted": (DEPLOY_PUBLISH, "  https://hc-ping.com/?*) ;;", "  *) ;;"),
     "deploy publish: a bare ping address accepted": (DEPLOY_PUBLISH, "  https://hc-ping.com/?*) ;;", "  https://hc-ping.com/*) ;;"),
     "deploy publish: the ping address printed": (DEPLOY_PUBLISH, "  https://hc-ping.com/?*) ;;", '  https://hc-ping.com/?*) echo "ping address: $url" ;;'),
+    "deploy publish: ping address with a space accepted": (DEPLOY_PUBLISH, '  *[[:space:]]*) echo "the ping address has a space in it; nothing deployed" >&2; exit 1 ;;\n', ""),
     "deploy publish: any email accepted": (DEPLOY_PUBLISH, '  *) echo "the email address is not of the form name@domain.tld; nothing deployed" >&2; exit 1 ;;', "  *) ;;"),
     "deploy publish: an email with a space accepted": (DEPLOY_PUBLISH, '  *[[:space:]]*) echo "the email address has a space in it; nothing deployed" >&2; exit 1 ;;\n', ""),
     "deploy publish: the email printed": (DEPLOY_PUBLISH, "  ?*@?*.?*) ;;", '  ?*@?*.?*) echo "email address: $email" ;;'),

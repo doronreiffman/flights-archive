@@ -89,7 +89,9 @@ if [ -t 0 ]; then
   stty echo
   echo >&2
 fi
+# read drops spaces around the line, not inside it: one inside is refused, as in the email address below.
 case "$url" in
+  *[[:space:]]*) echo "the ping address has a space in it; nothing deployed" >&2; exit 1 ;;
   https://hc-ping.com/?*) ;;
   *) echo "the address is not an https address on hc-ping.com with a path; nothing deployed" >&2; exit 1 ;;
 esac

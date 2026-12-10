@@ -278,8 +278,10 @@ def test_a_model_bucket_output_outside_its_prefix_deploys_nothing(tmp_path, buck
     assert PING_PROMPT not in done.stderr
 
 
-@pytest.mark.parametrize("typed", ["\n", "", "https://healthchecks.io/projects/x\n", "https://hc-ping.com/\n"],
-                         ids=["an empty line", "no line at all", "the project's page", "the bare address"])
+@pytest.mark.parametrize("typed", ["\n", "", "https://healthchecks.io/projects/x\n", "https://hc-ping.com/\n",
+                                   "https://hc-ping.com/ab c\n", "https://hc-ping.com/ab\tc\n"],
+                         ids=["an empty line", "no line at all", "the project's page", "the bare address",
+                              "a space inside", "a tab inside"])
 def test_a_wrong_ping_address_deploys_nothing(tmp_path, typed):
     """Refused before the email address is asked for."""
     done, calls = run_deploy(tmp_path, "DISABLED", typed=typed + (f"{EMAIL}\n" if typed else ""))
