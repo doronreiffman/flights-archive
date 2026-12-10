@@ -1072,13 +1072,14 @@ COLLECTOR_MUTATIONS = {
     "publisher: model fingerprint guard off": (PUBLISHER_SOURCE, "    if theirs != own:\n", "    if False:\n"),
     "publisher: a missing pointer read as an empty manifest": (PUBLISHER_SOURCE, '    if found is None:\n        raise ModelError(f"no {output.POINTER} in {models.name}: {NO_MODEL}")\n    manifest, _etag = found\n', "    manifest, _etag = found or ({}, None)\n"),
     "publisher: snapshots not fetched": (PUBLISHER_SOURCE, 'TABLES = ("flights", "observations", "snapshots")', 'TABLES = ("flights", "observations")'),
-    # the state bucket: a note written once, keyed to the second, its times ending in Z; a state of another format
-    # refused, a later state replaced only while it is the one read; a code emailed once while it waits, again if it
-    # comes back; the email naming the fallback the pages show
+    # the state bucket: a note written once, keyed to the second, its times ending in Z; a state of another format, or
+    # with a field of another type, refused; a later state replaced only while it is the one read; a code emailed once
+    # while it waits, again if it comes back; the email naming the fallback the pages show
     "publisher: note overwritable": (PUBLISHER_NOTES, "    state.put_new(key, body)\n", "    state.delete(key)\n    state.put_new(key, body)\n"),
     "publisher: note key without seconds": (PUBLISHER_NOTES, 'KEY_TIME = "%Y%m%dT%H%M%SZ"', 'KEY_TIME = "%Y%m%dT%H%MZ"'),
     "publisher: publish time written with its offset": (PUBLISHER_NOTES, "    return moment.strftime(Z_TIME)\n", "    return moment.isoformat()\n"),
     "publisher: state format not checked": (PUBLISHER_NOTES, '    if doc.get("format") != FORMAT:\n', "    if False:\n"),
+    "publisher: state field types not checked": (PUBLISHER_NOTES, "    wrong = _wrong_types(doc)\n", "    wrong = []\n"),
     "publisher: state always written new": (PUBLISHER_NOTES, "        state.replace(STATE_KEY, body, etag)\n", "        state.put_new(STATE_KEY, body)\n"),
     "publisher: every waiting code is new": (PUBLISHER_NOTES, "    return sorted(set(waiting) - set(emailed))\n", "    return sorted(set(waiting))\n"),
     "publisher: a code that left stays emailed": (PUBLISHER_NOTES, "    return sorted((set(emailed) & set(waiting)) | set(sent))\n", "    return sorted(set(emailed) | set(sent))\n"),

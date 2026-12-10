@@ -52,8 +52,12 @@ def utc_z(moment: datetime) -> str:
 
 
 def parse_z(text: str) -> datetime:
-    """The aware UTC time `utc_z` wrote as `text`; ValueError for any other form."""
-    return datetime.strptime(text, Z_TIME).replace(tzinfo=timezone.utc)
+    """The aware UTC time `utc_z` wrote as `text`; ValueError for any other form. strptime alone would take unpadded
+    fields ("2026-1-5T2:3:4Z"), so the time must also write back as `text`."""
+    moment = datetime.strptime(text, Z_TIME).replace(tzinfo=timezone.utc)
+    if utc_z(moment) != text:
+        raise ValueError(f"{text!r} is not a UTC time in the form 2026-12-11T02:03:12Z")
+    return moment
 
 
 def _dumps(doc: dict) -> bytes:
@@ -62,9 +66,33 @@ def _dumps(doc: dict) -> bytes:
 
 # --- the state -----------------------------------------------------------------------------------------------------
 
+def _whole(value) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool)  # JSON's true is a bool, and True == 1
+
+
+def _codes(value) -> bool:
+    return isinstance(value, list) and all(isinstance(code, str) for code in value)
+
+
+def _wrong_types(doc: dict) -> list[str]:
+    """What is wrong with each field of a state, every field present, that is not of the type `state_body` writes. The
+    night reads the state before the upload and uses its airline lists only after, so a field read wrong would fail a
+    night already published, or email again, every night after (docs/nightly-site-plan.md, Review Focus 3)."""
+    wrong = [f"{field} is not a whole number" for field in ("format", "files") if not _whole(doc[field])]
+    wrong += [f"{field} is not a string" for field in ("model_build_id", "site_code_sha256")
+              if not isinstance(doc[field], str)]
+    wrong += [f"{field} is not a list of airline codes" for field in ("names_waiting", "names_emailed")
+              if not _codes(doc[field])]
+    try:
+        parse_z(doc["board_time"])
+    except (TypeError, ValueError):
+        wrong.append("board_time is not a UTC time such as 2026-12-10T07:46:45Z")
+    return wrong
+
+
 def read_state(state: Bucket) -> tuple[dict, str] | None:
     """The state file and its ETag, or None when there is none (the first night). StateError when it is not JSON, not
-    a JSON object, of another format, or lacks a field."""
+    a JSON object, of another format, lacks a field, or holds one of another type than `state_body` writes."""
     found = state.read(STATE_KEY)
     if found is None:
         return None
@@ -81,6 +109,9 @@ def read_state(state: Bucket) -> tuple[dict, str] | None:
     missing = [field for field in STATE_FIELDS if field not in doc]
     if missing:
         raise StateError(f"{where} has no {', '.join(missing)}")
+    wrong = _wrong_types(doc)
+    if wrong:
+        raise StateError(f"{where}: {'; '.join(wrong)}")
     return doc, etag
 
 

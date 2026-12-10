@@ -53,7 +53,8 @@ def test_times_are_written_in_the_first_upload_form():
         notes.utc_z(datetime(2026, 12, 11, 2, 3, 12))  # naive
     with pytest.raises(ValueError):
         notes.utc_z(datetime(2026, 12, 11, 4, 3, 12, tzinfo=timezone(timedelta(hours=2))))  # the same instant, +02:00
-    for text in ("2026-12-11T02:03:12+00:00", "2026-12-11T02:03:12", "2026-12-11"):
+    for text in ("2026-12-11T02:03:12+00:00", "2026-12-11T02:03:12", "2026-12-11", "2026-1-5T2:3:4Z",
+                 "2026-12-11T02:03:12.5Z"):
         with pytest.raises(ValueError):
             notes.parse_z(text)
 
@@ -158,14 +159,28 @@ def test_the_first_state_is_written_once_and_later_ones_replace_it():
 
 
 @pytest.mark.parametrize("raw", [
-    b"not json",
-    b"\xff\xfe",
-    body([state_doc()]),
-    body(state_doc(format=2)),
-    body({k: v for k, v in state_doc().items() if k != "format"}),
-    *[body({k: v for k, v in state_doc().items() if k != field}) for field in notes.STATE_FIELDS if field != "format"],
-], ids=["not JSON", "not UTF-8", "a list", "format 2", "no format",
-        *[f"no {field}" for field in notes.STATE_FIELDS if field != "format"]])
+    pytest.param(b"not json", id="not JSON"),
+    pytest.param(b"\x80", id="not UTF-8"),
+    pytest.param(body([state_doc()]), id="a list"),
+    pytest.param(body(state_doc(format=2)), id="format 2"),
+    pytest.param(body({k: v for k, v in state_doc().items() if k != "format"}), id="no format"),
+    *[pytest.param(body({k: v for k, v in state_doc().items() if k != field}), id=f"no {field}")
+      for field in notes.STATE_FIELDS if field != "format"],
+    # a field of the wrong type, as a hand edit might leave it: each would pass a check of the fields' names alone
+    pytest.param(body(state_doc(format=True)), id="format true"),  # True == 1 in Python
+    pytest.param(body(state_doc(format=1.0)), id="format 1.0"),
+    pytest.param(body(state_doc(files="x")), id="files a string"),
+    pytest.param(body(state_doc(files=True)), id="files true"),
+    pytest.param(body(state_doc(model_build_id=7)), id="build id a number"),
+    pytest.param(body(state_doc(site_code_sha256=None)), id="site code null"),
+    pytest.param(body(state_doc(board_time=None)), id="board time null"),
+    pytest.param(body(state_doc(board_time="2026-12-10T07:46:45+00:00")), id="board time with an offset"),
+    pytest.param(body(state_doc(board_time="2026-12-10T7:46:45Z")), id="board time unpadded"),
+    pytest.param(body(state_doc(names_emailed=None)), id="names_emailed null"),
+    pytest.param(body(state_doc(names_emailed="AC")), id="names_emailed a string"),
+    pytest.param(body(state_doc(names_waiting=["FZ", 1])), id="names_waiting with a number"),
+    pytest.param(body(state_doc(names_waiting={"FZ": 1})), id="names_waiting an object"),
+])
 def test_an_unreadable_state_is_refused(raw):
     state = MemoryBucket("flights-archive-publish-statebucket-x", {notes.STATE_KEY: raw})
     with pytest.raises(notes.StateError, match="state/published.json"):
