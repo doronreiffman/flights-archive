@@ -2,7 +2,9 @@
 and the list of airlines that still need one (docs/will-it-fly-plan.md, Question 5, answered 2026-11-17: every
 airline some flight is grouped under, and every airline with 100 or more counted flights).
 
-This module only holds and lists the names. A page that says one passes it through `views.d()`.
+This module only holds and lists the names, and makes the fallback a partner line takes when no name is kept: the
+airport's own name, title-cased (docs/nightly-site.md, "A missing spoken name"). A page that says one passes it
+through `views.d()`.
 
     PYTHONPATH=src python -m timeline.names --model data/model-<date>
 """
@@ -35,12 +37,22 @@ SPOKEN_NAMES: dict[str, str] = {
     "UN": "Transaero",
     "UX": "Air Europa", "VS": "Virgin Atlantic", "W4": "Wizz Air Malta", "W6": "Wizz Air", "W9": "Wizz Air UK",
     "WZ": "Red Wings",
+    # approved by the owner, 2026-12-10 (docs/nightly-site.md, "A missing spoken name")
+    "AC": "Air Canada", "AI": "Air India", "FZ": "flydubai", "JU": "Air Serbia",
+    "KLJ": "KlasJet", "QF": "Qantas", "TG": "Thai Airways", "VN": "Vietnam Airlines",
 }
 
 
 def spoken(code: str) -> str | None:
     """The name a traveller says for airline `code`, or None when none is kept."""
     return SPOKEN_NAMES.get(code)
+
+
+def fallback(published: str) -> str:
+    """The name a partner line says for an airline with no kept name (docs/nightly-site.md, "A missing spoken name"):
+    the airport's `published` name with runs of spaces closed up and each word given one capital ("KENIA  AIRWAYS"
+    reads "Kenia Airways")."""
+    return " ".join(word[:1].upper() + word[1:].lower() for word in published.split())
 
 
 def needed(records: blend.Records, table: list[dict], flights_: list[counting.Flight]) -> list[tuple[str, str, int, str]]:
@@ -62,6 +74,12 @@ def needed(records: blend.Records, table: list[dict], flights_: list[counting.Fl
         if reasons:
             out.append((code, records.published[code], counted[code], " and ".join(reasons)))
     return out
+
+
+def waiting(records: blend.Records, table: list[dict], flights_: list[counting.Flight]) -> list[tuple[str, str, int, str]]:
+    """The airlines waiting for a spoken name: the rows of `needed()` whose code has no kept name, in its order
+    (docs/nightly-site.md, "A missing spoken name")."""
+    return [row for row in needed(records, table, flights_) if spoken(row[0]) is None]
 
 
 def main(argv: list[str] | None = None) -> int:

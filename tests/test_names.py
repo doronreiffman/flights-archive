@@ -42,6 +42,31 @@ def test_spoken_names():
     assert names.spoken("ZZ") is None
 
 
+def test_the_eight_names_approved_on_2026_12_10():
+    """docs/nightly-site.md, "A missing spoken name": the eight drafted names, approved as drafted ("Approved by me",
+    item 4), "flydubai" and "KlasJet" in the airlines' own spellings."""
+    assert {c: names.SPOKEN_NAMES[c] for c in ("AC", "AI", "FZ", "JU", "KLJ", "QF", "TG", "VN")} == {
+        "AC": "Air Canada", "AI": "Air India", "FZ": "flydubai", "JU": "Air Serbia",
+        "KLJ": "KlasJet", "QF": "Qantas", "TG": "Thai Airways", "VN": "Vietnam Airlines"}
+
+
+def test_the_fallback_is_the_airports_name_title_cased():
+    """docs/nightly-site.md, "A missing spoken name": runs of spaces closed up, each word given one capital."""
+    assert names.fallback("FLYDUBAI") == "Flydubai"
+    assert names.fallback("KENIA  AIRWAYS") == "Kenia Airways"
+    assert names.fallback(" air serbia ") == "Air Serbia"
+
+
+def test_waiting_is_needed_less_the_kept_names(monkeypatch):
+    """docs/nightly-site.md, "A missing spoken name": the airlines waiting for a name are the names tool's list less
+    the kept names, in its order. With DD named, AA and LY wait (LY's own name is not in this list)."""
+    records, table, flights_ = archive()
+    monkeypatch.setattr(names, "SPOKEN_NAMES", {"DD": "Airline D"})
+    needed = names.needed(records, table, flights_)
+    assert [code for code, *_ in needed] == ["AA", "DD", "LY"]
+    assert names.waiting(records, table, flights_) == [needed[0], needed[2]]
+
+
 def test_names_needed():
     records, table, flights_ = archive()
     assert sorted(records.airlines) == ["AA", "LY"]  # BB, DD and EE group no flight

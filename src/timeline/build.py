@@ -1,11 +1,18 @@
-"""Build the site: python -m timeline.build --model data/model --out site (docs/site-redesign.md, "How it is built")"""
+"""Build the site: python -m timeline.build --model data/model --out site (docs/site-redesign.md, "How it is built").
+
+The build hands back, with its files or counts, the night's facts (docs/nightly-site.md, section 3, "The build and its
+checks"): the board time, the story, the airlines waiting for a spoken name and those whose partner lines took the
+fallback, the airport's own name title-cased (docs/nightly-site.md, "A missing spoken name").
+"""
 from __future__ import annotations
 
 import argparse
 import shutil
 import sys
+from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta, timezone
 from pathlib import Path
+from typing import NamedTuple
 
 from model.report import ATTRIBUTION
 from model.rules import GAP_HOURS
@@ -25,6 +32,27 @@ BOARD_AHEAD = timedelta(hours=72)
 CHART_DAYS = 14  # past days (today included) with flights on the front page's chart; every later day is added
 
 
+@dataclass(frozen=True)
+class Facts:
+    """What a build knows that the night needs besides its files (docs/nightly-site.md, section 3). `story` is the
+    front page's story, its flight page's title and its day ("IZ 991 · Tel Aviv to Athens, 28 October"), None with
+    no story."""
+    board_time: datetime  # the last sighting (counting.last_sighting), the model's naive UTC: every page's data-updated
+    story: str | None
+    names_waiting: tuple[tuple[str, str, int, str], ...]  # names.waiting: names.needed's rows with no kept name
+    names_fallback: tuple[str, ...]  # the airlines, by code and sorted, whose pages' partner lines took names.fallback
+
+
+class Site(NamedTuple):
+    files: dict[str, str | bytes]  # every file of the site, by path
+    facts: Facts
+
+
+class Built(NamedTuple):
+    counts: dict[str, int]  # "days", "flight_pages" and "flights" (flight numbers)
+    facts: Facts
+
+
 def _utc(day: date) -> datetime:
     """Midnight starting a local Israel date, as naive UTC like the model's times."""
     return datetime.combine(day, time(), tzinfo=words.ISRAEL).astimezone(timezone.utc).replace(tzinfo=None)
@@ -42,10 +70,10 @@ def _partial_days(days: set[date], first_check: datetime, last_check: datetime) 
     return out
 
 
-def render(table: list[dict], obs: list[dict], snaps: list[dict]) -> dict[str, str | bytes]:
+def render(table: list[dict], obs: list[dict], snaps: list[dict]) -> Site:
     """Every file of the site, by path, from the model's flights table, observations and snapshots as `load`
-    returns them: the pages, scripts and style sheet as text, the fonts and their licence as bytes. Pure: the same
-    rows give the same files."""
+    returns them: the pages, scripts and style sheet as text, the fonts and their licence as bytes; and the build's
+    facts. Pure: the same rows give the same files and facts."""
     undated = [f"{f['airline']} {f['flight_no']}" for f in table if f["sched_local_final"] is None]
     if undated:
         raise ValueError(f"{len(undated)} flights have no final scheduled time ({undated[:10]}); "
@@ -85,24 +113,26 @@ def render(table: list[dict], obs: list[dict], snaps: list[dict]) -> dict[str, s
     for info in infos:
         files[f"day/{info.day:%Y-%m-%d}.html"] = views.day_page(info, by_day[info.day], last_check)
     partners, others = flights.partners(flights_, table), flights.others(flights_)
-    # Each page's flights (C1), and the stop behind the partner line: it names the airline a page's flight is grouped
-    # under (C8) by its spoken name, so every airline one needs must have one (Question 5), all named at once.
-    of = counting.flight_of(counting.flights(table, last_check))
+    # Each page's flights (C1), and the airlines whose partner lines take the fallback: a partner line names the
+    # airline a page's flight is grouped under (C8) by its spoken name, and one with no kept name by the airport's own
+    # name, title-cased (views.flight_page; docs/nightly-site.md, "A missing spoken name").
+    c1_flights = counting.flights(table, last_check)
+    of = counting.flight_of(c1_flights)
     by_id = {f["flight_id"]: f for f in table}
     page_flights = {page: [of[r.flight_id] for r in page_rows] for page, page_rows in by_page.items()}
-    unnamed = sorted({airline for page, page_rows in by_page.items()
-                      for airline in [views.page_flight(page_rows, last_check, page_flights[page]).airline]
-                      if airline != page_rows[0].airline and names.spoken(airline) is None})
-    if unnamed:
-        raise ValueError(f"no spoken name for {', '.join(unnamed)}: a partner line names the airline a number's flight "
-                         "is grouped under by its spoken name; add each to SPOKEN_NAMES in src/timeline/names.py")
+    fallback = sorted({airline for page, page_rows in by_page.items()
+                       for airline in [views.page_flight(page_rows, last_check, page_flights[page]).airline]
+                       if airline != page_rows[0].airline and names.spoken(airline) is None})
     for page, page_rows in sorted(by_page.items()):
         files[page] = views.flight_page(page_rows, partners, others, last_check, records, page_flights[page], by_id)
     for name in ("search.js", "fromhere.js", "style.css"):
         files[name] = (STATIC / name).read_text(encoding="utf-8")
     for name in FONT_FILES:
         files[f"fonts/{name}"] = (STATIC / "fonts" / name).read_bytes()
-    return files
+    return Site(files, Facts(board_time=last_check,
+                             story=None if told is None else f"{told[1]}, {story.day.day} {story.day:%B}",
+                             names_waiting=tuple(names.waiting(records, table, c1_flights)),
+                             names_fallback=tuple(fallback)))
 
 
 def _siblings(out_dir: Path) -> tuple[Path, Path]:
@@ -142,13 +172,14 @@ def write_site(files: dict[str, str | bytes], out_dir: Path) -> None:
         shutil.rmtree(old)
 
 
-def build(model_dir: Path, out_dir: Path) -> dict[str, int]:
+def build(model_dir: Path, out_dir: Path) -> Built:
+    """The site of the model in `model_dir`, written whole to `out_dir`; its counts and its facts."""
     refuse_foreign(out_dir)  # before doing any work
     table, obs, snaps = load(model_dir)
-    files = render(table, obs, snaps)
+    files, facts = render(table, obs, snaps)
     write_site(files, out_dir)
-    return {"days": sum(p.startswith("day/") for p in files), "flight_pages": sum(p.startswith("flight/") for p in files),
-            "flights": len(table)}
+    return Built({"days": sum(p.startswith("day/") for p in files),
+                  "flight_pages": sum(p.startswith("flight/") for p in files), "flights": len(table)}, facts)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -159,7 +190,7 @@ def main(argv: list[str] | None = None) -> int:
     if not (args.model / "flights.parquet").exists():
         print(f"no model under {args.model}; run model.build first", file=sys.stderr)
         return 2
-    counts = build(args.model, args.out)
+    counts = build(args.model, args.out).counts
     print(f"{counts['days']} day pages, {counts['flight_pages']} flight pages, {counts['flights']} flight numbers "
           f"-> {args.out}/index.html")
     return 0

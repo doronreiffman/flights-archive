@@ -1236,14 +1236,22 @@ def test_one_airline_per_page_when_the_grouping_differs_by_day():
     assert "is also sold as LO 155" in text(newest_lot) and "is also sold as" not in text(newest_alone)
 
 
-def test_a_partner_line_needs_a_spoken_name():
-    """Question 5: the partner line always names its airline by its spoken name, never "its airline's history"; a page
-    whose grouping airline has none stops, naming it (build.render stops first, naming every one)."""
+def test_a_partner_line_without_a_spoken_name_takes_the_airports_name():
+    """docs/nightly-site.md, "A missing spoken name": the partner line always names its airline, never "its airline's
+    history"; when the airline has no kept name, the page takes the airport's own name, its runs of spaces closed up
+    and each word given one capital, as data and with the possessive rule. The airline's own page is unchanged: it
+    still says "its airline" (given 100 or more flights, so that the page names the airline's history at all; below
+    that it prints a literal "its airline" whatever the name)."""
     assert names.spoken("ZZ") is None
-    fs = [flight("zz", airline="ZZ", flight_no="1"), flight("ly", flight_no="9001")]
-    with pytest.raises(ValueError, match=r"\bZZ\b"):
-        page_of(*fs, only="ly")
-    assert "its airline" in text(page_of(*fs, only="zz"))  # its own page takes the "its airline" forms
+    fs = [flight("zz", airline="ZZ", flight_no="1", airline_name="ZED  AIRWAYS"), flight("ly", flight_no="9001")]
+    page = page_of(*fs, only="ly")
+    assert ("LY 9001 is also sold as ZZ 1, so the numbers here are worked out from Zed Airways' history."
+            in text(page))
+    assert '<span class="d">Zed Airways</span>' in page
+    one_word = [flight("zz", airline="ZZ", flight_no="1", airline_name="ZEDAIR"), flight("ly", flight_no="9001")]
+    assert "worked out from Zedair's history." in text(page_of(*one_word, only="ly"))
+    own = text(page_of(*fs, only="zz", records=records_of(fs, ZZ=blend.Tally(127, 0, 127, 0, (), None))))
+    assert "its airline's history" in own and "Zed Airways" not in own
 
 
 def test_the_all_airlines_forms_and_bounds():

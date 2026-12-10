@@ -371,8 +371,9 @@ def flight_page(rows: list[Row], partners: dict[str, tuple[Row, ...]],
     flights table by flight_id, for the partner line's number, C8's lead of the traveller's (or newest) day's flight.
     Each day ahead labelled UPCOMING carries its prepared chances, one already showing DELAYED its cancellation chance
     alone (_chances); any other day ahead carries none, and neither does a page whose airport has no rate to start
-    from (Question 1's structure). ValueError when the partner line's airline
-    has no spoken name (build.render stops first, naming every one)."""
+    from (Question 1's structure). When the partner line's airline has no kept spoken name, the whole page names it
+    by the airport's own name, title-cased (names.fallback; docs/nightly-site.md, "A missing spoken name"); a page
+    with no partner line keeps "its airline" where no name is kept."""
     by_time, ahead = _days(rows, updated)
     later = ahead[1:]
     past = [r for r in reversed(by_time) if r.sched_utc_final <= updated]
@@ -392,6 +393,8 @@ def flight_page(rows: list[Row], partners: dict[str, tuple[Row, ...]],
 
     grouped = page_flight(rows, updated, flights_)
     airline, spoken = grouped.airline, names.spoken(grouped.airline)
+    if airline != latest.airline and spoken is None:  # the partner line's airline, with no kept name
+        spoken = names.fallback(records.published[airline])
     mine, theirs = records.numbers[(latest.airline, latest.flight_no, latest.direction)], records.airlines[airline]
     cancel = partial(blend.cancel_chance, mine, theirs, records.airport)
     next_flight = cancel(blend.row_for(None))  # no flight ahead: the 70-hour row
@@ -400,8 +403,6 @@ def flight_page(rows: list[Row], partners: dict[str, tuple[Row, ...]],
     carries = {r.flight_id for r in ahead if chances and r.label == words.UPCOMING}
     lead = None
     if airline != latest.airline:  # "LY 9255 is also sold as LO 155, so the numbers here are worked out from LOT's …"
-        if spoken is None:
-            raise ValueError(f"{number}'s partner line names {airline}, which has no spoken name (timeline/names.py)")
         grouping = blend.lead(grouped, by_id)
         lead = f"{grouping['airline']} {grouping['flight_no']}"
     last = mine.last_cancelled
