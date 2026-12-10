@@ -118,7 +118,8 @@ The input classes and failure modes the design implies but its test table does n
 - **Task 1 comes first, alone.** Every later part reads what the build hands back.
 - **Then two tracks**, at most two builders at once, since a slowed machine could cut off a mutation run, which the check counts as caught.
   - Track A, in the main checkout: Task 2, then Task 3.
-  - Track B, in a git worktree: Tasks 4, 5, 6 and 7, in that order. Task 7 needs Task 1's `names.fallback`; Tasks 4 to 6 need nothing from Tasks 1 to 3.
+  - Track B, in a git worktree: Tasks 4, 5, 6 and 7, in that order. Task 7 needs Task 1's `names.fallback`; Tasks 4 to 6 need nothing from Tasks 1 to 3 (Task 4's one test that needed Task 2 moved to Task 8).
+  - A worktree has no `.venv/` and no `data/` (both ignored). Its builder runs the main checkout's venv by its absolute path (`<main checkout>/.venv/bin/...`, given in the builder's brief), from the worktree's root; `PYTHONPATH=src` then picks up the worktree's own code. Tests that need `data/` skip there, as in CI.
   - The main session joins Track B onto the branch before Task 8.
   - The only file both tracks change is `scripts/mutation_check.py`. Track A adds its constants and entries after the existing timeline entries; Track B adds its own at the end of `COLLECTOR_MUTATIONS`. The join is mechanical; after it, run the stale check and the full suite.
 - **Task 8** puts the night together and holds the design's whole path.
@@ -307,14 +308,14 @@ Implementer: integration (Opus). Design: section 3, "The build and its checks" (
     - LY 9001's page text holds "LY 9001 is also sold as ZZ 1, so the numbers here are worked out from Zed Airways' history." (a bare apostrophe);
     - its markup holds `<span class="d">Zed Airways</span>`;
     - with `"ZEDAIR"` the line ends "worked out from Zedair's history.";
-    - ZZ 1's own page still holds "its airline".
+    - ZZ 1's own page, with ZZ's airline given 100 or more flights (`records_of(fs, ZZ=blend.Tally(127, 0, 127, 0, (), None))`, so that the page names the airline's history at all), holds "its airline's history" and not "Zed Airways". Below 100 flights the page prints a literal "its airline" whatever the name (`words.worked_out`), and the mutation "views: fallback on the number's own page" would be missed (pre-flight, Deviations 1). Confirm that entry is caught.
   - In `tests/test_timeline_build.py`:
     - `test_a_partner_airline_with_no_spoken_name_stops_the_build` becomes `test_an_airline_with_no_spoken_name_takes_the_fallback_and_is_handed_back`, on `paired(("ZZ", "1", "LY 9001", 27), ("XA", "2", "LY 9002", 28))`:
       - `render` succeeds;
       - `site.facts.names_fallback == ("XA", "ZZ")`;
       - both codes are among `facts.names_waiting`'s;
-      - the second model's LY 9003 and QQ 5 assertions stay as today.
-    - `test_the_build_hands_back_the_board_time_and_the_story`, on the `site` fixture's model:
+      - the second model's LY 9003 and QQ 5 assertions stay as today, and its `site.facts.names_fallback == ()`. Today the existing entry "site: the airline of each day" is caught only because that model raises; after this task it would only add `ZZ` to the fallback list, so this assertion is what catches it (pre-flight, Deviations 1).
+    - `test_the_build_hands_back_the_board_time_and_the_story`, on the `site` fixture's model (the fixture returns the built site's folder, not `Built`: build again from `tmp_path / "model"`):
       - `built.facts.board_time` equals the last sighting, and `f"{board_time:%Y-%m-%dT%H:%M:%SZ}"` is `index.html`'s first `data-updated`;
       - `facts.story == "IZ 991 · Tel Aviv to Athens, 28 October"` (the fixture's story box links `flight/IZ991-D.html`);
       - on a model with no cancellation, `story is None`.
@@ -383,7 +384,7 @@ Implementer: integration (Opus). Design: "The sentence checks" (the table, "What
 
     Nothing happens when all four hold.
   - `build.render(table, obs, snaps, *, check_sentences: bool = True) -> Site` and `build.build(model_dir, out_dir, *, check_sentences: bool = True) -> Built`:
-    - straight after `blend.flat_delays(...)`, `readings = sentences.read(table, all_flights, records)`, then `sentences.check(readings)`;
+    - straight after `blend.flat_delays(...)`, `readings = sentences.read(table, all_flights, records)`, then `sentences.check(readings)`. `all_flights` is `counting.flights(table, last_check)`, computed today after `flat_delays` (`build.py`, the line that builds `of`): hoist it above `flat_delays` once and reuse it there;
     - both are skipped when `check_sentences` is false;
     - `Facts` gains `readings: tuple[Reading, ...] = ()`;
     - a comment at the keyword says it is for tests only, since made-up models never clear sentence 5's floor;
@@ -412,7 +413,7 @@ Implementer: integration (Opus). Design: "The sentence checks" (the table, "What
       - a failing sentence 2 at 2 of 399 gives a `SentenceError` whose message holds "sentence 2", `GUARDED[2]` and "2 of 399";
       - two failing readings are both named;
       - four that hold raise nothing.
-    - `test_each_guarded_sentence_is_on_how_this_works`: the text of `render(*delay_model(0), check_sentences=False).files["how-it-works.html"]` (tags removed, entities unescaped, whitespace collapsed, as `tests/test_timeline_build.py`'s `text()`) holds every value of `GUARDED`. This is the design's "a test fails when a guarded sentence's words change".
+    - `test_each_guarded_sentence_is_on_how_this_works`: the text of `render(*delay_model(0), check_sentences=False).files["how-it-works.html"]` (tags removed, entities unescaped, whitespace collapsed, as `tests/test_timeline_build.py`'s `text()`) holds every value of `GUARDED`, and the nearby sentence "The closer a flight gets, the fewer cancellations are still to come.", which sentence 5's check also covers (design, "Sentence 5"). This is the design's "a test fails when a guarded sentence's words change".
   - In `tests/test_timeline_build.py`:
     - `test_a_sentence_that_no_longer_holds_stops_the_build`:
       - `render(*delay_model(0))` raises `SentenceError` matching "sentence 5" (no row has a cancelled flight);
@@ -470,7 +471,7 @@ Implementer: transcription (Sonnet). Design: "Words that change on the site", it
 **Interfaces:** none new. The exact edits:
 1. "And so far the record holds no really bad day at the airport." → "And the numbers know nothing about the news or the weather."
 2. "I upload the pages by hand." → "A program builds the pages again every night and uploads them. If a night's build fails, the pages from the night before stay up." The next sentence ("Before each upload, a check reads every page …") stays.
-3. `fromhere.js`: "Uploads are by hand, so a page" → "Pages are rebuilt and uploaded once a night, so a page". The rest of the comment stays.
+3. `fromhere.js`: "Uploads are by hand, so a page" → "Pages are rebuilt and uploaded once a night, so a page". The rest of the comment stays. These words were approved by the owner on 2026-12-10, at the pre-flight (Deviations 1).
 
 - [ ] **Step 1:** Change the two pinned paragraphs in `tests/test_timeline_views.py` to the new words.
 - [ ] **Step 2: Run; fail.** Run `tests/test_timeline_views.py`.
@@ -506,7 +507,7 @@ Implementer: integration (Opus). Design: section 4, "Upload" ("Before the first 
     - `ops: list[tuple[str, str]]`: (operation, key, or `""` for a listing);
     - `fail: dict[tuple[str, str], list[BaseException]]`: as `nightly.bucket.MemoryBucket`'s;
     - `hooks: dict[tuple[str, str], Callable[[], None]]`;
-    - one `threading.Lock` around every change, since uploads run at once.
+    - one `threading.Lock` around every change, since uploads run at once. A hook (and a test's barrier) runs outside the lock: held while one put waits on a barrier, it would deadlock the correct code.
 - Produces, in `src/publisher/site.py`:
   - `TYPES: dict[str, str]`:
     - `.html` → `"text/html; charset=utf-8"`;
@@ -538,7 +539,7 @@ Implementer: integration (Opus). Design: section 4, "Upload" ("Before the first 
     - `test_an_unknown_type_stops`, parametrized over `favicon.ico`, `notes`, `x.json` and `x.HTML`: `SiteError` naming it.
     - `test_a_key_outside_the_rule_stops`, parametrized over `a b.html`, `über.html`, `day/.hidden.html` and `x[1].html`.
     - `test_a_folder_without_the_front_page_stops`.
-    - `test_every_key_of_a_real_build_passes`: `timeline.build.build(..., check_sentences=False)` of a small model (as `tests/test_timeline_build.py`'s `make_site` builds one) lists every file but the marker.
+    - (`test_every_key_of_a_real_build_passes` moved to Task 8: it needs Task 2's `check_sentences`, which Track B's worktree does not have. Deviations 1.)
     - `test_the_list_digest_covers_every_field`: the same for any input order; another digest when the key, size, SHA-256 or type of one file changes.
     - `test_the_site_code_fingerprint`:
       - over two folders under `tmp_path`, it changes when a byte of a `.py`, a `.js` or a `.woff2` file changes;
@@ -608,7 +609,7 @@ Implementer: integration (Opus). Design: section 4, "Upload" (the guards, the or
 - [ ] **Step 3: Implement.**
 - [ ] **Step 4: Run; pass.** Then the full suite.
 - [ ] **Step 5: Mutation entries** (`PUBLISHER_UPLOAD`):
-  - "publisher: replaced files before new ones", "publisher: front page not last" and "publisher: deletions before the uploads" → `test_new_files_then_replaced_then_the_front_page_then_deletions`;
+  - "publisher: replaced files before new ones", "publisher: front page not last" and "publisher: deletions before the uploads" → `test_new_files_then_replaced_then_the_front_page_then_deletions`. "Front page not last" breaks the order by running the front page's phase before the replaced files' phase, never by merging it into a parallel phase, whose order would depend on thread timing and could miss by luck;
   - "publisher: 25 deletions refused" (`>` → `>=`) and "publisher: deletion guard off" → `test_25_deletions_pass_and_26_stop`;
   - "publisher: bucket name guard off" → `test_the_bucket_name_guard`;
   - "publisher: a failed upload ignored" (the futures' results not read) → `test_a_failed_upload_stops_before_the_next_phase_and_deletes_nothing`;
@@ -646,11 +647,11 @@ Implementer: integration (Opus). Design: section 2, "Reading the model"; section
 
 - [ ] **Step 1: Write the failing tests:**
   - `test_the_pointer_is_read_once`: `ops == [("read", "latest.json")]`.
-  - `test_a_missing_pointer_is_no_model`, parametrized over a bucket without `latest.json` and a `fail` with a `ClientError` coded `AccessDenied`.
+  - `test_a_missing_pointer_is_no_model`, parametrized over a bucket without `latest.json` and a `fail` with a `ClientError` coded `AccessDenied`; each `ModelError` matches "no model to publish" (an empty manifest also ends in a `ModelError`, with another reason, so a bare `raises` would miss its mutation).
   - `test_an_unreadable_pointer_fails` (Review Focus 3), parametrized over `b"not json"`, `b"[]"` and a manifest whose `build_id` is `"latest"`.
   - `test_a_model_of_other_code_is_refused`, `test_the_same_code_passes`, `test_a_manifest_without_the_code_is_refused`.
   - `test_exactly_the_three_tables_named_are_fetched`: three downloads in `ops`, each file holding its object's bytes; `receipts` and `snapshot_runs` are not fetched.
-  - `test_a_table_whose_size_or_hash_differs_fails`, parametrized over `short` (one byte fewer) and an object changed with the same size.
+  - `test_a_table_whose_size_or_hash_differs_fails`, parametrized over `short` (one byte fewer), an object changed with the same size, and a manifest whose `bytes` is wrong while its `sha256` is right (the one case only the size check catches; a short file also fails the hash).
   - `test_a_manifest_without_a_table_fails` (Review Focus 3): `snapshots` missing from `tables`.
   - `test_the_three_tables_are_the_ones_load_reads`: a small model built with `model.build.build`; `timeline.load.load` on a folder holding only its three tables equals `load` on the whole folder.
 - [ ] **Step 2: Run; fail.**
@@ -754,7 +755,7 @@ Implementer: integration (Opus). Design: "What one night does", steps 1 to 13; "
 
 **Files:**
 - Create: `src/publisher/handler.py`, `tests/publisher_helpers.py`, `tests/test_publisher_handler.py`
-- Modify: `scripts/mutation_check.py`: `PUBLISHER_HANDLER = ("src/publisher/handler.py", ["tests/test_publisher_handler.py"])`.
+- Modify: `tests/test_publisher_site.py` (the test moved from Task 4); `scripts/mutation_check.py`: `PUBLISHER_HANDLER = ("src/publisher/handler.py", ["tests/test_publisher_handler.py"])`.
 
 **Interfaces:**
 - Consumes: Tasks 1 to 7; `nightly.handler.Runtime`, `ping`, `installed_extensions`; `nightly.measure.Sampler`, `peak_memory_mb`; `model.stage.fingerprint`; `timeline.check.scan`, `missing_notices`; `timeline.build.build`, `Built`, `Facts`.
@@ -773,7 +774,7 @@ Implementer: integration (Opus). Design: "What one night does", steps 1 to 13; "
     3. `cfg.work_dir` removed if present and made again, empty.
     4. `extensions()` not empty: an `ExtensionError` (`nightly.handler`'s) naming them, "before the build".
     5. `now = clock()`, which must be timezone-aware UTC.
-    6. (`read`) `manifest = source.read_pointer(models)`; `source.check_code(manifest, model.stage.fingerprint())`; `previous = notes.read_state(state)`.
+    6. (`read`) `manifest = source.read_pointer(models)`; `source.check_code(manifest, model.stage.fingerprint())`; `previous, previous_etag = notes.read_state(state) or (None, None)` (`read_state` returns a `(doc, etag)` pair or `None`; `previous` below is the doc).
     7. In `"publish"` mode, when the state names this build and this site code (`model_build_id == manifest["build_id"]` and `site_code_sha256 == SITE_CODE_SHA256`):
        - the board time is the state's; step 11's age check;
        - then the summary with `action` `"unchanged"`, the success ping, the work folder removed, and return.
@@ -792,7 +793,7 @@ Implementer: integration (Opus). Design: "What one night does", steps 1 to 13; "
         - the new codes are `notes.new_codes(<waiting codes>, previous["names_emailed"] if previous else [])`;
         - when there are any, `mailer(*notes.email(...))`;
         - a failed send is logged (`"name email failed: %s"`), never raised, and its codes are not recorded.
-    17. `notes.write_state(state, notes.state_body(..., names_emailed=notes.emailed_after(waiting, emailed, sent)), previous etag or None)`.
+    17. `notes.write_state(state, notes.state_body(..., names_emailed=notes.emailed_after(waiting, emailed, sent)), previous_etag)`.
     18. The summary logged as one JSON line, sent with `pinger(<url>, line)`, the work folder removed (errors ignored), the summary returned.
 
     Any `Exception` after step 1 is logged (`"nightly site publish failed: %s: %s"`), sent with `pinger(<url>/fail, f"{type(err).__name__}: {err}")` and raised. `clock()` is called once on an unchanged, dry or drill night, and three times on a publishing night (`now`, `began`, `published`).
@@ -813,7 +814,7 @@ Implementer: integration (Opus). Design: "What one night does", steps 1 to 13; "
      "tmp_mb": {"peak": float | None, "size": float},
      "model_fingerprint": str, "site_code_sha256": SITE_CODE_SHA256, "commit": cfg.commit,
      "duckdb": duckdb.__version__, "python": platform.python_version(),
-     "tzdata": importlib.metadata.version("tzdata") or None, "tzpath": list(zoneinfo.TZPATH)}
+     "tzdata": <importlib.metadata.version("tzdata"), None on PackageNotFoundError>, "tzpath": list(zoneinfo.TZPATH)}
     ```
 
     Seconds, hours and megabytes are rounded to 0.1. On an unchanged night, `names_waiting` is the state's, and `None` stands for what the night did not measure.
@@ -860,7 +861,8 @@ Implementer: integration (Opus). Design: "What one night does", steps 1 to 13; "
     - the note's key is `published/20261211T020024Z.json`;
     - its `published_at` is `"2026-12-11T02:00:24Z"` and its `upload_began_at` is `"2026-12-11T02:00:20Z"`;
     - its `file_list_sha256` is `list_sha256` of the build;
-    - its `commit` is `COMMIT`.
+    - its `commit` is `COMMIT`;
+    - a second case: a hook on the `index.html` put deletes an already uploaded key (hooks run before their call), so the listing after does not match: `ListingMismatch`, `/fail`, no note and no state.
   - `test_a_note_that_cannot_be_written_fails_the_night_and_writes_no_state`: an object already at the note's key; `ConditionFailed`, `/fail`, no state; the site is already published.
   - `test_no_note_on_an_unchanged_night_a_dry_run_a_drill_or_a_failed_night`.
   - `test_pings_start_then_success_with_the_summary`, and `test_each_failure_pings_fail_with_its_reason`, parametrized over a model of other code, a failed table hash, `TooOld`, `WordingError`, `GuardError`, a failed upload and `ListingMismatch`.
@@ -874,10 +876,13 @@ Implementer: integration (Opus). Design: "What one night does", steps 1 to 13; "
   - `test_an_unreadable_state_fails_before_any_upload` (Review Focus 3).
   - `test_an_installed_extension_fails_the_night`, parametrized over before and after the build.
   - `test_the_summary_has_every_figure`, parametrized over the three actions: the keys exactly; `memory_mb.size == 3008`; `seconds_left == 800.0`; `commit == COMMIT`.
-  - `test_publisher_imports_and_patches_nothing_it_should_not`, an `ast` walk over `src/publisher/` as `tests/test_frozen.py` walks:
+  - `test_publisher_imports_and_patches_nothing_it_should_not`, an `ast` walk over `src/publisher/` and `src/timeline/sentences.py` as `tests/test_frozen.py` walks:
     - no import of `collector`, `timeline.record`, `urllib`, `http` or `requests`;
     - no `setattr` call;
     - no assignment to an attribute of any name but `self`.
+  - `test_nothing_but_tests_turns_the_sentence_checks_off` (pre-flight, Deviations 1; the design's anti-goal "A sentence that is no longer true goes live"): `inspect.signature(run).parameters["build"].default is timeline.build.build`; the text `check_sentences` appears in no file under `src/publisher/` and not in `inspect.getsource(timeline.build.main)`. `handler()` is `# pragma: no cover`, so this is what holds it to the real build. Task 11 adds the same for `scripts/publish_check.py`.
+  - `test_every_key_of_a_real_build_passes`, moved here from Task 4 into `tests/test_publisher_site.py`: `quiet_build` of a small model (as `tests/test_timeline_build.py`'s `make_site` builds one) lists every file but the marker, and every key passes the file-name rule.
+  - `test_the_summary_has_every_figure` also covers `tzdata` absent (`importlib.metadata.version` monkeypatched to raise `PackageNotFoundError`): the summary's `tzdata` is `None` and the night does not fail.
 - [ ] **Step 2: Run; fail.**
 - [ ] **Step 3: Implement** `src/publisher/handler.py` and `tests/publisher_helpers.py`.
 - [ ] **Step 4: Run; pass.** Then the full suite. Time `tests/test_publisher_handler.py` alone and note it in the commit message; a run past about 20 s is raised with the main session (the mutation check's `TIME_LIMIT` is 120 s).
@@ -893,7 +898,7 @@ Implementer: integration (Opus). Design: "What one night does", steps 1 to 13; "
   - "publisher: codes recorded when the send failed" → `test_a_failed_send_leaves_the_night_good_and_the_code_unrecorded`;
   - "publisher: work folder not emptied first" and "publisher: current folder not restored" → `test_a_warm_start_empties_the_work_folder_and_restores_the_current_folder`;
   - "publisher: build outside the work folder" (the change of folder removed) → `test_the_build_gets_the_three_tables_and_runs_in_the_work_folder`;
-  - "publisher: listing after not called" → `test_the_note_is_written_once_after_the_listing_matched`, whose bucket a hook changes after the upload; the plan's test adds that case;
+  - "publisher: listing after not called" → `test_the_note_is_written_once_after_the_listing_matched`, by its second case (the hook on the `index.html` put);
   - "publisher: fingerprint guard not called" → `test_each_failure_pings_fail_with_its_reason`;
   - "publisher: drill after the reads" → `test_the_drill_fails_before_reading_anything_and_sends_the_test_email`;
   - "publisher: no start ping", "publisher: no reason in the fail ping" and "publisher: summary not sent" → `test_pings_start_then_success_with_the_summary` and `test_each_failure_pings_fail_with_its_reason`;
@@ -920,7 +925,7 @@ Implementer: integration (Opus). Design: sections 1 (the schedule), 5 (the stack
     - `ModelBucketName` (`AllowedPattern: ^flights-archive-model-modelbucket-[a-z0-9]+$`);
     - `SiteBucketName` (`AllowedPattern: ^flights-archive-site-sitebucket-[a-z0-9]+$`);
     - `HealthcheckUrl` (`NoEcho: true`, `MinLength: 20`);
-    - `AlertEmail` (`NoEcho: true`, `AllowedPattern: ^[^@\s]+@[^@\s]+\.[^@\s]+$`);
+    - `AlertEmail` (`NoEcho: true`, `AllowedPattern: ^[^@\s]+@[^@\s]+\.[^@\s]+$`, written in single quotes in the YAML: `\s` is not an escape a double-quoted YAML string allows);
     - `Commit` (`AllowedPattern: ^[0-9a-f]{40}$`);
     - `ScheduleState` (`DISABLED` by default, `[ENABLED, DISABLED]`).
 
@@ -951,7 +956,8 @@ Implementer: integration (Opus). Design: sections 1 (the schedule), 5 (the stack
       | `ReadTheModel` | `s3:GetObject` | `!Sub "arn:aws:s3:::${ModelBucketName}/latest.json"`, `!Sub "arn:aws:s3:::${ModelBucketName}/models/*"` |
       | `WriteTheSite` | `s3:PutObject`, `s3:DeleteObject` | `!Sub "arn:aws:s3:::${SiteBucketName}/*"` |
       | `ListTheSite` | `s3:ListBucket` | `!Sub "arn:aws:s3:::${SiteBucketName}"` |
-      | `KeepTheState` | `s3:GetObject`, `s3:PutObject` | `!Sub "${StateBucket.Arn}/state/*"`, `!Sub "${StateBucket.Arn}/dry-run/*"` |
+      | `KeepTheState` | `s3:GetObject`, `s3:PutObject` | `!Sub "${StateBucket.Arn}/state/*"` |
+      | `WriteTheDryRuns` | `s3:PutObject` | `!Sub "${StateBucket.Arn}/dry-run/*"` (put only: the function never reads them; the owner's proof script does, under the owner's login. Owner, 2026-12-10, Deviations 1) |
       | `WriteTheNotes` | `s3:PutObject` | `!Sub "${StateBucket.Arn}/published/*"` |
       | `ListTheState` | `s3:ListBucket` | `!GetAtt StateBucket.Arn` |
       | `SendTheEmail` | `sns:Publish` | `!Ref PublishTopic` |
@@ -968,7 +974,7 @@ Implementer: integration (Opus). Design: sections 1 (the schedule), 5 (the stack
     - the template has no parameter naming the archive.
   - `test_the_site_bucket_is_put_delete_and_list`: the statements naming `${SiteBucketName}` hold exactly `s3:PutObject` and `s3:DeleteObject` on `/*`, and `s3:ListBucket` on the bucket.
   - `test_the_model_bucket_is_read_only_on_the_pointer_and_the_builds`.
-  - `test_the_permissions_are_the_designs`: the seven statements by `Sid`, exactly as in the table, and no eighth.
+  - `test_the_permissions_are_the_designs`: the eight statements by `Sid`, exactly as in the table, and no ninth.
   - `test_the_notes_are_put_only_and_nothing_deletes_from_the_state_bucket`:
     - every statement naming `/published/` holds only `s3:PutObject`;
     - no statement naming `StateBucket` holds `s3:DeleteObject`, `s3:Delete*` or `s3:*`.
@@ -992,7 +998,7 @@ Implementer: integration (Opus). Design: sections 1 (the schedule), 5 (the stack
     - `timeline.words.il_time(datetime(2026, 10, 24, 22, 0))` prints `2026-10-25 01:00:00+03:00`;
     - `il_time(datetime(2026, 10, 25, 0, 0))` prints `2026-10-25 02:00:00+02:00` (both run on this Mac on 2026-12-10 with its own zone data).
 - [ ] **Step 2: Run; fail.**
-- [ ] **Step 3: Write** the three files, the `requirements-dev.txt` line and the CI line. Then `.venv/bin/pip install -r requirements-dev.txt`, and `.venv/bin/python -c "import tzdata; print(tzdata.IANA_VERSION)"` must print `2026e`, this Mac's `/usr/share/zoneinfo/+VERSION`. If it does not:
+- [ ] **Step 3: Write** the three files, the `requirements-dev.txt` line and the CI line. The implementer runs no `pip install`: the venv is shared with Task 11, running beside it, so the main session installs `tzdata==2026.5` into it before Tasks 9 and 11 start (Deviations 1). Then `.venv/bin/python -c "import tzdata; print(tzdata.IANA_VERSION)"` must print `2026e`, this Mac's `/usr/share/zoneinfo/+VERSION`. If it does not, stop and report to the main session, which:
   - pin the release whose `IANA_VERSION` is `2026e` (at least a month old on PyPI: `https://pypi.org/pypi/tzdata/<version>/json`, `upload_time`);
   - record it in "Deviations".
 - [ ] **Step 4: Run; pass.** Then the full suite. Run `.venv/bin/cfn-lint --regions il-central-1 -- template.yaml site-template.yaml model-stack/template.yaml publish-stack/template.yaml`: no output. A warning on the empty `PYTHONTZPATH` or on `Retain` is recorded in "Deviations" with its fix.
@@ -1006,6 +1012,7 @@ Implementer: integration (Opus). Design: sections 1 (the schedule), 5 (the stack
 - [ ] **Step 6: Mutation entries.** On `PUBLISH_STACK`:
   - "publish stack: the archive readable" (`arn:aws:s3:::flights-archive-archivebucket-onpwo5ns74tw/*` added to `ReadTheModel`'s resources) and "publish stack: a CloudFront permission" (`cloudfront:CreateInvalidation` added to `WriteTheSite`) → `test_no_statement_names_the_archive_or_cloudfront`;
   - "publish stack: site bucket readable" (`s3:GetObject` added to `WriteTheSite`) → `test_the_site_bucket_is_put_delete_and_list`;
+  - "publish stack: dry runs readable" (`s3:GetObject` added to `WriteTheDryRuns`) → `test_the_permissions_are_the_designs`;
   - "publish stack: model bucket writable" → `test_the_model_bucket_is_read_only_on_the_pointer_and_the_builds`;
   - "publish stack: notes deletable" (`s3:DeleteObject` added to `WriteTheNotes`) → `test_the_notes_are_put_only_and_nothing_deletes_from_the_state_bucket`;
   - "publish stack: state bucket public", "publish stack: state bucket deleted with the stack" (`Retain` → `Delete`) and "publish stack: state bucket expires" (a lifecycle rule inserted) → `test_the_state_bucket_is_private_kept_and_never_expires`;
@@ -1128,6 +1135,7 @@ Implementer: integration (Opus). Design: "Deploy and prove", steps 5 and 6; "The
   - `test_a_content_type_that_differs_is_a_difference`.
   - `test_another_site_code_is_refused` and `test_another_model_code_is_refused`: exit 2; the build is never called.
   - `test_no_dry_run_is_refused`; `test_the_newest_dry_run_is_read` (two files).
+  - `test_the_proof_builds_with_the_sentence_checks_on` (Deviations 1): the `build` defaults of `compare` and `main` are `timeline.build.build`, and the text `check_sentences` appears nowhere in `scripts/publish_check.py`.
   - `test_a_model_cleaned_up_is_refused`; `test_a_work_folder_in_use_is_refused`.
 - [ ] **Step 2: Run; fail.**
 - [ ] **Step 3: Implement.**
@@ -1171,7 +1179,7 @@ Implementer: transcription (Sonnet). Every claim is checked against the code as 
     - "Develop": the coverage command with `--cov=publisher`, and cfn-lint on the four templates.
   - `docs/README.md`: after the `nightly-model-plan.md` line, one line for `nightly-site.md` and one for this plan.
   - `docs/nightly-model.md`, "What q23 needs": a pointer to `nightly-site.md`.
-  - `docs/publishing.md`, the paragraph "The sentences on "How this works" that rest on the data": the approved replacement, verbatim (design, "Changes to other documents").
+  - `docs/publishing.md`, the paragraph "The sentences on "How this works" that rest on the data": the approved replacement, verbatim (design, "Changes to other documents"). The five quoted sentences listed under it go too: the replacement has no list, and ends "Nothing is re-read by hand before an upload."
   - `docs/flight-lookup.md`:476 (not :549, which stays true): beside "always its spoken name", a sentence pointing at `nightly-site.md`, "A missing spoken name". It says, neutrally, that since q23 an airline with no kept name takes the airport's own name, title-cased.
 - The counts in `README.md`, `docs/operations.md` and the `mutation_check.py` timing come from Task 14.
 - [ ] **Step 1: Update the documents.**
@@ -1208,7 +1216,7 @@ Between the merge and step 8, do not upload a new build by hand. Its "How it's b
    - The change set must hold only new resources in the new stack `flights-archive-publish`. Confirm.
    - Afterwards, the three times are unchanged, and the collector's next receipt arrives on time.
 4. **Confirm the subscription** from AWS's email.
-5. **The dry run**, the first measurement in a Lambda: `aws lambda invoke --function-name <PublishFunctionName> --invocation-type Event --payload '{"dry_run": true}' --cli-binary-format raw-in-base64-out out.json`. Read the summary, in the site check's success ping or in the log group `/flights-archive-publish/publish`:
+5. **The dry run**, the first measurement in a Lambda: `aws lambda invoke --function-name <PublishFunctionName> --invocation-type Event --payload '{"dry_run": true}' --cli-binary-format raw-in-base64-out /tmp/publish-out.json` (outside the checkout: a file left in it would make the deploy script's clean-tree check refuse step 9). Read the summary, in the site check's success ping or in the log group `/flights-archive-publish/publish`:
    - `action` is `dry_run`;
    - the seconds by step, `memory_mb`, `tmp_mb`, `files`;
    - `tzpath` is `[]`. If it is not, the time-zone data came from the image: a deviation.
@@ -1247,4 +1255,16 @@ Between the merge and step 8, do not upload a new build by hand. Its "How it's b
 
 Departures from the plan, in the order they were made, each with its reason.
 
-(none yet)
+1. **The pre-flight scan, 2026-12-10, before Task 1.** A fresh Opus reviewer read the plan at 03799e1 against the design and the code. Its 13 findings were checked against the plan, the design, the code and the live model function's role before they were folded in. The owner's answers the same day: the tests-only `check_sentences` keyword (the plan's pick), the build by subagents, and the four calls below.
+   - **Task 4's test that needed Task 2** (`check_sentences`, absent in Track B's worktree) moved to Task 8, which adds it to `tests/test_publisher_site.py`.
+   - **`tzdata` missing made every night fail.** `importlib.metadata.version` raises `PackageNotFoundError` when the package is absent (checked in `.venv` on 2026-12-10), and `tzdata` reaches the venv only in Task 9. The summary now reads `None` then, with a test.
+   - **Mutations a test would miss:** "views: fallback on the number's own page" (below 100 flights the page prints a literal "its airline"; the test now gives ZZ 100 or more), "site: the airline of each day" (an existing entry, caught today only because the second paired model raises; a `names_fallback == ()` assertion added), "publisher: table size not checked" (a short file also fails the hash; a size-only case added), "a missing pointer read as an empty manifest" (the test now matches the reason), "front page not last" (the break is specified as a reordering, not a parallel merge) and "listing after not called" (its hook case moved into Step 1).
+   - **Task 8's `previous`** is unpacked from `read_state`'s `(doc, etag)` pair.
+   - **Two guard tests added** (Tasks 8 and 11): no production path passes `check_sentences` or another build function, since `handler()` is not covered; and the no-patching walk covers `src/timeline/sentences.py`.
+   - **Builders' notes:** a worktree's builder uses the main checkout's venv; the main session installs `tzdata` before Tasks 9 and 11 run side by side; the memory bucket's lock is not held while a hook waits; `all_flights` is hoisted above `flat_delays`; the `site` fixture returns a folder; the email pattern in single quotes; publishing.md's five quoted sentences go with their paragraph; the nearby sentence 5 covers is checked on the page; the checklist's invoke writes outside the checkout.
+   - **The owner's four calls:**
+     - The `fromhere.js` comment's new words, "Pages are rebuilt and uploaded once a night, so a page", were not on the design's approved list. Approved by the owner.
+     - **The email retry.** The design says a failed send is "tried again the next night". Here an unchanged night sends no email, so the retry waits for the next night that publishes. That differs only after a failed model night, which has its own alert. Kept, on the owner's word.
+     - **Logs.** The design's row is "its own log group". The function gets SAM's default `AWSLambdaBasicExecutionRole`, which allows `logs:CreateLogGroup`, `CreateLogStream` and `PutLogEvents` on `*`. The live model function has the same (its role read on 2026-12-10). Kept, on the owner's word: write-only, logs only.
+     - **The dry-run files.** The design grants `s3:GetObject` on `dry-run/*`, which the function never uses. Dropped on the owner's word: a put-only statement, `WriteTheDryRuns`, and a mutation entry.
+   - Every finding was folded in; none was declined.
