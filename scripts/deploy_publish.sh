@@ -1,0 +1,114 @@
+#!/bin/sh
+# Build and deploy the nightly site publish's stack, flights-archive-publish (docs/nightly-site.md, "Deploy and prove"):
+#   sh scripts/deploy_publish.sh DISABLED   # the schedule switched off
+#   sh scripts/deploy_publish.sh ENABLED    # the schedule switched on
+# The state is always given: with a default, a redeploy that left it out would switch a live schedule off unasked.
+# This writes to AWS: run it only on the owner's go, in a terminal window of its own, since it needs a real terminal
+# to turn echo off and to ask for confirmation. It deploys only from a clean tree: no changed, staged or new file
+# (what git ignores does not count). So the commit it passes to the stack, git rev-parse HEAD, names the code deployed;
+# each dated note of a publish carries it (section 5, "The commit"). It reads the model's and the site's bucket names
+# from those stacks' outputs, read only, and checks each one's prefix, so no bucket name is written here. It asks for
+# two addresses and prints neither: the site publish check's own healthchecks.io ping address, read with echo off, and
+# the address the publish's emails go to, read with echo on. sam deploy then asks for confirmation before it applies
+# the change set. Nothing is deployed unless every check passes.
+#
+# The other stacks are each a bare command away: the root samconfig.toml names the collector's stack, the root
+# .aws-sam/build is the collector's build folder, and model-stack/ has the model's. So this script works in
+# publish-stack/ only, names the template and the build folder on its sam build and the stack on its sam deploy, and
+# refuses a publish-stack/samconfig.toml that does not name the publish stack, since a sam command typed in that
+# folder follows it.
+set -eu
+PROFILE=flights-sam
+REGION=il-central-1
+EXPECTED=arn:aws:iam::137953273942:user/doron-admin
+STACK=flights-archive-publish
+
+ROOT=$(cd "$(dirname "$0")/.." && pwd)
+FOLDER=$ROOT/publish-stack
+
+# One argument, DISABLED or ENABLED: none, or anything else, a stack name included, is refused.
+case "$#:${1:-}" in
+  1:DISABLED | 1:ENABLED) state=$1 ;;
+  *) echo "give the schedule's state, DISABLED or ENABLED, and nothing else; nothing deployed" >&2; exit 1 ;;
+esac
+if ! grep -qsxF "stack_name = \"$STACK\"" "$FOLDER/samconfig.toml"; then
+  echo "$FOLDER/samconfig.toml has no line stack_name = \"$STACK\"; nothing deployed" >&2
+  exit 1
+fi
+# A changed, staged or new file in this repository stops the deploy, whatever git's status.showUntrackedFiles says.
+# What git ignores does not: sam build's own folder, publish-stack/.aws-sam, is ignored, but so would be a file inside
+# src/ that a .gitignore pattern matches, which this check does not see. Checked before the identity check, and again
+# just before the commit is read, since the prompts below wait on a person and the tree could change meanwhile.
+clean_tree() {
+  if ! changes=$(git -C "$ROOT" status --porcelain --untracked-files=normal); then
+    echo "$ROOT is not a git checkout that git can read; nothing deployed" >&2
+    exit 1
+  fi
+  if [ -n "$changes" ]; then
+    echo "the tree has changes no commit holds (git status --porcelain --untracked-files=normal lists them); nothing deployed" >&2
+    exit 1
+  fi
+}
+clean_tree
+who=$(aws sts get-caller-identity --profile "$PROFILE" --query Arn --output text)
+if [ "$who" != "$EXPECTED" ]; then
+  echo "profile $PROFILE is $who, not $EXPECTED (account 137953273942); nothing deployed" >&2
+  exit 1
+fi
+
+# The two buckets the function works on, read only from their own stacks, as scripts/publish.sh reads the site's. The
+# function writes and deletes in the site bucket: a name outside a stack bucket's prefix, the archive's above all, is
+# refused here, before any prompt, as well as by the template's AllowedPattern.
+output() {
+  aws cloudformation describe-stacks --stack-name "$1" --profile "$PROFILE" --region "$REGION" \
+    --query "Stacks[0].Outputs[?OutputKey=='$2'].OutputValue" --output text
+}
+model=$(output flights-archive-model ModelBucketName)
+case "$model" in
+  flights-archive-model-modelbucket-?*) ;;
+  *) echo "stack output ModelBucketName is '$model', not a flights-archive-model-modelbucket-* bucket; nothing deployed" >&2; exit 1 ;;
+esac
+site=$(output flights-archive-site SiteBucketName)
+case "$site" in
+  flights-archive-site-sitebucket-?*) ;;
+  *) echo "stack output SiteBucketName is '$site', not a flights-archive-site-sitebucket-* bucket; nothing deployed" >&2; exit 1 ;;
+esac
+
+# The ping address is the stack's secret parameter (NoEcho in publish-stack/template.yaml), and it must be the site
+# publish check's own: the collector's and the model's checks have addresses of the same form. At a terminal, echo goes
+# off before the prompt and comes back on after the line is read, before the email address is typed and sam deploy
+# asks for confirmation, or at any exit before that.
+if [ -t 0 ]; then
+  trap 'stty echo' EXIT
+  trap 'exit 1' HUP INT TERM  # dash skips the EXIT trap when a signal ends it; bash, macOS's sh, runs it
+  stty -echo
+fi
+printf 'healthchecks.io ping address for the site publish check: ' >&2
+read -r url || true
+if [ -t 0 ]; then
+  stty echo
+  echo >&2
+fi
+case "$url" in
+  https://hc-ping.com/?*) ;;
+  *) echo "the address is not an https address on hc-ping.com with a path; nothing deployed" >&2; exit 1 ;;
+esac
+
+# The email topic's one subscriber (NoEcho in the template too, whose AllowedPattern is stricter: a single @). Read
+# with echo on, so a slip shows as it is typed; read drops spaces around the line, not inside it.
+printf "email address for the site publish's emails: " >&2
+read -r email || true
+case "$email" in
+  *[[:space:]]*) echo "the email address has a space in it; nothing deployed" >&2; exit 1 ;;
+  ?*@?*.?*) ;;
+  *) echo "the email address is not of the form name@domain.tld; nothing deployed" >&2; exit 1 ;;
+esac
+
+clean_tree  # again: the tree may have changed while the prompts waited
+commit=$(git -C "$ROOT" rev-parse HEAD)
+cd "$FOLDER"
+sam build --template-file template.yaml --build-dir .aws-sam/build
+sam deploy --template-file .aws-sam/build/template.yaml --stack-name "$STACK" --profile "$PROFILE" --region "$REGION" \
+  --capabilities CAPABILITY_IAM --resolve-s3 --confirm-changeset \
+  --parameter-overrides "ModelBucketName=$model" "SiteBucketName=$site" "HealthcheckUrl=$url" "AlertEmail=$email" \
+  "Commit=$commit" "ScheduleState=$state"

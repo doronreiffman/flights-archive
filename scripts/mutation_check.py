@@ -143,11 +143,16 @@ PUBLISHER_NOTES = ("src/publisher/notes.py", ["tests/test_publisher_notes.py"])
 PUBLISHER_HANDLER = ("src/publisher/handler.py", ["tests/test_publisher_handler.py"])
 # The publish stack (publish-stack/, docs/nightly-site.md, sections 1, 5, 6, 8 and 10): its template, the layer's
 # DuckDB and tzdata pins and the folder's own samconfig.toml; and the development requirements' tzdata, the release CI
-# tests the site's Israel time with.
+# tests the site's Israel time with. The deploy script's tests read the folder's samconfig.toml too: the script refuses
+# one that does not name the publish stack.
 PUBLISH_STACK = ("publish-stack/template.yaml", ["tests/test_publish_stack.py"])
 PUBLISH_LAYER = ("publish-stack/layer/requirements.txt", ["tests/test_publish_stack.py"])
-PUBLISH_SAMCONFIG = ("publish-stack/samconfig.toml", ["tests/test_publish_stack.py"])
+PUBLISH_SAMCONFIG = ("publish-stack/samconfig.toml", ["tests/test_publish_stack.py", "tests/test_deploy_publish.py"])
 DEV_REQUIREMENTS = ("requirements-dev.txt", ["tests/test_publish_stack.py"])
+# The publish stack's deploy script (scripts/deploy_publish.sh): identity first, both bucket names read from their
+# stacks and checked, the publish stack and its own build folder named, HEAD's commit passed, the ping address read with
+# echo off at a terminal and neither address printed (docs/nightly-site.md, "Deploy and prove").
+DEPLOY_PUBLISH = ("scripts/deploy_publish.sh", ["tests/test_deploy_publish.py"])
 # The proof script (scripts/publish_check.py): the newest dry run's file list against a build on this machine of the
 # same model, by key, size, SHA-256 and content type, with both code fingerprints checked first (docs/nightly-site.md,
 # "Deploy and prove").
@@ -1170,6 +1175,35 @@ COLLECTOR_MUTATIONS = {
     "publish layer: tzdata unpinned": (PUBLISH_LAYER, "tzdata==2026.5", "tzdata>=2026.5"),
     "dev requirements: another tzdata": (DEV_REQUIREMENTS, "tzdata==2026.5", "tzdata==2026.4"),
     "publish samconfig: aimed at the model": (PUBLISH_SAMCONFIG, 'stack_name = "flights-archive-publish"', 'stack_name = "flights-archive-model"'),
+    # the publish stack's deploy script: the state given, the folder's samconfig.toml its own stack's, a clean tree
+    # before the AWS calls and again before the commit is read, identity first, both buckets within their stacks'
+    # prefixes, the stack and the build folder named, HEAD's commit passed, both addresses checked and never shown
+    "deploy publish: identity not checked": (DEPLOY_PUBLISH, 'if [ "$who" != "$EXPECTED" ]; then', "if false; then"),
+    "deploy publish: stack not named": (DEPLOY_PUBLISH, ' --stack-name "$STACK"', ""),
+    "deploy publish: build folder not named": (DEPLOY_PUBLISH, " --build-dir .aws-sam/build", ""),
+    "deploy publish: commit not HEAD's": (DEPLOY_PUBLISH, 'commit=$(git -C "$ROOT" rev-parse HEAD)', 'commit=$(git -C "$ROOT" rev-parse HEAD~0^{tree})'),
+    "deploy publish: any argument accepted": (DEPLOY_PUBLISH, '  *) echo "give the schedule\'s state, DISABLED or ENABLED, and nothing else; nothing deployed" >&2; exit 1 ;;', "  *) state=${1:-DISABLED} ;;"),
+    "deploy publish: no argument taken as DISABLED": (DEPLOY_PUBLISH, "  1:DISABLED | 1:ENABLED) state=$1 ;;", "  0: | 1:DISABLED | 1:ENABLED) state=${1:-DISABLED} ;;"),
+    "deploy publish: the stack name check removed": (DEPLOY_PUBLISH, 'if ! grep -qsxF "stack_name = \\"$STACK\\"" "$FOLDER/samconfig.toml"; then', "if false; then"),
+    "deploy publish: changes no commit holds accepted": (DEPLOY_PUBLISH, 'if [ -n "$changes" ]; then', "if false; then"),
+    "deploy publish: a tree git cannot read accepted": (DEPLOY_PUBLISH, 'if ! changes=$(git -C "$ROOT" status --porcelain --untracked-files=normal); then', 'if ! changes=$(git -C "$ROOT" status --porcelain --untracked-files=normal 2>/dev/null || true); then'),
+    "deploy publish: ignored files counted as changes": (DEPLOY_PUBLISH, "--untracked-files=normal); then", "--untracked-files=normal --ignored); then"),
+    "deploy publish: git's setting for new files followed": (DEPLOY_PUBLISH, " status --porcelain --untracked-files=normal)", " status --porcelain)"),
+    "deploy publish: the tree checked only after the identity check": (DEPLOY_PUBLISH, "\nclean_tree\nwho=$(", "\nwho=$("),
+    "deploy publish: the tree not checked again before the commit is read": (DEPLOY_PUBLISH, "clean_tree  # again: the tree may have changed while the prompts waited\n", ""),
+    "deploy publish: the starting folder's tree checked": (DEPLOY_PUBLISH, 'git -C "$ROOT" status', "git status"),
+    "deploy publish: site bucket not checked": (DEPLOY_PUBLISH, "  flights-archive-site-sitebucket-?*) ;;", "  *) ;;"),
+    "deploy publish: model bucket not checked": (DEPLOY_PUBLISH, "  flights-archive-model-modelbucket-?*) ;;", "  *) ;;"),
+    "deploy publish: any ping address accepted": (DEPLOY_PUBLISH, "  https://hc-ping.com/?*) ;;", "  *) ;;"),
+    "deploy publish: a bare ping address accepted": (DEPLOY_PUBLISH, "  https://hc-ping.com/?*) ;;", "  https://hc-ping.com/*) ;;"),
+    "deploy publish: the ping address printed": (DEPLOY_PUBLISH, "  https://hc-ping.com/?*) ;;", '  https://hc-ping.com/?*) echo "ping address: $url" ;;'),
+    "deploy publish: any email accepted": (DEPLOY_PUBLISH, '  *) echo "the email address is not of the form name@domain.tld; nothing deployed" >&2; exit 1 ;;', "  *) ;;"),
+    "deploy publish: an email with a space accepted": (DEPLOY_PUBLISH, '  *[[:space:]]*) echo "the email address has a space in it; nothing deployed" >&2; exit 1 ;;\n', ""),
+    "deploy publish: the email printed": (DEPLOY_PUBLISH, "  ?*@?*.?*) ;;", '  ?*@?*.?*) echo "email address: $email" ;;'),
+    "deploy publish: run where it was started": (DEPLOY_PUBLISH, 'cd "$FOLDER"\n', ""),
+    "deploy publish: the address echoed at a terminal": (DEPLOY_PUBLISH, "  stty -echo\n", ""),
+    "deploy publish: echo left off after an interrupt": (DEPLOY_PUBLISH, "  trap 'stty echo' EXIT\n", ""),
+    "deploy publish: echo off through the email and sam deploy's confirmation": (DEPLOY_PUBLISH, "  stty echo\n", ""),
     "publish check: hashes not compared": (PUBLISH_CHECK, '        if a["size"] != b["size"] or a["sha256"] != b["sha256"]:\n', '        if a["size"] != b["size"]:\n'),
     "publish check: content types not compared": (PUBLISH_CHECK, '        if a["content_type"] != b["content_type"]:\n', "        if False:\n"),
     "publish check: files only on the Mac not reported": (PUBLISH_CHECK, '    lines += [f"only in mac: {key}" for key in sorted(mac.keys() - lam.keys())]\n', ""),
