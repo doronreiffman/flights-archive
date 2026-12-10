@@ -124,6 +124,19 @@ DEPLOY_NIGHTLY = ("scripts/deploy_nightly.sh", ["tests/test_deploy_nightly.py"])
 # boards laid out from data/ with the digests compared, the model code's fingerprint, and the four checks
 # (docs/nightly-model.md, "The frozen record").
 NIGHTLY_CHECK = ("scripts/nightly_check.py", ["tests/test_nightly_check.py"])
+# The nightly site publish (src/publisher/, docs/nightly-site.md): the site bucket's S3 calls; the built folder's files,
+# typed as scripts/publish.sh types them, and the site code's fingerprint.
+PUBLISHER_BUCKET = ("src/publisher/bucket.py", ["tests/test_publisher_bucket.py"])
+PUBLISHER_SITE = ("src/publisher/site.py", ["tests/test_publisher_site.py"])
+# The upload: the bucket's name and the deletions guarded; new files, then replaced ones, the front page last, then the
+# deletions; the listing after compared with the build.
+PUBLISHER_UPLOAD = ("src/publisher/upload.py", ["tests/test_publisher_upload.py"])
+# Reading the model: latest.json read once, a missing one no model; a model of other model code refused; the three
+# tables timeline.load.load() reads fetched, each checked by size and SHA-256.
+PUBLISHER_SOURCE = ("src/publisher/source.py", ["tests/test_publisher_source.py"])
+# The state bucket: the state between nights replaced only while it is the object read; the dated note of each publish
+# written once, its times in --first-upload's form; the email only when the waiting list gains a code.
+PUBLISHER_NOTES = ("src/publisher/notes.py", ["tests/test_publisher_notes.py"])
 
 # name -> (file, text as it stands, the broken replacement) ; model entries use MODEL below
 MODEL_MUTATIONS = {
@@ -1047,6 +1060,50 @@ COLLECTOR_MUTATIONS = {
     "nightly check: identity not checked": (NIGHTLY_CHECK, "    if arn != IDENTITY:\n", "    if False:\n"),
     "nightly check: the Lambda's Python and processor read from this machine": (NIGHTLY_CHECK, """    print(f"lambda: Python {ran['python']}, {ran['machine']}; \"""", """    print(f"lambda: Python {platform.python_version()}, {platform.machine()}; \""""),
     "nightly check: this machine's Python and processor read from the manifest": (NIGHTLY_CHECK, """          f"mac: Python {platform.python_version()}, {platform.machine()}")""", """          f"mac: Python {ran['python']}, {ran['machine']}")"""),
+    # the site bucket: each file with its content type and max-age=300; every page of the listing
+    "publisher: page sent without its content type": (PUBLISHER_BUCKET, "                               ContentType=content_type,\n", ""),
+    "publisher: cache header not sent": (PUBLISHER_BUCKET, "                               CacheControl=cache_control,\n", ""),
+    "publisher: site listing stops after the first page": (PUBLISHER_BUCKET, '            if not page.get("IsTruncated"):\n', "            if True:\n"),
+    # the built folder: publish.sh's five types only, the marker never sent, the file-name rule; the list digest; the
+    # site code's fingerprint over every file but cached bytecode and dot-files
+    "publisher: any type accepted": (PUBLISHER_SITE, " for key in paths if Path(key).suffix not in TYPES]", " for key in paths if False]"),
+    "publisher: marker listed": (PUBLISHER_SITE, "    paths.pop(MARKER, None)\n", ""),
+    "publisher: a content type swapped": (PUBLISHER_SITE, '    ".css": "text/css; charset=utf-8",\n', '    ".css": "text/javascript; charset=utf-8",\n'),
+    "publisher: key rule off": (PUBLISHER_SITE, " for key in paths if not KEY.fullmatch(key)]", " for key in paths if False]"),
+    "publisher: list digest ignores the type": (PUBLISHER_SITE, r'f"{f.key}\t{f.size}\t{f.sha256}\t{f.content_type}\n"', r'f"{f.key}\t{f.size}\t{f.sha256}\n"'),
+    "publisher: fingerprint reads only .py files": (PUBLISHER_SITE, '        for path in folder.rglob("*"):\n', '        for path in folder.rglob("*.py"):\n'),
+    "publisher: fingerprint counts __pycache__": (PUBLISHER_SITE, 'part == "__pycache__" or ', ""),
+    # the upload: the guards before the first file moves; new files, then replaced ones, the front page alone and last,
+    # then the deletions, each phase finished without an error before the next; the listing after, by name and size
+    "publisher: replaced files before new ones": (PUBLISHER_UPLOAD, "    _at_once(put, new, workers)  # 1. no live page links to these yet\n    _at_once(put, replaced, workers)  # 2. every link in these already resolves\n", "    _at_once(put, replaced, workers)  # 2. every link in these already resolves\n    _at_once(put, new, workers)  # 1. no live page links to these yet\n"),
+    "publisher: front page not last": (PUBLISHER_UPLOAD, "    _at_once(put, replaced, workers)  # 2. every link in these already resolves\n    _at_once(put, front, 1)  # 3. the front page, alone and last\n", "    _at_once(put, front, 1)  # 3. the front page, alone and last\n    _at_once(put, replaced, workers)  # 2. every link in these already resolves\n"),
+    "publisher: deletions before the uploads": (PUBLISHER_UPLOAD, "    _at_once(put, new, workers)  # 1. no live page links to these yet\n    _at_once(put, replaced, workers)  # 2. every link in these already resolves\n    _at_once(put, front, 1)  # 3. the front page, alone and last\n    for key in plan.deleted:  # 4. one at a time, after every upload\n        site.delete(key)\n", "    for key in plan.deleted:  # 4. one at a time, after every upload\n        site.delete(key)\n    _at_once(put, new, workers)  # 1. no live page links to these yet\n    _at_once(put, replaced, workers)  # 2. every link in these already resolves\n    _at_once(put, front, 1)  # 3. the front page, alone and last\n"),
+    "publisher: 25 deletions refused": (PUBLISHER_UPLOAD, "    if len(plan.deleted) > max_deletions:\n", "    if len(plan.deleted) >= max_deletions:\n"),
+    "publisher: deletion guard off": (PUBLISHER_UPLOAD, "    if len(plan.deleted) > max_deletions:\n", "    if False:\n"),
+    "publisher: bucket name guard off": (PUBLISHER_UPLOAD, "    if not (bucket_name.startswith(BUCKET_PREFIX) and len(bucket_name) > len(BUCKET_PREFIX)):\n", "    if False:\n"),
+    "publisher: a failed upload ignored": (PUBLISHER_UPLOAD, "        future.result()\n", "        pass\n"),
+    "publisher: one upload at a time": (PUBLISHER_UPLOAD, "ThreadPoolExecutor(max_workers=workers)", "ThreadPoolExecutor(max_workers=1)"),
+    "publisher: listing after ignores sizes": (PUBLISHER_UPLOAD, " if listed[key] != built[key])", " if False)"),
+    "publisher: listing after ignores extra keys": (PUBLISHER_UPLOAD, "    extra = sorted(listed.keys() - built.keys())\n", "    extra = []\n"),
+    # reading the model: a missing pointer is no model, not an empty manifest; the model code's fingerprint; the three
+    # tables load() reads, each checked by size and by SHA-256
+    "publisher: table hash not checked": (PUBLISHER_SOURCE, "        if digest != sha256:\n", "        if False:\n"),
+    "publisher: table size not checked": (PUBLISHER_SOURCE, "        if got != size:\n", "        if False:\n"),
+    "publisher: model fingerprint guard off": (PUBLISHER_SOURCE, "    if theirs != own:\n", "    if False:\n"),
+    "publisher: a missing pointer read as an empty manifest": (PUBLISHER_SOURCE, '    if found is None:\n        raise ModelError(f"no {output.POINTER} in {models.name}: {NO_MODEL}")\n    manifest, _etag = found\n', "    manifest, _etag = found or ({}, None)\n"),
+    "publisher: snapshots not fetched": (PUBLISHER_SOURCE, 'TABLES = ("flights", "observations", "snapshots")', 'TABLES = ("flights", "observations")'),
+    # the state bucket: a note written once, keyed to the second, its times ending in Z; a state of another format, or
+    # with a field of another type, refused; a later state replaced only while it is the one read; a code emailed once
+    # while it waits, again if it comes back; the email naming the fallback the pages show
+    "publisher: note overwritable": (PUBLISHER_NOTES, "    state.put_new(key, body)\n", "    state.delete(key)\n    state.put_new(key, body)\n"),
+    "publisher: note key without seconds": (PUBLISHER_NOTES, 'KEY_TIME = "%Y%m%dT%H%M%SZ"', 'KEY_TIME = "%Y%m%dT%H%MZ"'),
+    "publisher: publish time written with its offset": (PUBLISHER_NOTES, "    return moment.strftime(Z_TIME)\n", "    return moment.isoformat()\n"),
+    "publisher: state format not checked": (PUBLISHER_NOTES, '    if doc.get("format") != FORMAT:\n', "    if False:\n"),
+    "publisher: state field types not checked": (PUBLISHER_NOTES, "    wrong = _wrong_types(doc)\n", "    wrong = []\n"),
+    "publisher: state always written new": (PUBLISHER_NOTES, "        state.replace(STATE_KEY, body, etag)\n", "        state.put_new(STATE_KEY, body)\n"),
+    "publisher: every waiting code is new": (PUBLISHER_NOTES, "    return sorted(set(waiting) - set(emailed))\n", "    return sorted(set(waiting))\n"),
+    "publisher: a code that left stays emailed": (PUBLISHER_NOTES, "    return sorted((set(emailed) & set(waiting)) | set(sent))\n", "    return sorted(set(emailed) | set(sent))\n"),
+    "publisher: email without the fallback": (PUBLISHER_NOTES, '"{names.fallback(published)}"', '"{published}"'),
 }
 
 MUTATIONS = {name: (MODEL, old, new) for name, (old, new) in MODEL_MUTATIONS.items()} | COLLECTOR_MUTATIONS
