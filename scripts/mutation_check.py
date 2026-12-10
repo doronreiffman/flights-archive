@@ -128,6 +128,9 @@ PUBLISHER_SITE = ("src/publisher/site.py", ["tests/test_publisher_site.py"])
 # The upload: the bucket's name and the deletions guarded; new files, then replaced ones, the front page last, then the
 # deletions; the listing after compared with the build.
 PUBLISHER_UPLOAD = ("src/publisher/upload.py", ["tests/test_publisher_upload.py"])
+# Reading the model: latest.json read once, a missing one no model; a model of other model code refused; the three
+# tables timeline.load.load() reads fetched, each checked by size and SHA-256.
+PUBLISHER_SOURCE = ("src/publisher/source.py", ["tests/test_publisher_source.py"])
 
 # name -> (file, text as it stands, the broken replacement) ; model entries use MODEL below
 MODEL_MUTATIONS = {
@@ -1059,6 +1062,13 @@ COLLECTOR_MUTATIONS = {
     "publisher: one upload at a time": (PUBLISHER_UPLOAD, "ThreadPoolExecutor(max_workers=workers)", "ThreadPoolExecutor(max_workers=1)"),
     "publisher: listing after ignores sizes": (PUBLISHER_UPLOAD, " if listed[key] != built[key])", " if False)"),
     "publisher: listing after ignores extra keys": (PUBLISHER_UPLOAD, "    extra = sorted(listed.keys() - built.keys())\n", "    extra = []\n"),
+    # reading the model: a missing pointer is no model, not an empty manifest; the model code's fingerprint; the three
+    # tables load() reads, each checked by size and by SHA-256
+    "publisher: table hash not checked": (PUBLISHER_SOURCE, "        if digest != sha256:\n", "        if False:\n"),
+    "publisher: table size not checked": (PUBLISHER_SOURCE, "        if got != size:\n", "        if False:\n"),
+    "publisher: model fingerprint guard off": (PUBLISHER_SOURCE, "    if theirs != own:\n", "    if False:\n"),
+    "publisher: a missing pointer read as an empty manifest": (PUBLISHER_SOURCE, '    if found is None:\n        raise ModelError(f"no {output.POINTER} in {models.name}: {NO_MODEL}")\n    manifest, _etag = found\n', "    manifest, _etag = found or ({}, None)\n"),
+    "publisher: snapshots not fetched": (PUBLISHER_SOURCE, 'TABLES = ("flights", "observations", "snapshots")', 'TABLES = ("flights", "observations")'),
 }
 
 MUTATIONS = {name: (MODEL, old, new) for name, (old, new) in MODEL_MUTATIONS.items()} | COLLECTOR_MUTATIONS
