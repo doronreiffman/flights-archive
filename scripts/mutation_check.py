@@ -121,6 +121,10 @@ DEPLOY_NIGHTLY = ("scripts/deploy_nightly.sh", ["tests/test_deploy_nightly.py"])
 # boards laid out from data/ with the digests compared, the model code's fingerprint, and the four checks
 # (docs/nightly-model.md, "The frozen record").
 NIGHTLY_CHECK = ("scripts/nightly_check.py", ["tests/test_nightly_check.py"])
+# The nightly site publish (src/publisher/, docs/nightly-site.md): the site bucket's S3 calls; the built folder's files,
+# typed as scripts/publish.sh types them, and the site code's fingerprint.
+PUBLISHER_BUCKET = ("src/publisher/bucket.py", ["tests/test_publisher_bucket.py"])
+PUBLISHER_SITE = ("src/publisher/site.py", ["tests/test_publisher_site.py"])
 
 # name -> (file, text as it stands, the broken replacement) ; model entries use MODEL below
 MODEL_MUTATIONS = {
@@ -1027,6 +1031,19 @@ COLLECTOR_MUTATIONS = {
     "nightly check: identity not checked": (NIGHTLY_CHECK, "    if arn != IDENTITY:\n", "    if False:\n"),
     "nightly check: the Lambda's Python and processor read from this machine": (NIGHTLY_CHECK, """    print(f"lambda: Python {ran['python']}, {ran['machine']}; \"""", """    print(f"lambda: Python {platform.python_version()}, {platform.machine()}; \""""),
     "nightly check: this machine's Python and processor read from the manifest": (NIGHTLY_CHECK, """          f"mac: Python {platform.python_version()}, {platform.machine()}")""", """          f"mac: Python {ran['python']}, {ran['machine']}")"""),
+    # the site bucket: each file with its content type and max-age=300; every page of the listing
+    "publisher: page sent without its content type": (PUBLISHER_BUCKET, "                               ContentType=content_type,\n", ""),
+    "publisher: cache header not sent": (PUBLISHER_BUCKET, "                               CacheControl=cache_control,\n", ""),
+    "publisher: site listing stops after the first page": (PUBLISHER_BUCKET, '            if not page.get("IsTruncated"):\n', "            if True:\n"),
+    # the built folder: publish.sh's five types only, the marker never sent, the file-name rule; the list digest; the
+    # site code's fingerprint over every file but cached bytecode and dot-files
+    "publisher: any type accepted": (PUBLISHER_SITE, " for key in paths if Path(key).suffix not in TYPES]", " for key in paths if False]"),
+    "publisher: marker listed": (PUBLISHER_SITE, "    paths.pop(MARKER, None)\n", ""),
+    "publisher: a content type swapped": (PUBLISHER_SITE, '    ".css": "text/css; charset=utf-8",\n', '    ".css": "text/javascript; charset=utf-8",\n'),
+    "publisher: key rule off": (PUBLISHER_SITE, " for key in paths if not KEY.fullmatch(key)]", " for key in paths if False]"),
+    "publisher: list digest ignores the type": (PUBLISHER_SITE, r'f"{f.key}\t{f.size}\t{f.sha256}\t{f.content_type}\n"', r'f"{f.key}\t{f.size}\t{f.sha256}\n"'),
+    "publisher: fingerprint reads only .py files": (PUBLISHER_SITE, '        for path in folder.rglob("*"):\n', '        for path in folder.rglob("*.py"):\n'),
+    "publisher: fingerprint counts __pycache__": (PUBLISHER_SITE, 'part == "__pycache__" or ', ""),
 }
 
 MUTATIONS = {name: (MODEL, old, new) for name, (old, new) in MODEL_MUTATIONS.items()} | COLLECTOR_MUTATIONS
