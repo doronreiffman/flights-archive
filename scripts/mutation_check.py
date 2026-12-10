@@ -131,6 +131,9 @@ PUBLISHER_UPLOAD = ("src/publisher/upload.py", ["tests/test_publisher_upload.py"
 # Reading the model: latest.json read once, a missing one no model; a model of other model code refused; the three
 # tables timeline.load.load() reads fetched, each checked by size and SHA-256.
 PUBLISHER_SOURCE = ("src/publisher/source.py", ["tests/test_publisher_source.py"])
+# The state bucket: the state between nights replaced only while it is the object read; the dated note of each publish
+# written once, its times in --first-upload's form; the email only when the waiting list gains a code.
+PUBLISHER_NOTES = ("src/publisher/notes.py", ["tests/test_publisher_notes.py"])
 
 # name -> (file, text as it stands, the broken replacement) ; model entries use MODEL below
 MODEL_MUTATIONS = {
@@ -1069,6 +1072,17 @@ COLLECTOR_MUTATIONS = {
     "publisher: model fingerprint guard off": (PUBLISHER_SOURCE, "    if theirs != own:\n", "    if False:\n"),
     "publisher: a missing pointer read as an empty manifest": (PUBLISHER_SOURCE, '    if found is None:\n        raise ModelError(f"no {output.POINTER} in {models.name}: {NO_MODEL}")\n    manifest, _etag = found\n', "    manifest, _etag = found or ({}, None)\n"),
     "publisher: snapshots not fetched": (PUBLISHER_SOURCE, 'TABLES = ("flights", "observations", "snapshots")', 'TABLES = ("flights", "observations")'),
+    # the state bucket: a note written once, keyed to the second, its times ending in Z; a state of another format
+    # refused, a later state replaced only while it is the one read; a code emailed once while it waits, again if it
+    # comes back; the email naming the fallback the pages show
+    "publisher: note overwritable": (PUBLISHER_NOTES, "    state.put_new(key, body)\n", "    state.delete(key)\n    state.put_new(key, body)\n"),
+    "publisher: note key without seconds": (PUBLISHER_NOTES, 'KEY_TIME = "%Y%m%dT%H%M%SZ"', 'KEY_TIME = "%Y%m%dT%H%MZ"'),
+    "publisher: publish time written with its offset": (PUBLISHER_NOTES, "    return moment.strftime(Z_TIME)\n", "    return moment.isoformat()\n"),
+    "publisher: state format not checked": (PUBLISHER_NOTES, '    if doc.get("format") != FORMAT:\n', "    if False:\n"),
+    "publisher: state always written new": (PUBLISHER_NOTES, "        state.replace(STATE_KEY, body, etag)\n", "        state.put_new(STATE_KEY, body)\n"),
+    "publisher: every waiting code is new": (PUBLISHER_NOTES, "    return sorted(set(waiting) - set(emailed))\n", "    return sorted(set(waiting))\n"),
+    "publisher: a code that left stays emailed": (PUBLISHER_NOTES, "    return sorted((set(emailed) & set(waiting)) | set(sent))\n", "    return sorted(set(emailed) | set(sent))\n"),
+    "publisher: email without the fallback": (PUBLISHER_NOTES, '"{names.fallback(published)}"', '"{published}"'),
 }
 
 MUTATIONS = {name: (MODEL, old, new) for name, (old, new) in MODEL_MUTATIONS.items()} | COLLECTOR_MUTATIONS
