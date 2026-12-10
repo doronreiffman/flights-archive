@@ -125,6 +125,9 @@ NIGHTLY_CHECK = ("scripts/nightly_check.py", ["tests/test_nightly_check.py"])
 # typed as scripts/publish.sh types them, and the site code's fingerprint.
 PUBLISHER_BUCKET = ("src/publisher/bucket.py", ["tests/test_publisher_bucket.py"])
 PUBLISHER_SITE = ("src/publisher/site.py", ["tests/test_publisher_site.py"])
+# The upload: the bucket's name and the deletions guarded; new files, then replaced ones, the front page last, then the
+# deletions; the listing after compared with the build.
+PUBLISHER_UPLOAD = ("src/publisher/upload.py", ["tests/test_publisher_upload.py"])
 
 # name -> (file, text as it stands, the broken replacement) ; model entries use MODEL below
 MODEL_MUTATIONS = {
@@ -1044,6 +1047,18 @@ COLLECTOR_MUTATIONS = {
     "publisher: list digest ignores the type": (PUBLISHER_SITE, r'f"{f.key}\t{f.size}\t{f.sha256}\t{f.content_type}\n"', r'f"{f.key}\t{f.size}\t{f.sha256}\n"'),
     "publisher: fingerprint reads only .py files": (PUBLISHER_SITE, '        for path in folder.rglob("*"):\n', '        for path in folder.rglob("*.py"):\n'),
     "publisher: fingerprint counts __pycache__": (PUBLISHER_SITE, 'part == "__pycache__" or ', ""),
+    # the upload: the guards before the first file moves; new files, then replaced ones, the front page alone and last,
+    # then the deletions, each phase finished without an error before the next; the listing after, by name and size
+    "publisher: replaced files before new ones": (PUBLISHER_UPLOAD, "    _at_once(put, new, workers)  # 1. no live page links to these yet\n    _at_once(put, replaced, workers)  # 2. every link in these already resolves\n", "    _at_once(put, replaced, workers)  # 2. every link in these already resolves\n    _at_once(put, new, workers)  # 1. no live page links to these yet\n"),
+    "publisher: front page not last": (PUBLISHER_UPLOAD, "    _at_once(put, replaced, workers)  # 2. every link in these already resolves\n    _at_once(put, front, 1)  # 3. the front page, alone and last\n", "    _at_once(put, front, 1)  # 3. the front page, alone and last\n    _at_once(put, replaced, workers)  # 2. every link in these already resolves\n"),
+    "publisher: deletions before the uploads": (PUBLISHER_UPLOAD, "    _at_once(put, new, workers)  # 1. no live page links to these yet\n    _at_once(put, replaced, workers)  # 2. every link in these already resolves\n    _at_once(put, front, 1)  # 3. the front page, alone and last\n    for key in plan.deleted:  # 4. one at a time, after every upload\n        site.delete(key)\n", "    for key in plan.deleted:  # 4. one at a time, after every upload\n        site.delete(key)\n    _at_once(put, new, workers)  # 1. no live page links to these yet\n    _at_once(put, replaced, workers)  # 2. every link in these already resolves\n    _at_once(put, front, 1)  # 3. the front page, alone and last\n"),
+    "publisher: 25 deletions refused": (PUBLISHER_UPLOAD, "    if len(plan.deleted) > max_deletions:\n", "    if len(plan.deleted) >= max_deletions:\n"),
+    "publisher: deletion guard off": (PUBLISHER_UPLOAD, "    if len(plan.deleted) > max_deletions:\n", "    if False:\n"),
+    "publisher: bucket name guard off": (PUBLISHER_UPLOAD, "    if not (bucket_name.startswith(BUCKET_PREFIX) and len(bucket_name) > len(BUCKET_PREFIX)):\n", "    if False:\n"),
+    "publisher: a failed upload ignored": (PUBLISHER_UPLOAD, "        future.result()\n", "        pass\n"),
+    "publisher: one upload at a time": (PUBLISHER_UPLOAD, "ThreadPoolExecutor(max_workers=workers)", "ThreadPoolExecutor(max_workers=1)"),
+    "publisher: listing after ignores sizes": (PUBLISHER_UPLOAD, " if listed[key] != built[key])", " if False)"),
+    "publisher: listing after ignores extra keys": (PUBLISHER_UPLOAD, "    extra = sorted(listed.keys() - built.keys())\n", "    extra = []\n"),
 }
 
 MUTATIONS = {name: (MODEL, old, new) for name, (old, new) in MODEL_MUTATIONS.items()} | COLLECTOR_MUTATIONS
