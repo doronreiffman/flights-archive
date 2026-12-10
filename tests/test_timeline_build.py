@@ -697,6 +697,10 @@ def test_an_airline_with_no_spoken_name_takes_the_fallback_and_is_handed_back():
     assert [names.spoken(code) for code in ("ZZ", "XA", "QQ")] == [None] * 3
     site = build.render(*paired(("ZZ", "1", "LY 9001", 27), ("XA", "2", "LY 9002", 28)), check_sentences=False)
     assert site.facts.names_fallback == ("XA", "ZZ")
+    # the page the list names says it: ZZ's published "EL AL  ISRAEL AIRLINES", title-cased, in the possessive of a
+    # name ending in s (text() closes up spaces, so the runs of spaces are tests/test_names.py's)
+    assert "LY 9001 is also sold as ZZ 1, so the numbers here are worked out from El Al Israel Airlines' history." \
+        in text(site.files["flight/LY9001-D.html"])
     assert {"XA", "ZZ"} <= {code for code, *_ in site.facts.names_waiting}
     site = build.render(*paired(("ZZ", "3", "LY 9003", 27), ("LY", "9003", "", 28), ("QQ", "5", "", 26)),
                         check_sentences=False)
