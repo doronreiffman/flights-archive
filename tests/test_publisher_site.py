@@ -6,8 +6,9 @@ from pathlib import Path
 
 import pytest
 
-from publisher.site import (CACHE_CONTROL, SITE_CODE_SHA256, TYPES, SiteError, SiteFile, code_fingerprint,
+from publisher.site import (CACHE_CONTROL, KEY, SITE_CODE_SHA256, TYPES, SiteError, SiteFile, code_fingerprint,
                             list_sha256, site_files)
+from publisher_helpers import quiet_build, small_model
 from timeline.build import MARKER
 
 ROOT = Path(__file__).parent.parent
@@ -53,6 +54,18 @@ def test_site_files_lists_every_file_but_the_marker(tmp_path):
         entry("search.js", "text/javascript; charset=utf-8"),
         entry("style.css", "text/css; charset=utf-8"),
     ]
+
+
+def test_every_key_of_a_real_build_passes(tmp_path):
+    """A real build of a small model (as tests/test_timeline_build.py's make_site builds one): every file but the
+    marker is listed, and every key passes the file-name rule (Deviations 1: moved here from Task 4)."""
+    folder = tmp_path / "site"
+    quiet_build(small_model(tmp_path / "small"), folder)
+    on_disk = sorted(p.relative_to(folder).as_posix() for p in folder.rglob("*") if p.is_file())
+    assert MARKER in on_disk and "index.html" in on_disk and any(key.startswith("flight/") for key in on_disk)
+    files = site_files(folder)
+    assert [file.key for file in files] == [key for key in on_disk if key != MARKER]
+    assert [file.key for file in files if not KEY.fullmatch(file.key)] == []
 
 
 @pytest.mark.parametrize("name", ["favicon.ico", "notes", "x.json", "x.HTML"])

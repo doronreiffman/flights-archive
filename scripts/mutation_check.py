@@ -137,6 +137,10 @@ PUBLISHER_SOURCE = ("src/publisher/source.py", ["tests/test_publisher_source.py"
 # The state bucket: the state between nights replaced only while it is the object read; the dated note of each publish
 # written once, its times in --first-upload's form; the email only when the waiting list gains a code.
 PUBLISHER_NOTES = ("src/publisher/notes.py", ["tests/test_publisher_notes.py"])
+# The night (src/publisher/handler.py): read, build, check and upload in the design's order; nothing new uploads
+# nothing; the board's age, the wording and the guards stop a night before the upload; the dated note after the
+# listing matched, the email only when a name waits, the state last; the work folder, the pings and the drill.
+PUBLISHER_HANDLER = ("src/publisher/handler.py", ["tests/test_publisher_handler.py"])
 
 # name -> (file, text as it stands, the broken replacement) ; model entries use MODEL below
 MODEL_MUTATIONS = {
@@ -1104,6 +1108,30 @@ COLLECTOR_MUTATIONS = {
     "publisher: every waiting code is new": (PUBLISHER_NOTES, "    return sorted(set(waiting) - set(emailed))\n", "    return sorted(set(waiting))\n"),
     "publisher: a code that left stays emailed": (PUBLISHER_NOTES, "    return sorted((set(emailed) & set(waiting)) | set(sent))\n", "    return sorted(set(emailed) | set(sent))\n"),
     "publisher: email without the fallback": (PUBLISHER_NOTES, '"{names.fallback(published)}"', '"{published}"'),
+    "publisher: the code half of nothing-new dropped": (PUBLISHER_HANDLER, "\n                   and previous[\"site_code_sha256\"] == SITE_CODE_SHA256)", ")"),
+    "publisher: an unchanged night skips the age check": (PUBLISHER_HANDLER, "        board_time = notes.parse_z(previous[\"board_time\"])\n        _check_age(board_time, now)\n", "        board_time = notes.parse_z(previous[\"board_time\"])\n"),
+    "publisher: age limit off": (PUBLISHER_HANDLER, "    if age > MAX_AGE:\n", "    if False:\n"),
+    "publisher: board time read as this machine's local time": (PUBLISHER_HANDLER, "built.facts.board_time.replace(tzinfo=timezone.utc)", "built.facts.board_time.astimezone(timezone.utc)"),
+    "publisher: wording check not called": (PUBLISHER_HANDLER, "        _check_wording(out)\n", ""),
+    "publisher: wording result ignored": (PUBLISHER_HANDLER, "    found = check.scan(folder) + check.missing_notices(folder)\n    if found:\n", "    found = check.scan(folder) + check.missing_notices(folder)\n    if False:\n"),
+    "publisher: guards not called": (PUBLISHER_HANDLER, "        upload.guard(site.name, the_plan)\n", ""),
+    "publisher: dry run uploads": (PUBLISHER_HANDLER, "    if mode == \"dry_run\":\n", "    if False:\n"),
+    "publisher: state written before the upload": (PUBLISHER_HANDLER, "    with _timed(seconds, \"upload\"):\n        began = clock()\n        upload.upload(site, out, the_plan)\n        upload.verify(site, files)  # the listing after the last file: name for name, size for size\n        published = clock()\n    note = notes.note_key(published)\n    notes.write_note(state, note, notes.note_body(published, began, build_id, board_time, own, SITE_CODE_SHA256,\n                                                  cfg.commit, len(files), sum(file.size for file in files), digest))\n    emailed = previous[\"names_emailed\"] if previous else []\n    sent, email = _email(mailer, built.facts.names_waiting, emailed, board_time, build_id)\n    notes.write_state(state, notes.state_body(build_id, SITE_CODE_SHA256, board_time, len(files), waiting,\n                                              names_emailed=notes.emailed_after(waiting, emailed, sent)),\n                      previous_etag)\n", "    emailed = previous[\"names_emailed\"] if previous else []\n    sent, email = _email(mailer, built.facts.names_waiting, emailed, board_time, build_id)\n    notes.write_state(state, notes.state_body(build_id, SITE_CODE_SHA256, board_time, len(files), waiting,\n                                              names_emailed=notes.emailed_after(waiting, emailed, sent)),\n                      previous_etag)\n    with _timed(seconds, \"upload\"):\n        began = clock()\n        upload.upload(site, out, the_plan)\n        upload.verify(site, files)  # the listing after the last file: name for name, size for size\n        published = clock()\n    note = notes.note_key(published)\n    notes.write_note(state, note, notes.note_body(published, began, build_id, board_time, own, SITE_CODE_SHA256,\n                                                  cfg.commit, len(files), sum(file.size for file in files), digest))\n"),
+    "publisher: note written before the upload": (PUBLISHER_HANDLER, "    with _timed(seconds, \"upload\"):\n        began = clock()\n        upload.upload(site, out, the_plan)\n        upload.verify(site, files)  # the listing after the last file: name for name, size for size\n        published = clock()\n    note = notes.note_key(published)\n    notes.write_note(state, note, notes.note_body(published, began, build_id, board_time, own, SITE_CODE_SHA256,\n                                                  cfg.commit, len(files), sum(file.size for file in files), digest))\n", "    began = published = now\n    note = notes.note_key(published)\n    notes.write_note(state, note, notes.note_body(published, began, build_id, board_time, own, SITE_CODE_SHA256,\n                                                  cfg.commit, len(files), sum(file.size for file in files), digest))\n    with _timed(seconds, \"upload\"):\n        upload.upload(site, out, the_plan)\n        upload.verify(site, files)  # the listing after the last file: name for name, size for size\n"),
+    "publisher: a note on an unchanged night": (PUBLISHER_HANDLER, "        _check_age(board_time, now)\n        return _summary(\"unchanged\"", "        _check_age(board_time, now)\n        notes.write_note(state, notes.note_key(now), b\"{}\")\n        return _summary(\"unchanged\""),
+    "publisher: codes recorded when the send failed": (PUBLISHER_HANDLER, "        return [], f\"failed: {type(err).__name__}: {err}\"", "        return new, f\"failed: {type(err).__name__}: {err}\""),
+    "publisher: work folder not emptied first": (PUBLISHER_HANDLER, "    if work.exists():\n        shutil.rmtree(work)\n    work.mkdir(parents=True)\n", "    work.mkdir(parents=True, exist_ok=True)\n"),
+    "publisher: current folder not restored": (PUBLISHER_HANDLER, "            finally:\n                os.chdir(here)\n", "            finally:\n                pass\n"),
+    "publisher: build outside the work folder": (PUBLISHER_HANDLER, "            os.chdir(work)\n", ""),
+    "publisher: listing after not called": (PUBLISHER_HANDLER, "        upload.verify(site, files)  # the listing after the last file: name for name, size for size\n", ""),
+    "publisher: fingerprint guard not called": (PUBLISHER_HANDLER, "        source.check_code(manifest, own)\n", ""),
+    "publisher: drill after the reads": (PUBLISHER_HANDLER, "        raise DrillError(", "        source.read_pointer(models)\n        raise DrillError("),
+    "publisher: no start ping": (PUBLISHER_HANDLER, "    pinger(f\"{url}/start\" if url else \"\", \"\")\n", ""),
+    "publisher: no reason in the fail ping": (PUBLISHER_HANDLER, "pinger(f\"{url}/fail\" if url else \"\", f\"{type(err).__name__}: {err}\")", "pinger(f\"{url}/fail\" if url else \"\", \"\")"),
+    "publisher: summary not sent": (PUBLISHER_HANDLER, "        pinger(url, line)\n", ""),
+    "publisher: extensions not checked before": (PUBLISHER_HANDLER, "    _no_extensions(extensions, \"before the build\")\n", ""),
+    "publisher: extensions not checked after": (PUBLISHER_HANDLER, "    _no_extensions(extensions, \"after the build\")\n", ""),
+    "publisher: imports timeline.record": (PUBLISHER_HANDLER, "from __future__ import annotations\n", "from __future__ import annotations\nimport timeline.record\n"),
 }
 
 MUTATIONS = {name: (MODEL, old, new) for name, (old, new) in MODEL_MUTATIONS.items()} | COLLECTOR_MUTATIONS
