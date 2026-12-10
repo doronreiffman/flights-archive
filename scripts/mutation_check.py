@@ -89,6 +89,9 @@ NAME_LIST = ("src/timeline/names.py", ["tests/test_names.py"])
 NAMES = "tests/test_timeline_views.py::test_the_page_holds_every_name_fromhere_js_reads"
 VIEWS_NAMES = ("src/timeline/views.py", [NAMES])
 FROMHERE_NAMES = ("src/timeline/static/fromhere.js", [NAMES])
+# The sentence checks (src/timeline/sentences.py, docs/nightly-site.md, "The sentence checks"): each count and each
+# stop, at the owner's numbers.
+SENTENCES = ("src/timeline/sentences.py", ["tests/test_timeline_sentences.py"])
 # The stage (src/model/stage.py): its own tests, and the day-boundary cases built by both the tagged rules and the
 # staged build and compared (tests/test_model_tagged.py), for a break that changes a result without refusing a build.
 STAGE = ("src/model/stage.py", ["tests/test_model_stage.py"])
@@ -892,6 +895,21 @@ COLLECTOR_MUTATIONS = {
     "names: fallback not title-cased": (NAME_LIST, "word[1:].lower()", "word[1:]"),
     "names: fallback keeps runs of spaces": (NAME_LIST, "for word in published.split())", 'for word in published.split(" "))'),
     "names: waiting keeps the kept names": (NAME_LIST, " if spoken(row[0]) is None]", "]"),
+    # the sentence checks: each count and each stop at the owner's numbers, and the build stopped by them
+    "sentences: first sight read on any number": (SENTENCES, 'upper = sum(all(by_id[fid]["canceled_at_first_sight"]', 'upper = sum(any(by_id[fid]["canceled_at_first_sight"]'),
+    "sentences: first-sight stop at 1 in 100": (SENTENCES, "holds=not upper * 200 > lower)", "holds=not upper * 100 > lower)"),
+    "sentences: a page of 14 counted short": (SENTENCES, "t.flights < words.MOSTLY_BELOW_NUMBER", "t.flights <= words.MOSTLY_BELOW_NUMBER"),
+    "sentences: the short share turned round": (SENTENCES, "holds=not upper * 4 < lower)", "holds=not upper * 4 > lower)"),
+    "sentences: an hour in the band": (SENTENCES, "15 <= m < 60", "15 <= m <= 60"),
+    "sentences: the band read on the smallest minutes": (SENTENCES, "return max(flown, default=None)", "return min(flown, default=None)"),
+    "sentences: band stop at 54%": (SENTENCES, "holds=not upper * 100 < lower * 55)", "holds=not upper * 100 < lower * 54)"),
+    "sentences: the floor not read": (SENTENCES, "holds=floor and falls and falls_again)", "holds=falls and falls_again)"),
+    "sentences: equal shares accepted": (SENTENCES, "falls = r3.cancelled * r24.flights < r24.cancelled * r3.flights", "falls = r3.cancelled * r24.flights <= r24.cancelled * r3.flights"),
+    "sentences: 24 and 70 not compared": (SENTENCES, "falls_again = r24.cancelled * r70.flights < r70.cancelled * r24.flights", "falls_again = True"),
+    "sentences: check raises nothing": (SENTENCES, "    if failing:\n", "    if False:\n"),
+    "site: sentence checks not called": (SITE, "        sentences.check(readings)\n", ""),
+    "site: sentence checks off by default": (SITE, "snaps: list[dict], *, check_sentences: bool = True) -> Site:", "snaps: list[dict], *, check_sentences: bool = False) -> Site:"),
+    "site: build turns the checks off": (SITE, "render(table, obs, snaps, check_sentences=check_sentences)", "render(table, obs, snaps, check_sentences=False)"),
     # the runner itself: only a failing test is a catch, a run past the limit is killed whole and counts as caught
     'runner: any non-zero exit counts as caught': (RUNNER, '    if returncode == ExitCode.TESTS_FAILED:\n        return "CAUGHT"', '    if returncode != ExitCode.OK:\n        return "CAUGHT"'),
     'runner: an error does not fail the check': (RUNNER, '    return 1 if missed or errors else 0\n', '    return 1 if missed else 0\n'),

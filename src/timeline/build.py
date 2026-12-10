@@ -2,7 +2,9 @@
 
 The build hands back, with its files or counts, the night's facts (docs/nightly-site.md, section 3, "The build and its
 checks"): the board time, the story, the airlines waiting for a spoken name and those whose partner lines took the
-fallback, the airport's own name title-cased (docs/nightly-site.md, "A missing spoken name").
+fallback, the airport's own name title-cased (docs/nightly-site.md, "A missing spoken name"); and the four sentence
+checks' readings. A sentence on "How this works" that no longer holds stops the build (sentences.py;
+docs/nightly-site.md, "The sentence checks").
 """
 from __future__ import annotations
 
@@ -17,7 +19,7 @@ from typing import NamedTuple
 from model.report import ATTRIBUTION
 from model.rules import GAP_HOURS
 
-from . import blend, counting, display, flights, names, record, views, words
+from . import blend, counting, display, flights, names, record, sentences, views, words
 from .load import load
 
 STATIC = Path(__file__).parent / "static"
@@ -41,6 +43,7 @@ class Facts:
     story: str | None
     names_waiting: tuple[tuple[str, str, int, str], ...]  # names.waiting: names.needed's rows with no kept name
     names_fallback: tuple[str, ...]  # the airlines, by code and sorted, whose pages' partner lines took names.fallback
+    readings: tuple[sentences.Reading, ...] = ()  # sentences.read's four, as checked; none with the checks off
 
 
 class Site(NamedTuple):
@@ -70,10 +73,13 @@ def _partial_days(days: set[date], first_check: datetime, last_check: datetime) 
     return out
 
 
-def render(table: list[dict], obs: list[dict], snaps: list[dict]) -> Site:
+# check_sentences is for tests only, since a made-up model never clears sentence 5's floor; every other caller leaves it
+# on (main passes nothing).
+def render(table: list[dict], obs: list[dict], snaps: list[dict], *, check_sentences: bool = True) -> Site:
     """Every file of the site, by path, from the model's flights table, observations and snapshots as `load`
     returns them: the pages, scripts and style sheet as text, the fonts and their licence as bytes; and the build's
-    facts. Pure: the same rows give the same files and facts."""
+    facts. Pure: the same rows give the same files and facts. SentenceError when a guarded sentence on "How this
+    works" no longer holds (sentences.check)."""
     undated = [f"{f['airline']} {f['flight_no']}" for f in table if f["sched_local_final"] is None]
     if undated:
         raise ValueError(f"{len(undated)} flights have no final scheduled time ({undated[:10]}); "
@@ -95,9 +101,15 @@ def render(table: list[dict], obs: list[dict], snaps: list[dict]) -> Site:
         by_page.setdefault(r.page, []).append(r)
 
     # The records once, for the front page's rates and the flight pages' chances; the build stops when the
-    # delay line's "It's about the same however soon you fly." no longer holds.
+    # delay line's "It's about the same however soon you fly." no longer holds, or one of the four sentences the
+    # sentence checks guard. The counting rule's flights (C1), at the last sighting, once for both.
+    c1_flights = counting.flights(table, last_check)
     records = blend.records(table, obs, snaps)
     blend.flat_delays(table, obs, snaps, records.airport)
+    readings: tuple[sentences.Reading, ...] = ()
+    if check_sentences:
+        readings = sentences.read(table, c1_flights, records)
+        sentences.check(readings)
     summary = display.summary(table, obs, snaps)
     story = flights.featured(flights_, censored)
     told = None if story is None else (story, flights.page_title(by_page[story.page]))  # its flight page's title
@@ -116,7 +128,6 @@ def render(table: list[dict], obs: list[dict], snaps: list[dict]) -> Site:
     # Each page's flights (C1), and the airlines whose partner lines take the fallback: a partner line names the
     # airline a page's flight is grouped under (C8) by its spoken name, and one with no kept name by the airport's own
     # name, title-cased (views.flight_page; docs/nightly-site.md, "A missing spoken name").
-    c1_flights = counting.flights(table, last_check)
     of = counting.flight_of(c1_flights)
     by_id = {f["flight_id"]: f for f in table}
     page_flights = {page: [of[r.flight_id] for r in page_rows] for page, page_rows in by_page.items()}
@@ -131,7 +142,7 @@ def render(table: list[dict], obs: list[dict], snaps: list[dict]) -> Site:
         files[f"fonts/{name}"] = (STATIC / "fonts" / name).read_bytes()
     return Site(files, Facts(board_time=last_check,
                              story=None if told is None else f"{told[1]}, {story.day.day} {story.day:%B}",
-                             names_waiting=tuple(names.waiting(records, table, c1_flights)),
+                             names_waiting=tuple(names.waiting(records, table, c1_flights)), readings=readings,
                              names_fallback=tuple(fallback)))
 
 
@@ -172,11 +183,12 @@ def write_site(files: dict[str, str | bytes], out_dir: Path) -> None:
         shutil.rmtree(old)
 
 
-def build(model_dir: Path, out_dir: Path) -> Built:
-    """The site of the model in `model_dir`, written whole to `out_dir`; its counts and its facts."""
+def build(model_dir: Path, out_dir: Path, *, check_sentences: bool = True) -> Built:
+    """The site of the model in `model_dir`, written whole to `out_dir`; its counts and its facts. A stop in
+    `render`, a sentence check's among them, leaves `out_dir` as it was. `check_sentences` as for `render`."""
     refuse_foreign(out_dir)  # before doing any work
     table, obs, snaps = load(model_dir)
-    files, facts = render(table, obs, snaps)
+    files, facts = render(table, obs, snaps, check_sentences=check_sentences)
     write_site(files, out_dir)
     return Built({"days": sum(p.startswith("day/") for p in files),
                   "flight_pages": sum(p.startswith("flight/") for p in files), "flights": len(table)}, facts)
