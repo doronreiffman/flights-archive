@@ -5,10 +5,12 @@ work folder; check that DuckDB has nothing installed beyond its built-in extensi
 model of other model code, and read the state; when the pointer names the build already published by the same site
 code, check the board's age and stop there, uploading nothing; otherwise fetch the three tables the pointer names,
 each checked by size and SHA-256, and build the site with the work folder as the current folder; check the
-extensions again; stop on a board more than 26 hours old; run the wording check, type every file, list the site
-bucket and check the guards; upload (new files, replaced ones with the front page last, then deletions); list the
-bucket again and match it to the build; write the dated note of this publish, once; email the owner when an airline
-has started to need a spoken name; write the state, last; log one summary line and send it as the success ping.
+extensions again; stop on a board more than 26 hours old; write the email to the owner when an airline has started
+to need a spoken name, so a fault in its words stops the night before the site is touched; run the wording check, type
+every file, list the site bucket and check the guards; upload (new files, replaced ones with the front page last, then
+deletions); list the bucket again and match it to the build; write the dated note of this publish, once; send the
+email, whose failure alone leaves the night good; write the state, last; log one summary line and send it as the
+success ping.
 Anything that raises after the start ping is logged, sent to /fail with its reason, and raised. An error before the
 upload leaves the public site exactly as it was.
 
@@ -158,16 +160,25 @@ def _check_wording(folder: Path) -> None:
                            + (f" and {more} more" if more > 0 else ""))
 
 
-def _email(mailer: Callable[[str, str], None], waiting: Sequence[tuple[str, str, int, str]], emailed: list[str],
-           board_time: datetime, build_id: str) -> tuple[list[str], str]:
-    """The email, only when the waiting list gains a code (docs/nightly-site.md, section 8). Returns the codes whose
-    email was accepted and the summary's word on it. A failed send is logged, never raised, and its codes are not
-    returned, so the next night that publishes sends it again."""
+def _compose(waiting: Sequence[tuple[str, str, int, str]], emailed: list[str], board_time: datetime,
+             build_id: str) -> tuple[list[str], tuple[str, str] | None]:
+    """The codes the waiting list has gained since the last email, and the email's subject and body, or None when it
+    has gained none (docs/nightly-site.md, section 8). Written before the site is listed: a fault in the words raises,
+    and fails the night while the public site is still last night's. Only the send waits for the upload."""
     new = notes.new_codes([row[0] for row in waiting], emailed)
     if not new:
+        return [], None
+    return new, notes.email([row for row in waiting if row[0] in new], waiting, board_time, build_id)
+
+
+def _send(mailer: Callable[[str, str], None], new: list[str], message: tuple[str, str] | None) -> tuple[list[str], str]:
+    """The email `_compose` wrote, sent once the site is published. Returns the codes whose email was accepted and the
+    summary's word on it. A failed send is logged, never raised, and its codes are not returned, so the next night
+    that publishes sends it again."""
+    if message is None:
         return [], "none"
     try:
-        mailer(*notes.email([row for row in waiting if row[0] in new], waiting, board_time, build_id))
+        mailer(*message)
     except Exception as err:  # noqa: BLE001 - a failed send never fails a night whose site is already published
         log.error("name email failed: %s", err)
         return [], f"failed: {type(err).__name__}: {err}"
@@ -305,6 +316,11 @@ def _night(cfg: Config, models: Bucket, site: SiteBucket, state: Bucket, runtime
     _no_extensions(extensions, "after the build")
     board_time = built.facts.board_time.replace(tzinfo=timezone.utc)  # the model's naive UTC, marked, not converted
     _check_age(board_time, now)
+    # Step 12's email is written here, from the inputs its send uses, before the site is listed or written: a fault in
+    # its words fails the night with the site untouched. A dry run sends none, so it writes none.
+    emailed = previous["names_emailed"] if previous else []
+    new, message = (_compose(built.facts.names_waiting, emailed, board_time, build_id) if mode == "publish"
+                    else ([], None))
 
     with _timed(seconds, "check"):
         _check_wording(out)
@@ -329,8 +345,7 @@ def _night(cfg: Config, models: Bucket, site: SiteBucket, state: Bucket, runtime
     note = notes.note_key(published)
     notes.write_note(state, note, notes.note_body(published, began, build_id, board_time, own, SITE_CODE_SHA256,
                                                   cfg.commit, len(files), sum(file.size for file in files), digest))
-    emailed = previous["names_emailed"] if previous else []
-    sent, email = _email(mailer, built.facts.names_waiting, emailed, board_time, build_id)
+    sent, email = _send(mailer, new, message)
     notes.write_state(state, notes.state_body(build_id, SITE_CODE_SHA256, board_time, len(files), waiting,
                                               names_emailed=notes.emailed_after(waiting, emailed, sent)),
                       previous_etag)

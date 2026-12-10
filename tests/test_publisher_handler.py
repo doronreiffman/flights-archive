@@ -415,6 +415,21 @@ def test_a_code_that_returns_emails_again(world, pages):
     assert summary["email"] == "sent: AC" and len(world.mails) == 2
 
 
+def test_an_email_that_cannot_be_written_fails_the_night_before_the_site_is_touched(world, pages):
+    """Only the send may fail without failing the night (docs/nightly-site.md, section 8). The email's words are
+    written before the site is listed: a fault in them (here a published name of None, which the fallback cannot
+    title-case) fails the night while the site is still last night's, so the owner hears of it."""
+    broken = ("ZZ", None, 3, "a grouping airline")
+    with pytest.raises(AttributeError):  # the email's words alone raise on it
+        notes.email([broken], [broken], NOW, BUILD)
+    with pytest.raises(AttributeError) as info:
+        world.night(fake_build(pages, facts(waiting=[broken]), []))
+    assert world.site.ops == []  # no listing, no put and no delete
+    assert world.mails == []
+    assert world.state.objects == {}  # no note and no state
+    failed_with(world, info.value)
+
+
 def test_no_email_on_an_unchanged_or_dry_night(world, pages):
     prime_state(world.state, waiting=["AC"])  # as after a failed send: AC waits, unrecorded
     summary = world.night(fake_build(pages, facts(waiting=[AC]), []))
