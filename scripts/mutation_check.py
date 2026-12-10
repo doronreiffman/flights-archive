@@ -906,6 +906,8 @@ COLLECTOR_MUTATIONS = {
     "sentences: the floor not read": (SENTENCES, "holds=floor and falls and falls_again)", "holds=falls and falls_again)"),
     "sentences: equal shares accepted": (SENTENCES, "falls = r3.cancelled * r24.flights < r24.cancelled * r3.flights", "falls = r3.cancelled * r24.flights <= r24.cancelled * r3.flights"),
     "sentences: 24 and 70 not compared": (SENTENCES, "falls_again = r24.cancelled * r70.flights < r70.cancelled * r24.flights", "falls_again = True"),
+    "sentences: counts compared, not shares": (SENTENCES, "falls = r3.cancelled * r24.flights < r24.cancelled * r3.flights", "falls = r3.cancelled < r24.cancelled"),
+    "sentences: 24 and 70 equal accepted": (SENTENCES, "falls_again = r24.cancelled * r70.flights < r70.cancelled * r24.flights", "falls_again = r24.cancelled * r70.flights <= r70.cancelled * r24.flights"),
     "sentences: check raises nothing": (SENTENCES, "    if failing:\n", "    if False:\n"),
     "site: sentence checks not called": (SITE, "        sentences.check(readings)\n", ""),
     "site: sentence checks off by default": (SITE, "snaps: list[dict], *, check_sentences: bool = True) -> Site:", "snaps: list[dict], *, check_sentences: bool = False) -> Site:"),

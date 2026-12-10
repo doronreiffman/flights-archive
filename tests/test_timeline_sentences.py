@@ -146,6 +146,15 @@ def test_time_left_holds_only_in_order_and_above_the_floor():
     # the 24-hour share above the 70-hour one
     assert sentences.time_left(airport(row(10, 1000), row(30, 1000), row(20, 1000))) == Reading(
         5, ((10, 1000), (30, 1000), (20, 1000)), False)
+    # the 24-hour share equal to the 70-hour one
+    assert sentences.time_left(airport(row(10, 1000), row(20, 1000), row(20, 1000))) == Reading(
+        5, ((10, 1000), (20, 1000), (20, 1000)), False)
+    # shares, not counts: the counts rise but the 3-hour share (2.0%) is above the 24-hour one (1.5%)
+    assert sentences.time_left(airport(row(10, 500), row(15, 1000), row(30, 1000))) == Reading(
+        5, ((10, 500), (15, 1000), (30, 1000)), False)
+    # and the counts fall from 24 to 70 hours (30, then 25) while the shares rise (1%, 3%, 5%)
+    assert sentences.time_left(airport(row(10, 1000), row(30, 1000), row(25, 500))) == Reading(
+        5, ((10, 1000), (30, 1000), (25, 500)), True)
     # in order, but one row below the floor
     assert not row(10, 1000, floor=False).clears_floor
     assert sentences.time_left(airport(row(10, 1000, floor=False), row(20, 1000), row(30, 1000))) == Reading(
