@@ -1254,6 +1254,33 @@ def test_a_partner_line_without_a_spoken_name_takes_the_airports_name():
     assert "its airline's history" in own and "Zed Airways" not in own
 
 
+@pytest.mark.parametrize("empty", ["", "   "])
+def test_a_partner_line_whose_airport_name_is_empty_stops_the_build(empty):
+    """Owner 2026-12-10, docs/nightly-site.md, "A missing spoken name": when the partner line's airline has no kept
+    name and the airport's published name for it is empty or only spaces, the page would print "worked out from 's
+    history", so the build stops (the night fails before any upload) with an error naming the airline's code and the
+    number whose page it is."""
+    fs = [flight("zz", airline="ZZ", flight_no="1", airline_name=empty), flight("ly", flight_no="9001")]
+    with pytest.raises(ValueError, match=r"ZZ.*LY 9001|LY 9001.*ZZ") as stopped:
+        page_of(*fs, only="ly")
+    assert "published name is empty" in str(stopped.value)
+    assert "no name for it" in str(stopped.value)
+
+
+def test_an_empty_published_name_does_not_stop_the_numbers_own_page():
+    """The stop is for the fallback only: the number's own page (no partner line, "its airline") builds."""
+    fs = [flight("zz", airline="ZZ", flight_no="1", airline_name=""), flight("ly", flight_no="9001")]
+    assert "is also sold as" not in text(page_of(*fs, only="zz"))
+
+
+def test_an_empty_published_name_does_not_stop_a_partner_page_with_a_kept_name():
+    """A partner page whose grouping airline has a kept spoken name never reads the published one: it names LOT."""
+    assert names.spoken("LO") == "LOT"
+    fs = [flight("lo", airline="LO", flight_no="155", airline_name="  "), flight("ly", flight_no="9001")]
+    assert ("LY 9001 is also sold as LO 155, so the numbers here are worked out from LOT's history."
+            in text(page_of(*fs, only="ly")))
+
+
 def test_the_all_airlines_forms_and_bounds():
     """docs/flight-lookup.md, "the lines in smaller type": six prepared forms, one per stretch, each with its bounds
     for the script and the figure of the point at its far end, hidden; the "more than 3 days" line, hidden; the form
