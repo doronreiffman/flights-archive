@@ -319,10 +319,10 @@ def _night(cfg: Config, models: Bucket, site: SiteBucket, state: Bucket, runtime
     board_time = built.facts.board_time.replace(tzinfo=timezone.utc)  # the model's naive UTC, marked, not converted
     _check_age(board_time, now)
     # Step 12's email is written here, from the inputs its send uses, before the site is listed or written: a fault in
-    # its words fails the night with the site untouched. A dry run sends none, so it writes none.
+    # its words fails the night with the site untouched. A dry run writes it too, as it does everything up to the
+    # upload, and fails on the fault the real night would; it then sends nothing and stores nothing.
     emailed = previous["names_emailed"] if previous else []
-    new, message = (_compose(built.facts.names_waiting, emailed, board_time, build_id) if mode == "publish"
-                    else ([], None))
+    new, message = _compose(built.facts.names_waiting, emailed, board_time, build_id)
 
     with _timed(seconds, "check"):
         _check_wording(out)

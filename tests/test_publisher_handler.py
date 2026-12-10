@@ -418,18 +418,20 @@ def test_a_code_that_returns_emails_again(world, pages):
     assert summary["email"] == "sent: AC" and len(world.mails) == 2
 
 
-def test_an_email_that_cannot_be_written_fails_the_night_before_the_site_is_touched(world, pages):
+@pytest.mark.parametrize("mode", ["publish", "dry_run"])
+def test_an_email_that_cannot_be_written_fails_the_night_before_the_site_is_touched(world, pages, mode):
     """Only the send may fail without failing the night (docs/nightly-site.md, section 8). The email's words are
     written before the site is listed: a fault in them (here a published name of None, which the fallback cannot
-    title-case) fails the night while the site is still last night's, so the owner hears of it."""
+    title-case) fails the night while the site is still last night's, so the owner hears of it. A dry run does
+    everything up to the upload, so it writes the words too, and fails on the fault the real night would."""
     broken = ("ZZ", None, 3, "a grouping airline")
     with pytest.raises(AttributeError):  # the email's words alone raise on it
         notes.email([broken], [broken], NOW, BUILD)
     with pytest.raises(AttributeError) as info:
-        world.night(fake_build(pages, facts(waiting=[broken]), []))
+        world.night(fake_build(pages, facts(waiting=[broken]), []), mode=mode)
     assert world.site.ops == []  # no listing, no put and no delete
     assert world.mails == []
-    assert world.state.objects == {}  # no note and no state
+    assert world.state.objects == {}  # no note, no state and no dry-run file
     failed_with(world, info.value)
 
 
@@ -507,11 +509,14 @@ def test_the_note_is_written_once_after_the_listing_matched(world, pages, tmp_pa
 
 
 def test_a_note_that_cannot_be_written_fails_the_night_and_writes_no_state(world, pages):
+    """The dated note comes before the email (docs/nightly-site.md, "What one night does", steps 11 then 12): a night
+    whose waiting list gains a code and whose note fails sends nothing."""
     world.state.force(NOTE, b"{}")
     with pytest.raises(ConditionFailed) as info:
-        world.night(fake_build(pages, FACTS, []))
+        world.night(fake_build(pages, facts(waiting=[AC]), []))
     assert sorted(world.state.objects) == [NOTE] and world.state.objects[NOTE] == b"{}"
     assert sorted(world.site.objects) == sorted(pages)  # the site is already published
+    assert world.mails == []
     failed_with(world, info.value)
 
 
