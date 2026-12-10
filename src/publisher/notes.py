@@ -4,7 +4,8 @@ file and "The dated note"; section 8, "The email"; "My calls", 9 and 10).
 - `state/published.json`, written last on a good night: the build published, the site code's fingerprint, the board
   time, the file count, the airlines waiting for a spoken name and those already emailed about. The first is written
   with `put_new`, every later one replaced only while it is the object just read (If-Match). A state this code did not
-  write (not JSON, not an object, another format, a field missing) is a StateError, before anything is uploaded.
+  write (not JSON, not an object, another format, a field missing, or one of another type than `state_body` writes)
+  is a StateError, before anything is uploaded.
 - `published/<UTC time>.json`, the dated note of each publish: written once with `put_new` (If-None-Match), never
   overwritten, never deleted. Its times are in the form timeline.record's --first-upload takes.
 - `dry-run/<UTC time>.json`: a dry run's every file with its size, SHA-256 and content type, for the proof script.
@@ -38,7 +39,8 @@ FILE_FIELDS = ("key", "size", "sha256", "content_type")  # each file of a dry ru
 
 
 class StateError(Exception):
-    """The state file is not one this code wrote: not JSON, not an object, another format, or a field missing."""
+    """The state file is not one this code wrote: not JSON, not an object, another format, a field missing, or a field
+    of another type than `state_body` writes."""
 
 
 # --- times ---------------------------------------------------------------------------------------------------------

@@ -97,8 +97,9 @@ def test_the_memory_bucket_records_what_it_is_sent():
 
 
 def test_two_puts_reach_their_hooks_at_once():
-    """Uploads run at once (docs/nightly-site.md, section 4): a hook runs outside the bucket's lock, so a put whose hook
-    waits for another put does not hold that put up. Under the lock, the barrier breaks after its timeout."""
+    """Uploads run at once (the plan's UPLOAD_WORKERS, docs/nightly-site-plan.md, "What this plan decided"; the design
+    leaves it to the plan): a hook runs outside the bucket's lock, so a put whose hook waits for another put does not
+    hold that put up. Under the lock, the barrier breaks after its timeout."""
     bucket = MemorySiteBucket()
     both = threading.Barrier(2, timeout=5)
     keys = ("a.html", "b.html")
