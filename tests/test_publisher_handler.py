@@ -226,9 +226,10 @@ def test_the_state_the_night_writes_reads_back(world, pages):
 
 def test_same_build_and_same_code_uploads_nothing(world, pages):
     world.night(fake_build(pages, FACTS, []))
-    keys = sorted(world.state.objects)
+    before = dict(world.state.objects)
     world.site.ops.clear()
     world.models.ops.clear()
+    world.state.ops.clear()
     world.mails.clear()
     calls = []
 
@@ -238,7 +239,10 @@ def test_same_build_and_same_code_uploads_nothing(world, pages):
     assert world.site.ops == []
     assert world.models.ops == [("read", "latest.json")]  # no download
     assert calls == []
-    assert sorted(world.state.objects) == keys  # no note, no state
+    # no note, and the state untouched byte for byte: a state rewritten with tonight's time as its board time would
+    # keep the 26-hour stop from ever firing on the nights after (docs/nightly-site.md, "Freshness")
+    assert world.state.objects == before
+    assert world.state.ops == [("read", STATE)]
     assert world.mails == []
     assert summary["note"] == "" and summary["email"] == "none"
 
