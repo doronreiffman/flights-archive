@@ -148,6 +148,10 @@ PUBLISH_STACK = ("publish-stack/template.yaml", ["tests/test_publish_stack.py"])
 PUBLISH_LAYER = ("publish-stack/layer/requirements.txt", ["tests/test_publish_stack.py"])
 PUBLISH_SAMCONFIG = ("publish-stack/samconfig.toml", ["tests/test_publish_stack.py"])
 DEV_REQUIREMENTS = ("requirements-dev.txt", ["tests/test_publish_stack.py"])
+# The proof script (scripts/publish_check.py): the newest dry run's file list against a build on this machine of the
+# same model, by key, size, SHA-256 and content type, with both code fingerprints checked first (docs/nightly-site.md,
+# "Deploy and prove").
+PUBLISH_CHECK = ("scripts/publish_check.py", ["tests/test_publish_check.py"])
 
 # name -> (file, text as it stands, the broken replacement) ; model entries use MODEL below
 MODEL_MUTATIONS = {
@@ -1166,6 +1170,13 @@ COLLECTOR_MUTATIONS = {
     "publish layer: tzdata unpinned": (PUBLISH_LAYER, "tzdata==2026.5", "tzdata>=2026.5"),
     "dev requirements: another tzdata": (DEV_REQUIREMENTS, "tzdata==2026.5", "tzdata==2026.4"),
     "publish samconfig: aimed at the model": (PUBLISH_SAMCONFIG, 'stack_name = "flights-archive-publish"', 'stack_name = "flights-archive-model"'),
+    "publish check: hashes not compared": (PUBLISH_CHECK, '        if a["size"] != b["size"] or a["sha256"] != b["sha256"]:\n', '        if a["size"] != b["size"]:\n'),
+    "publish check: content types not compared": (PUBLISH_CHECK, '        if a["content_type"] != b["content_type"]:\n', "        if False:\n"),
+    "publish check: files only on the Mac not reported": (PUBLISH_CHECK, '    lines += [f"only in mac: {key}" for key in sorted(mac.keys() - lam.keys())]\n', ""),
+    "publish check: site code not compared": (PUBLISH_CHECK, '    if SITE_CODE_SHA256 != doc["site_code_sha256"]:\n', "    if False:\n"),
+    "publish check: model code not compared": (PUBLISH_CHECK, '    if own != doc["model_fingerprint"]:\n', "    if False:\n"),
+    "publish check: exit 0 on a difference": (PUBLISH_CHECK, "    return 1 if lines else 0\n", "    return 0\n"),
+    "publish check: the oldest dry run read": (PUBLISH_CHECK, "    key = max(item.key for item in items)\n", "    key = min(item.key for item in items)\n"),
 }
 
 MUTATIONS = {name: (MODEL, old, new) for name, (old, new) in MODEL_MUTATIONS.items()} | COLLECTOR_MUTATIONS
