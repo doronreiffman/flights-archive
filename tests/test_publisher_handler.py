@@ -274,6 +274,9 @@ def check_age(world: World, pages: dict, path: str) -> None:
         with pytest.raises(TooOld) as info:
             night.night(build, clock=clock)
         assert "2026-12-09T23:00:15Z" in str(info.value) and "27.0 hours" in str(info.value)
+        # both causes named: no new model, or a new model whose newest board is this old
+        assert "no new model has been built for two nights or more" in str(info.value)
+        assert "a new one was built from boards this old, as when the collector has stopped" in str(info.value)
         assert night.site.ops == []  # nothing listed, put or deleted
         assert sorted(night.state.objects) == ([STATE] if path == "unchanged" else [])
         failed_with(night, info.value)

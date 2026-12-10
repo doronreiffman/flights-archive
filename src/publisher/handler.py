@@ -100,7 +100,8 @@ class DrillError(Exception):
 
 
 class TooOld(Exception):
-    """The board the site would show is more than MAX_AGE old: the model has not moved for two nights."""
+    """The board the site would show is more than MAX_AGE old. Either no new model has been built for two nights or
+    more, or a new one was built from boards that old, as when the collector has stopped."""
 
 
 class WordingError(Exception):
@@ -146,8 +147,9 @@ def _check_age(board_time: datetime, now: datetime) -> None:
     age = now - board_time
     if age > MAX_AGE:
         raise TooOld(f"the board time {notes.utc_z(board_time)} is {age / timedelta(hours=1):.1f} hours old, more "
-                     f"than the {MAX_AGE / timedelta(hours=1):.0f} allowed: the model has not moved for two nights "
-                     "or more, and the site stays as it was")
+                     f"than the {MAX_AGE / timedelta(hours=1):.0f} allowed: either no new model has been built for "
+                     "two nights or more, or a new one was built from boards this old, as when the collector has "
+                     "stopped; the site stays as it was")
 
 
 def _check_wording(folder: Path) -> None:
