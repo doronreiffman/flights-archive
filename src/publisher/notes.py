@@ -77,9 +77,10 @@ def _codes(value) -> bool:
 
 
 def _wrong_types(doc: dict) -> list[str]:
-    """What is wrong with each field of a state, every field present, that is not of the type `state_body` writes. The
-    night reads the state before the upload and uses its airline lists only after, so a field read wrong would fail a
-    night already published, or email again, every night after (docs/nightly-site-plan.md, Review Focus 3)."""
+    """What is wrong with each field of a state, every field present, that is not of the type `state_body` writes. A
+    field of another type need not raise where it is used: a string in names_emailed would be read letter by letter,
+    and the airline it names emailed again. Checked at the read, such a state fails the night by name before the
+    build, with the site as it was (docs/nightly-site-plan.md, Review Focus 3)."""
     wrong = [f"{field} is not a whole number" for field in ("format", "files") if not _whole(doc[field])]
     wrong += [f"{field} is not a string" for field in ("model_build_id", "site_code_sha256")
               if not isinstance(doc[field], str)]
