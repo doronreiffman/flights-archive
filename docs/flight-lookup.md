@@ -164,7 +164,7 @@ Measured on this model. These facts shape the rules below.
 - Every line a traveller reads passes my test: a 60-year-old checking her daughter's flight reads it aloud without pausing.
 - Every figure on the site is counted one way, written down as rules a reader can run: C1 to C10 for flights and their results, "The blend" for a flight's chance.
 - A chance says in words what it rests on: whose history, how many flights, and the dates of a bad week. The ranges that allow for cancellations coming in runs are on "How this works".
-- The page stays true between hand uploads: it says how old it is, the time left comes from the visitor's clock, and the next day ahead moves to the top when one passes.
+- The page stays true between uploads: it says how old it is, the time left comes from the visitor's clock, and the next day ahead moves to the top when one passes.
 - The test a sign must pass is fixed, as code, before any flight it will be scored on is listed.
 - The blend is compared with what happened in the last week before it ships.
 
