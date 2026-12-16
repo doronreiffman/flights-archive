@@ -50,6 +50,12 @@ def test_the_eight_names_approved_on_2026_12_10():
         "KLJ": "KlasJet", "QF": "Qantas", "TG": "Thai Airways", "VN": "Vietnam Airlines"}
 
 
+def test_the_name_approved_on_2026_12_16():
+    """KQ, the first airline the nightly publish emailed about (its 2026-12-16 night): the board's "KENIA AIRWAYS" is
+    Kenya Airways, approved by the owner on 2026-12-16."""
+    assert names.SPOKEN_NAMES["KQ"] == "Kenya Airways"
+
+
 def test_the_fallback_is_the_airports_name_title_cased():
     """docs/nightly-site.md, "A missing spoken name": runs of spaces closed up, each word given one capital."""
     assert names.fallback("FLYDUBAI") == "Flydubai"

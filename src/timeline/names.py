@@ -40,6 +40,8 @@ SPOKEN_NAMES: dict[str, str] = {
     # approved by the owner, 2026-12-10 (docs/nightly-site.md, "A missing spoken name")
     "AC": "Air Canada", "AI": "Air India", "FZ": "flydubai", "JU": "Air Serbia",
     "KLJ": "KlasJet", "QF": "Qantas", "TG": "Thai Airways", "VN": "Vietnam Airlines",
+    # approved by the owner, 2026-12-16; the first airline the nightly publish emailed about ("KENIA AIRWAYS")
+    "KQ": "Kenya Airways",
 }
 
 
