@@ -180,6 +180,12 @@ RECORDER_FROZEN = ("src/recorder/frozen.py", ["tests/test_recorder_frozen.py"])
 # differing text, a topic with no confirmed subscription failing the night after the files are stored, the pings, and
 # no count in the summary; the guard on what src/recorder/ may import or use of the frozen record.
 RECORDER_HANDLER = ("src/recorder/handler.py", ["tests/test_recorder_handler.py"])
+# A subscription count the night cannot read is taken as zero, and the night fails once its files are stored; a dry run
+# fails where it reads it (docs/nightly-record.md, "What one night does", step 10, and call 9).
+RECORDER_UNREAD = ("src/recorder/handler.py", [
+    "tests/test_recorder_handler.py::test_a_count_that_cannot_be_read_sends_nothing_stores_everything_and_fails"])
+RECORDER_UNREAD_DRY_RUN = ("src/recorder/handler.py", [
+    "tests/test_recorder_handler.py::test_a_dry_run_fails_on_a_count_that_cannot_be_read"])
 # The guard on what src/recorder/ may use of the frozen record lives in the test file itself
 # (tests/test_recorder_handler.py, misdeeds): an import of timeline or model under another name is refused, so
 # the break is written into that file and its own refused cases must catch it.
@@ -1320,7 +1326,9 @@ COLLECTOR_MUTATIONS = {
     "recorder: marker before the send": (RECORDER_HANDLER, "        try:\n            mailer(*message)\n", "        records.put_new(marker, notes.marker_body(now, note))\n        try:\n            mailer(*message)\n"),
     "recorder: a failed send swallowed": (RECORDER_HANDLER, '            failed.append((name, f"{type(err).__name__}: {err}"))\n', "            pass\n"),
     "recorder: subscription check removed": (RECORDER_HANDLER, "    if not count:\n", "    if False:\n"),
-    "recorder: subscriptions checked before the files are stored": (RECORDER_HANDLER, "    count = subscriptions()\n", "    count = subscriptions()\n    if not count:\n        raise NotTold(NO_SUBSCRIPTION)\n"),
+    "recorder: subscriptions checked before the files are stored": (RECORDER_HANDLER, '        count, unread = subscriptions(), ""\n', '        count, unread = subscriptions(), ""\n        if not count:\n            raise NotTold(NO_SUBSCRIPTION)\n'),
+    "recorder: an unreadable count stops the night before the files": (RECORDER_UNREAD, '    try:\n        count, unread = subscriptions(), ""\n    except Exception as err:  # noqa: BLE001 - taken as zero: the files are stored first, then the night fails (call 9)\n', '    count, unread = subscriptions(), ""\n    if False:\n'),
+    "recorder: an unreadable count passes a dry run": (RECORDER_UNREAD_DRY_RUN, '        if mode == "dry_run":  # the deploy\'s first run in AWS: a count it cannot read is the deploy\'s to fix\n            raise\n', ""),
     "recorder: zero read as a count": (RECORDER_HANDLER, "    if not count:\n", "    if count is None:\n"),
     "recorder: a count in the summary": (RECORDER_HANDLER, '            "subscriptions_confirmed": count}\n', '            "subscriptions_confirmed": count, "row_cancelled": json.loads(ran.progress)["row_cancelled"]}\n'),
     "recorder: work folder not emptied first": (RECORDER_HANDLER, "    if work.exists():\n        shutil.rmtree(work)\n    work.mkdir(parents=True)\n", "    work.mkdir(parents=True, exist_ok=True)\n"),

@@ -376,6 +376,52 @@ def test_no_confirmed_subscription_sends_nothing_stores_everything_and_fails(wor
     assert logged["note"] == NOTE
 
 
+def unreadable() -> int:
+    """A count GetTopicAttributes could not give: SNS's throttle, raised while another error was being handled, so
+    that it carries a context whose words must not reach the reason."""
+    try:
+        raise RuntimeError("the chain's own words")
+    except RuntimeError:
+        raise ClientError({"Error": {"Code": "Throttling", "Message": "Rate exceeded"}}, "GetTopicAttributes")
+
+
+UNREAD = ("the topic's subscription count could not be read: ClientError: An error occurred (Throttling) when calling "
+          "the GetTopicAttributes operation: Rate exceeded; nothing was sent; the night's files are stored")
+
+
+@pytest.mark.parametrize("night", ["a gate night", "a plain night"])
+def test_a_count_that_cannot_be_read_sends_nothing_stores_everything_and_fails(world, caplog, night):
+    """Design, step 10 and call 9: the files are stored first. A count the night cannot read is taken as zero: nothing
+    sent, nothing marked as told, and the night fails, its reason naming the error's type and message, never its
+    chain."""
+    caplog.set_level(logging.INFO)
+    sent = []
+    record = fake_record(GATE, result=GATE) if night == "a gate night" else fake_record(TEXT)
+    with pytest.raises(NotTold) as info:
+        world.night(record, subscriptions=unreadable, mailer=lambda subject, body: sent.append(subject))
+    assert str(info.value) == UNREAD
+    failed_with(world, info.value)
+    assert "ClientError" in world.pings[-1][1] and "the chain's own words" not in world.pings[-1][1]
+    assert sent == []
+    assert sorted(world.records.history) == ([NOTE, RESULT_KEY] if night == "a gate night" else [NOTE])
+    if night == "a gate night":
+        assert world.records.history[RESULT_KEY][0].body == GATE
+    [logged] = logged_summaries(caplog)
+    assert logged["email"] == "not sent: the subscription count could not be read"
+    assert type(logged["subscriptions_confirmed"]) is int and logged["subscriptions_confirmed"] == 0
+    assert logged["note"] == NOTE
+
+
+def test_a_dry_run_fails_on_a_count_that_cannot_be_read(world):
+    """The dry run, the deploy's first run in AWS, stops where it reads the count, as before: a count it cannot read is
+    a fault of the deploy (a permission, the topic), and a dry run that reported zero would hide it."""
+    calls = []
+    with pytest.raises(ClientError) as info:
+        world.night(fake_record(GATE, result=GATE, calls=calls), mode="dry_run", subscriptions=unreadable)
+    failed_with(world, info.value)
+    assert calls == [] and world.models.ops == [] and world.records.ops == []
+
+
 # --- the summary ---------------------------------------------------------------------------------------------------
 
 @pytest.mark.parametrize("action", ["recorded", "differs", "dry_run"])

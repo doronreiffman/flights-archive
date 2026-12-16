@@ -8,8 +8,8 @@ and no delete marker and the object read is that version; copy it where the froz
 timeline.record.main unchanged in the work folder; write the night's note, once, locked; when no result was stored
 and the frozen code wrote one tonight, store it, once, locked, after the note; email the owner what waits (the gate,
 a run that differs), each marked as told only after AWS accepted it; fail the night, its files stored, when the topic
-has no confirmed subscription or an email that was due could not be sent; log one summary line and send it as the
-success ping.
+has no confirmed subscription, its count could not be read (taken as zero for the rest of the night), or an email that
+was due could not be sent; log one summary line and send it as the success ping.
 Anything that raises after the start ping is logged, sent to /fail with its reason (the error's type and message,
 never its chain), and raised.
 
@@ -22,7 +22,8 @@ Manual events:
   {"drill": true}    fail on purpose before reading anything, to prove the alert, and send one test email
   {"dry_run": true}  read the model and the stored result and run the frozen code as a night does, then write the
                      night's note to dry-run/<UTC time>.json instead (for scripts/record_check.py): no note, no
-                     result, no marker and no email, and no failure on a topic with no confirmed subscription
+                     result, no marker and no email, and no failure on a topic with no confirmed subscription;
+                     a count that cannot be read still fails it, before anything is read
 """
 from __future__ import annotations
 
@@ -59,6 +60,7 @@ COMMIT = re.compile(r"[0-9a-f]{40}")  # `git rev-parse HEAD`, as the deploy scri
 DIGITS = re.compile(r"[0-9]+")  # ASCII only: str.isdigit() and int() take other scripts' digits too
 SETTINGS = ("MODEL_BUCKET", "RECORD_BUCKET", "TOPIC_ARN", "COMMIT")
 NO_SUBSCRIPTION = "the topic has no confirmed subscription: nothing was sent; the night's files are stored"
+UNREAD = "the topic's subscription count could not be read"
 EMAILS = {"gate": "the gate's email", "differs": "the differing run's email"}  # each email the night can owe
 
 
@@ -97,7 +99,8 @@ class DrillError(Exception):
 
 class NotTold(Exception):
     """The night's files are stored, and something that waits for the owner was not sent: the topic has no confirmed
-    subscription, or an email that was due could not be sent (docs/nightly-record.md, section 6)."""
+    subscription, its count could not be read, or an email that was due could not be sent (docs/nightly-record.md,
+    section 6)."""
 
 
 def parse_event(event) -> str:
@@ -150,11 +153,15 @@ def _due(records: RecordBucket, ran: frozen.Ran, stored: frozen.Stored | None, n
     return due
 
 
-def _send(records: RecordBucket, mailer: Callable[[str, str], None], count: int, now: datetime, note: str,
-          due: list[tuple[str, str, tuple[str, str]]]) -> tuple[str, list[str]]:
+def _send(records: RecordBucket, mailer: Callable[[str, str], None], count: int, unread: str, now: datetime,
+          note: str, due: list[tuple[str, str, tuple[str, str]]]) -> tuple[str, list[str]]:
     """Each due email sent, and its marker written only once the send returned. Returns the summary's word on the
-    emails and the reasons the night must fail: none is sent when the topic has no confirmed subscription; a failed
-    send is logged and kept, and the next is tried."""
+    emails and the reasons the night must fail: none is sent when the count could not be read (`unread`, the error's
+    type and message) or the topic has no confirmed subscription; a failed send is logged and kept, and the next is
+    tried."""
+    if unread:
+        return "not sent: the subscription count could not be read", [
+            f"{UNREAD}: {unread}; nothing was sent; the night's files are stored"]
     if not count:
         return "not sent: no confirmed subscription", [NO_SUBSCRIPTION]
     sent, failed = [], []
@@ -249,7 +256,13 @@ def _night(cfg: Config, models: Bucket, records: RecordBucket, runtime: Runtime,
     now = clock()
     if now.utcoffset() != timedelta(0):
         raise ValueError(f"the clock gave {now!r}, not a timezone-aware UTC time")
-    count = subscriptions()
+    try:
+        count, unread = subscriptions(), ""
+    except Exception as err:  # noqa: BLE001 - taken as zero: the files are stored first, then the night fails (call 9)
+        if mode == "dry_run":  # the deploy's first run in AWS: a count it cannot read is the deploy's to fix
+            raise
+        log.error("record subscription count failed: %s: %s", type(err).__name__, err)
+        count, unread = 0, f"{type(err).__name__}: {err}"  # the type and message only, never the chain
 
     seconds: dict[str, float] = {}
     own = fingerprint()
@@ -288,7 +301,7 @@ def _night(cfg: Config, models: Bucket, records: RecordBucket, runtime: Runtime,
                                          {"note": note, "model-build-id": build_id, "commit": cfg.commit})
             stored, result = frozen.Stored(ran.result, version), "stored tonight"
         due = _due(records, ran, stored, note, build_id, cfg.commit)
-        email, untold = _send(records, mailer, count, now, note, due)
+        email, untold = _send(records, mailer, count, unread, now, note, due)
 
     # A run that differs is a good night: its note holds the text, and its email carries the news (section 5)
     summary = _summary("differs" if ran.exit_code == 1 else "recorded", build_id, ran, result, email, count, note=note)
