@@ -1,12 +1,17 @@
 """For the nightly record's tests (docs/nightly-record.md): the night's clock, a gate time, a manifest as the model's
-function writes one with the archive's facts, and a text in the frozen code's form. Every figure here is made up."""
+function writes one with the archive's facts, a text in the frozen code's form, a stand-in for the frozen code's
+`main`, and a small model built once for a test module. Every figure here is made up."""
 from __future__ import annotations
 
 import json
 from datetime import datetime, timezone
+from pathlib import Path
+from typing import Callable
+
+import pytest
 
 import publisher_helpers
-from timeline.record import SIGNS
+from timeline.record import SIGNS, TAG
 
 NOW = datetime(2026, 12, 17, 2, 20, 31, tzinfo=timezone.utc)
 GATE_AT = "2027-01-16T22:00:00Z"  # in the form the frozen code writes a time: UTC, ending in Z
@@ -44,3 +49,28 @@ def result_text(gate_at: str | None, passes: dict[str, bool], row_cancelled: int
     plain = {"start": "2026-11-15T22:00:00Z", "gate_at": gate_at, "row_cancelled": row_cancelled, "days": days,
              "signs": signs}
     return (json.dumps(plain, sort_keys=True, indent=2) + "\n").encode()
+
+
+def fake_record(progress: bytes, code: int = 0, result: bytes | None = None,
+                calls: list | None = None) -> Callable[[list[str]], int]:
+    """A stand-in for timeline.record.main: records (argv, the current folder, the bytes of a result.json already in
+    its folder or None) in `calls`, writes `progress` to <--out>/<TAG>/progress.json, writes `result` to result.json
+    beside it when given and none is there (as the frozen code never replaces one), and returns `code`. A relative
+    --out is read against the current folder, as the frozen code reads it."""
+    def record_main(argv: list[str]) -> int:
+        folder = Path(argv[argv.index("--out") + 1]) / TAG
+        stored = folder / "result.json"
+        if calls is not None:
+            calls.append((argv, Path.cwd(), stored.read_bytes() if stored.exists() else None))
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / "progress.json").write_bytes(progress)
+        if result is not None and not stored.exists():
+            stored.write_bytes(result)
+        return code
+    return record_main
+
+
+@pytest.fixture(scope="module")
+def model_dir(tmp_path_factory) -> Path:
+    """publisher_helpers.small_model, built once for the test module that imports this fixture."""
+    return publisher_helpers.small_model(tmp_path_factory.mktemp("small"))

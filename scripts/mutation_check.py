@@ -167,6 +167,12 @@ RECORDER_BUCKET = ("src/recorder/bucket.py", ["tests/test_recorder_bucket.py"])
 # archive's four facts required and its bucket's name left out, the four frozen files, the gate as the text gives it,
 # each sign's lift.passes, and no count in an email.
 RECORDER_NOTES = ("src/recorder/notes.py", ["tests/test_recorder_notes.py"])
+# The stored result and the frozen call (src/recorder/frozen.py, docs/nightly-record.md, section 3, "Copy, then run" and
+# "What the function reads afterwards"; section 4, "So the function checks"): one version and no delete marker, the
+# version read checked against the one listed, the copy where the frozen code reads it, exactly --model and --out with
+# absolute folders, the work folder current and the old one restored, exits 0 and 1 the answers, SystemExit caught,
+# progress.json read as JSON, and a result written tonight the same bytes as tonight's progress.
+RECORDER_FROZEN = ("src/recorder/frozen.py", ["tests/test_recorder_frozen.py"])
 
 # name -> (file, text as it stands, the broken replacement) ; model entries use MODEL below
 MODEL_MUTATIONS = {
@@ -1255,6 +1261,21 @@ COLLECTOR_MUTATIONS = {
     "recorder: a sign's pass misread": (RECORDER_NOTES, 'lift.get("passes")', 'lift.get("clears_floor")'),
     "recorder: the re-test named when no sign passed": (RECORDER_NOTES, "(FOLLOW_ONS if any(passes.values()) else NONE_PASSED)", "FOLLOW_ONS"),
     "recorder: the gate email gives the count": (RECORDER_NOTES, 'f"The nightly record reached the gate of the sign test tonight. The gate: {gate_at}.",', 'f"The nightly record reached the gate of the sign test tonight. The gate: {gate_at}. Cancelled in the row: {doc[\'row_cancelled\']}.",'),
+    "recorder: version check removed": (RECORDER_FROZEN, "    if found != (1, 0):\n", "    if False:\n"),
+    "recorder: delete markers ignored": (RECORDER_FROZEN, "    found = (len(listed.versions), len(listed.delete_markers))\n", "    found = (len(listed.versions), 0)\n"),
+    "recorder: version id not compared": (RECORDER_FROZEN, "    if version_id != listed.versions[0]:\n", "    if False:\n"),
+    "recorder: a missing current object read as no result": (RECORDER_FROZEN, "    if current is None:\n        raise StoredResultError(", "    if current is None:\n        return None\n        raise StoredResultError("),
+    "recorder: stored result placed at the wrong path": (RECORDER_FROZEN, "        (folder / RESULT).write_bytes(stored)\n", '        (folder / "stored.json").write_bytes(stored)\n'),
+    "recorder: an extra argument": (RECORDER_FROZEN, 'record_main(["--model", str(model_dir), "--out", str(out_dir)])', 'record_main(["--model", str(model_dir), "--out", str(out_dir), "--retest", "S1"])'),
+    "recorder: folders not made absolute": (RECORDER_FROZEN, "    model_dir, out_dir, work = model_dir.resolve(), out_dir.resolve(), work.resolve()\n", ""),
+    "recorder: work folder not the current folder": (RECORDER_FROZEN, "    os.chdir(work)  #", "    #"),
+    "recorder: current folder not restored": (RECORDER_FROZEN, "        os.chdir(here)\n", "        pass\n"),
+    "recorder: exit code ignored": (RECORDER_FROZEN, "    if type(code) is not int or code not in (0, 1):", "    if False:"),
+    "recorder: exit 1 a failure": (RECORDER_FROZEN, "code not in (0, 1):", "code != 0:"),
+    "recorder: SystemExit not caught": (RECORDER_FROZEN, "    except SystemExit as stop:", "    except Exception as stop:"),
+    "recorder: progress not read as JSON": (RECORDER_FROZEN, '        json.loads(progress.decode("utf-8"))\n', '        progress.decode("utf-8")\n'),
+    "recorder: tonight's result not compared with its progress": (RECORDER_FROZEN, "    if wrote and result != progress:\n", "    if False:\n"),
+    "recorder: text read from result.json": (RECORDER_FROZEN, "        progress = (folder / PROGRESS).read_bytes()\n", "        progress = (folder / (RESULT if (folder / RESULT).exists() else PROGRESS)).read_bytes()\n"),
 }
 
 MUTATIONS = {name: (MODEL, old, new) for name, (old, new) in MODEL_MUTATIONS.items()} | COLLECTOR_MUTATIONS
