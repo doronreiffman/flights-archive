@@ -157,6 +157,54 @@ DEPLOY_PUBLISH = ("scripts/deploy_publish.sh", ["tests/test_deploy_publish.py"])
 # same model, by key, size, SHA-256 and content type, with both code fingerprints checked first (docs/nightly-site.md,
 # "Deploy and prove").
 PUBLISH_CHECK = ("scripts/publish_check.py", ["tests/test_publish_check.py"])
+# The nightly record's bucket (src/recorder/bucket.py): the versions at exactly one key, every page of them, delete
+# markers included; the locked put with its condition and the archive's lock; and the in-memory bucket the night's tests
+# run on, which refuses a put over a current version, writes over a delete marker and reads nothing through one
+# (docs/nightly-record.md, section 4).
+RECORDER_BUCKET = ("src/recorder/bucket.py", ["tests/test_recorder_bucket.py"])
+# The nightly record's keys, note and emails (src/recorder/notes.py, docs/nightly-record.md, sections 4, 5, 6 and 9):
+# the keys to the second, a marker named by 12 hex characters, the text kept byte for byte with its own hash, the
+# archive's four facts required and its bucket's name left out, the four frozen files, the gate as the text gives it,
+# each sign's lift.passes, and no count in an email.
+RECORDER_NOTES = ("src/recorder/notes.py", ["tests/test_recorder_notes.py"])
+# The stored result and the frozen call (src/recorder/frozen.py, docs/nightly-record.md, section 3, "Copy, then run" and
+# "What the function reads afterwards"; section 4, "So the function checks"): one version and no delete marker, the
+# version read checked against the one listed, the copy where the frozen code reads it, exactly --model and --out with
+# absolute folders, the work folder current and the old one restored, exits 0 and 1 the answers, SystemExit caught,
+# progress.json read as JSON, and a result written tonight the same bytes as tonight's progress.
+RECORDER_FROZEN = ("src/recorder/frozen.py", ["tests/test_recorder_frozen.py"])
+# The nightly record's night (src/recorder/handler.py, docs/nightly-record.md, "What one night does", steps 1 to 11):
+# the work folder emptied first, the extensions and the model's code checked, the stored result checked, the note
+# written once and locked, the first result stored once, locked, after it and only when none was, a raced or failed
+# put failing the night, a dry run storing only its own file, each email marked only after its send and once for each
+# differing text, a topic with no confirmed subscription failing the night after the files are stored, the pings, and
+# no count in the summary; the guard on what src/recorder/ may import or use of the frozen record.
+RECORDER_HANDLER = ("src/recorder/handler.py", ["tests/test_recorder_handler.py"])
+# A subscription count the night cannot read is taken as zero, and the night fails once its files are stored; a dry run
+# fails where it reads it (docs/nightly-record.md, "What one night does", step 10, and call 9).
+RECORDER_UNREAD = ("src/recorder/handler.py", [
+    "tests/test_recorder_handler.py::test_a_count_that_cannot_be_read_sends_nothing_stores_everything_and_fails"])
+RECORDER_UNREAD_DRY_RUN = ("src/recorder/handler.py", [
+    "tests/test_recorder_handler.py::test_a_dry_run_fails_on_a_count_that_cannot_be_read"])
+# The guard on what src/recorder/ may use of the frozen record lives in the test file itself
+# (tests/test_recorder_handler.py, misdeeds): an import of timeline or model under another name is refused, so
+# the break is written into that file and its own refused cases must catch it.
+RECORDER_HANDLER_GUARD = ("tests/test_recorder_handler.py", ["tests/test_recorder_handler.py"])
+# The record stack (record-stack/, docs/nightly-record.md, sections 1, 4, 7, 8 and 10): its template, the layer's
+# DuckDB and tzdata pins and the folder's own samconfig.toml.
+RECORD_STACK = ("record-stack/template.yaml", ["tests/test_record_stack.py"])
+RECORD_LAYER = ("record-stack/layer/requirements.txt", ["tests/test_record_stack.py"])
+RECORD_SAMCONFIG = ("record-stack/samconfig.toml", ["tests/test_record_stack.py", "tests/test_deploy_record.py"])
+# The record stack's deploy script (scripts/deploy_record.sh): deploy_publish.sh's checks less the site bucket's, and
+# the tag guard: the four frozen timeline files held to tag record-v1, read as a tag only, before any AWS call and
+# again before the commit is read (docs/nightly-record.md, "Deploy and prove" and section 10, "Packaging").
+DEPLOY_RECORD = ("scripts/deploy_record.sh", ["tests/test_deploy_record.py"])
+# The nightly record's proof script (scripts/record_check.py, docs/nightly-record.md, "Deploy and prove", steps 5 and
+# 6): the newest dry run's text, byte for byte, and its exit code against a run on this machine of the frozen code on
+# the same model, the stored result placed as the function placed it and its SHA-256 checked, the recorder's, the four
+# frozen files' and the model code's fingerprints checked first, and neither the text nor the frozen code's lines
+# printed.
+RECORD_CHECK = ("scripts/record_check.py", ["tests/test_record_check.py"])
 
 # name -> (file, text as it stands, the broken replacement) ; model entries use MODEL below
 MODEL_MUTATIONS = {
@@ -1225,6 +1273,148 @@ COLLECTOR_MUTATIONS = {
     "publish check: model code not compared": (PUBLISH_CHECK, '    if own != doc["model_fingerprint"]:\n', "    if False:\n"),
     "publish check: exit 0 on a difference": (PUBLISH_CHECK, "    return 1 if lines else 0\n", "    return 0\n"),
     "publish check: the oldest dry run read": (PUBLISH_CHECK, "    key = max(item.key for item in items)\n", "    key = min(item.key for item in items)\n"),
+    "recorder: versions of another key counted": (RECORDER_BUCKET, ' if entry["Key"] == key]', "]"),
+    "recorder: version listing stops after the first page": (RECORDER_BUCKET, '            if not page.get("IsTruncated"):\n', "            if True:\n"),
+    "recorder: delete markers not listed": (RECORDER_BUCKET, '            markers += _ids_at(key, page.get("DeleteMarkers", []))\n', ""),
+    "recorder: locked put without its condition": (RECORDER_BUCKET, 'IfNoneMatch="*", ObjectLockMode=LOCK_MODE,', "ObjectLockMode=LOCK_MODE,"),
+    "recorder: locked put without its lock": (RECORDER_BUCKET, 'IfNoneMatch="*", ObjectLockMode=LOCK_MODE,', 'IfNoneMatch="*",'),
+    "recorder: a lock of 365 days": (RECORDER_BUCKET, "LOCK_DAYS = 3650\n", "LOCK_DAYS = 365\n"),
+    "recorder: memory put over a current version": (RECORDER_BUCKET, "        if self._current(key) is not None:\n", "        if False:\n"),
+    "recorder: memory put refused over a delete marker": (RECORDER_BUCKET, "        if self._current(key) is not None:\n", "        if self.history.get(key):\n"),
+    "recorder: memory read through a delete marker": (RECORDER_BUCKET, '        self._call("read_current", key)\n        current = self._current(key)\n', '        self._call("read_current", key)\n        current = next((v for v in reversed(self.history.get(key, [])) if v.body is not None), None)\n'),
+    "recorder: note key without seconds": (RECORDER_NOTES, "ran_at.strftime(KEY_TIME)", 'ran_at.strftime("%Y%m%dT%H%MZ")'),
+    "recorder: differs marker on the whole hash": (RECORDER_NOTES, "hashlib.sha256(text).hexdigest()[:SHORT]", "hashlib.sha256(text).hexdigest()"),
+    "recorder: progress written as parsed JSON": (RECORDER_NOTES, '"progress": text,', '"progress": json.loads(progress),'),
+    "recorder: progress hash of nothing": (RECORDER_NOTES, '"progress_sha256": hashlib.sha256(progress).hexdigest()', '"progress_sha256": hashlib.sha256().hexdigest()'),
+    "recorder: archive facts optional": (RECORDER_NOTES, '_field(manifest, "archive", listing, field)', 'manifest.get("archive", {}).get(listing, {}).get(field)'),
+    "recorder: archive bucket copied in": (RECORDER_NOTES, '            "archive": {listing: {field: _field(manifest, "archive", listing, field) for field in ARCHIVE_FIELDS}\n                        for listing in LISTINGS}}\n', '            "archive": manifest["archive"]}\n'),
+    "recorder: a frozen file left out": (RECORDER_NOTES, 'FROZEN_FILES = ("load.py", "counting.py", "rates.py", "record.py")', 'FROZEN_FILES = ("load.py", "counting.py", "record.py")'),
+    "recorder: a null gate read as reached": (RECORDER_NOTES, "    return NOT_REACHED if gate is None else gate\n", "    return gate\n"),
+    "recorder: a sign's pass misread": (RECORDER_NOTES, 'lift.get("passes")', 'lift.get("clears_floor")'),
+    "recorder: the re-test named when no sign passed": (RECORDER_NOTES, "(FOLLOW_ONS if any(passes.values()) else NONE_PASSED)", "FOLLOW_ONS"),
+    "recorder: the gate email gives the count": (RECORDER_NOTES, 'f"The nightly record has reached the gate of the sign test. The gate: {gate_at}.",', 'f"The nightly record has reached the gate of the sign test. The gate: {gate_at}. Cancelled in the row: {doc[\'row_cancelled\']}.",'),
+    "recorder: version check removed": (RECORDER_FROZEN, "    if found != (1, 0):\n", "    if False:\n"),
+    "recorder: delete markers ignored": (RECORDER_FROZEN, "    found = (len(listed.versions), len(listed.delete_markers))\n", "    found = (len(listed.versions), 0)\n"),
+    "recorder: version id not compared": (RECORDER_FROZEN, "    if version_id != listed.versions[0]:\n", "    if False:\n"),
+    "recorder: a missing current object read as no result": (RECORDER_FROZEN, "    if current is None:\n        raise StoredResultError(", "    if current is None:\n        return None\n        raise StoredResultError("),
+    "recorder: stored result placed at the wrong path": (RECORDER_FROZEN, "        (folder / RESULT).write_bytes(stored)\n", '        (folder / "stored.json").write_bytes(stored)\n'),
+    "recorder: an extra argument": (RECORDER_FROZEN, 'record_main(["--model", str(model_dir), "--out", str(out_dir)])', 'record_main(["--model", str(model_dir), "--out", str(out_dir), "--retest", "S1"])'),
+    "recorder: folders not made absolute": (RECORDER_FROZEN, "    model_dir, out_dir, work = model_dir.resolve(), out_dir.resolve(), work.resolve()\n", ""),
+    "recorder: work folder not the current folder": (RECORDER_FROZEN, "    os.chdir(work)  #", "    #"),
+    "recorder: current folder not restored": (RECORDER_FROZEN, "        os.chdir(here)\n", "        pass\n"),
+    "recorder: exit code ignored": (RECORDER_FROZEN, "    if type(code) is not int or code not in (0, 1):", "    if False:"),
+    "recorder: exit 1 a failure": (RECORDER_FROZEN, "code not in (0, 1):", "code != 0:"),
+    "recorder: SystemExit not caught": (RECORDER_FROZEN, "    except SystemExit as stop:", "    except Exception as stop:"),
+    "recorder: progress not read as JSON": (RECORDER_FROZEN, '        json.loads(progress.decode("utf-8"))\n', '        progress.decode("utf-8")\n'),
+    "recorder: tonight's result not compared with its progress": (RECORDER_FROZEN, "    if wrote and result != progress:\n", "    if False:\n"),
+    "recorder: text read from result.json": (RECORDER_FROZEN, "        progress = (folder / PROGRESS).read_bytes()\n", "        progress = (folder / (RESULT if (folder / RESULT).exists() else PROGRESS)).read_bytes()\n"),
+    "recorder: no note": (RECORDER_HANDLER, "        records.put_locked(note, body, until)\n", ""),
+    "recorder: note put unlocked": (RECORDER_HANDLER, "records.put_locked(note, body, until)", "records.put_new(note, body)"),
+    "recorder: a taken note key swallowed": (RECORDER_HANDLER, "        records.put_locked(note, body, until)\n", "        try:\n            records.put_locked(note, body, until)\n        except Exception:\n            pass\n"),
+    "recorder: the stored result not checked": (RECORDER_HANDLER, "        stored = frozen.read_stored(records)\n", "        stored = None\n"),
+    "recorder: fingerprint guard not called": (RECORDER_HANDLER, "        source.check_code(manifest, own)\n", ""),
+    "recorder: a note on a dry run": (RECORDER_HANDLER, "        records.put_new(dry_run, ", '        records.put_locked(notes.note_key(now), b"{}", retain_until(now))\n        records.put_new(dry_run, '),
+    "recorder: dry run stores a result": (RECORDER_HANDLER, "        records.put_new(dry_run, ", "        if ran.wrote_result:\n            records.put_locked(RESULT_KEY, ran.result, retain_until(now))\n        records.put_new(dry_run, "),
+    "recorder: result stored when one was copied in": (RECORDER_HANDLER, "        if stored is None and ran.wrote_result:", "        if ran.result is not None:"),
+    "recorder: result stored before the note": (RECORDER_HANDLER, '        records.put_locked(note, body, until)\n        if stored is None and ran.wrote_result:  # the gate, reached tonight: the first result, stored once\n            version = records.put_locked(RESULT_KEY, ran.result, until,\n                                         {"note": note, "model-build-id": build_id, "commit": cfg.commit})\n            stored, result = frozen.Stored(ran.result, version), "stored tonight"\n', '        if stored is None and ran.wrote_result:  # the gate, reached tonight: the first result, stored once\n            version = records.put_locked(RESULT_KEY, ran.result, until,\n                                         {"note": note, "model-build-id": build_id, "commit": cfg.commit})\n            stored, result = frozen.Stored(ran.result, version), "stored tonight"\n        records.put_locked(note, body, until)\n'),
+    "recorder: result put unlocked": (RECORDER_HANDLER, '            version = records.put_locked(RESULT_KEY, ran.result, until,\n                                         {"note": note, "model-build-id": build_id, "commit": cfg.commit})\n', "            version = records.put_new(RESULT_KEY, ran.result)\n"),
+    "recorder: a raced result put swallowed": (RECORDER_HANDLER, '            version = records.put_locked(RESULT_KEY, ran.result, until,\n                                         {"note": note, "model-build-id": build_id, "commit": cfg.commit})\n', '            try:\n                version = records.put_locked(RESULT_KEY, ran.result, until,\n                                             {"note": note, "model-build-id": build_id, "commit": cfg.commit})\n            except Exception:\n                version = "unknown"\n'),
+    "recorder: a gate email with no result stored": (RECORDER_HANDLER, "            version = records.put_locked(RESULT_KEY, ran.result, until,\n", '            mailer(*notes.gate_email(ran.result, records.name, "not yet stored", note, build_id))\n            version = records.put_locked(RESULT_KEY, ran.result, until,\n'),
+    "recorder: an exit of 1 with no stored result taken": (RECORDER_HANDLER, "    if ran.exit_code == 1 and stored is None:", "    if False:"),
+    "recorder: a differing night failed": (RECORDER_HANDLER, "    return summary | _measured(seconds, started, runtime, work, disk.peak, own, code), untold\n", '    return summary | _measured(seconds, started, runtime, work, disk.peak, own, code), untold + ["a run that differs"] * (ran.exit_code == 1)\n'),
+    "recorder: an email every differing night": (RECORDER_HANDLER, "        if records.read_current(marker) is None:\n", "        if True:\n"),
+    "recorder: marker before the send": (RECORDER_HANDLER, "        try:\n            mailer(*message)\n", "        records.put_new(marker, notes.marker_body(now, note))\n        try:\n            mailer(*message)\n"),
+    "recorder: a failed send swallowed": (RECORDER_HANDLER, '            failed.append((name, f"{type(err).__name__}: {err}"))\n', "            pass\n"),
+    "recorder: subscription check removed": (RECORDER_HANDLER, "    if not count:\n", "    if False:\n"),
+    "recorder: subscriptions checked before the files are stored": (RECORDER_HANDLER, "\n    seconds: dict[str, float] = {}\n", "\n    if not count:\n        raise NotTold(NO_SUBSCRIPTION)\n    seconds: dict[str, float] = {}\n"),
+    "recorder: an unreadable count stops the night before the files": (RECORDER_UNREAD, '    try:\n        count, unread = subscriptions(), ""\n    except Exception as err:  # noqa: BLE001 - taken as zero: the files are stored first, then the night fails (call 9)\n', '    count, unread = subscriptions(), ""\n    if False:\n'),
+    "recorder: an unreadable count passes a dry run": (RECORDER_UNREAD_DRY_RUN, '        if mode == "dry_run":  # the deploy\'s first run in AWS: a count it cannot read is the deploy\'s to fix\n            raise\n', ""),
+    "recorder: zero read as a count": (RECORDER_HANDLER, "    if not count:\n", "    if count is None:\n"),
+    "recorder: a count in the summary": (RECORDER_HANDLER, '            "subscriptions_confirmed": count}\n', '            "subscriptions_confirmed": count, "row_cancelled": json.loads(ran.progress)["row_cancelled"]}\n'),
+    "recorder: work folder not emptied first": (RECORDER_HANDLER, "    if work.exists():\n        shutil.rmtree(work)\n    work.mkdir(parents=True)\n", "    work.mkdir(parents=True, exist_ok=True)\n"),
+    "recorder: drill after the reads": (RECORDER_HANDLER, '    if mode == "drill":\n', '    if source.read_pointer(models) and frozen.read_stored(records) is None and mode == "drill":\n'),
+    "recorder: no start ping": (RECORDER_HANDLER, '    pinger(f"{url}/start" if url else "", "")\n', ""),
+    "recorder: no reason in the fail ping": (RECORDER_HANDLER, 'pinger(f"{url}/fail" if url else "", f"{type(err).__name__}: {err}")', 'pinger(f"{url}/fail" if url else "", "")'),
+    "recorder: summary not sent": (RECORDER_HANDLER, "        pinger(url, line)\n", '        pinger(url, "")\n'),
+    "recorder: extensions not checked": (RECORDER_HANDLER, "    if found:\n        raise ExtensionError", "    if False:\n        raise ExtensionError"),
+    "recorder: imports timeline.counting": (RECORDER_HANDLER, "import timeline.record\n", "import timeline.counting\nimport timeline.record\n"),
+    "recorder: reads COUNTING_START": (RECORDER_HANDLER, 'WORK_DIR = Path("/tmp/record")  #', 'STARTS = timeline.record.COUNTING_START\nWORK_DIR = Path("/tmp/record")  #'),
+    "recorder test: the guard accepts an aliased frozen import": (RECORDER_HANDLER_GUARD, '    bad += [f"imports {name} under another name" for name in aliased(tree)]\n', ""),
+    # the record stack: no other bucket and no CloudFront; nothing deletes, bypasses retention, reads an older version
+    # or changes the bucket; the design's table; the locked writes under the tag; the bucket locked, versioned, private,
+    # kept and never expired; no export; the start after the model's end; off by default, no retries, one run at a time,
+    # its memory, the layer's zone data and the email address hidden; the layer's pins and the folder's own samconfig.toml
+    "record stack: the archive readable": (RECORD_STACK, '                - !Sub "arn:aws:s3:::${ModelBucketName}/models/*"\n', '                - !Sub "arn:aws:s3:::${ModelBucketName}/models/*"\n                - "arn:aws:s3:::flights-archive-archivebucket-onpwo5ns74tw/*"\n'),
+    "record stack: the site writable": (RECORD_STACK, '              Resource: !Sub "${RecordBucket.Arn}/dry-run/*"\n', '              Resource:\n                - !Sub "${RecordBucket.Arn}/dry-run/*"\n                - "arn:aws:s3:::flights-archive-site-sitebucket-abc/*"\n'),
+    "record stack: a CloudFront permission": (RECORD_STACK, "                - sns:Publish\n                - sns:GetTopicAttributes\n", "                - sns:Publish\n                - sns:GetTopicAttributes\n                - cloudfront:CreateInvalidation\n"),
+    "record stack: notes deletable": (RECORD_STACK, "                - s3:PutObject\n                - s3:PutObjectRetention\n", "                - s3:PutObject\n                - s3:PutObjectRetention\n                - s3:DeleteObject\n"),
+    "record stack: retention bypassable": (RECORD_STACK, "                - s3:PutObject\n                - s3:PutObjectRetention\n", "                - s3:PutObject\n                - s3:PutObjectRetention\n                - s3:BypassGovernanceRetention\n"),
+    "record stack: a version readable": (RECORD_STACK, "            - Sid: ReadTheResult\n              Effect: Allow\n              Action: s3:GetObject\n", "            - Sid: ReadTheResult\n              Effect: Allow\n              Action:\n                - s3:GetObject\n                - s3:GetObjectVersion\n"),
+    "record stack: versioning changeable": (RECORD_STACK, "              Action: s3:ListBucketVersions\n", "              Action:\n                - s3:ListBucketVersions\n                - s3:PutBucketVersioning\n"),
+    "record stack: no version listing": (RECORD_STACK, "            - Sid: ListTheVersions\n              Effect: Allow\n              Action: s3:ListBucketVersions\n              Resource: !GetAtt RecordBucket.Arn\n", ""),
+    "record stack: no lock permission": (RECORD_STACK, "                - s3:PutObject\n                - s3:PutObjectRetention\n", "                - s3:PutObject\n"),
+    "record stack: the result's key not the tag's": (RECORD_STACK, 'Resource: !Sub "${RecordBucket.Arn}/record-v1/result.json"', 'Resource: !Sub "${RecordBucket.Arn}/result.json"'),
+    "record stack: Object Lock off": (RECORD_STACK, "      ObjectLockEnabled: true\n", "      ObjectLockEnabled: false\n"),
+    "record stack: versioning suspended": (RECORD_STACK, "      VersioningConfiguration:\n        Status: Enabled\n", "      VersioningConfiguration:\n        Status: Suspended\n"),
+    "record stack: a default retention": (RECORD_STACK, "      ObjectLockEnabled: true\n", "      ObjectLockEnabled: true\n      ObjectLockConfiguration:\n        ObjectLockEnabled: Enabled\n        Rule:\n          DefaultRetention:\n            Mode: GOVERNANCE\n            Days: 3650\n"),
+    "record stack: bucket public": (RECORD_STACK, "        BlockPublicPolicy: true\n", "        BlockPublicPolicy: false\n"),
+    "record stack: bucket deleted with the stack": (RECORD_STACK, "    DeletionPolicy: Retain\n", "    DeletionPolicy: Delete\n"),
+    "record stack: bucket expires": (RECORD_STACK, "      BucketEncryption:\n", "      LifecycleConfiguration:\n        Rules:\n          - Id: expire-after-a-year\n            Status: Enabled\n            ExpirationInDays: 365\n      BucketEncryption:\n"),
+    "record stack: an exported output": (RECORD_STACK, "  RecordTopicArn:\n    Value: !Ref RecordTopic\n", "  RecordTopicArn:\n    Value: !Ref RecordTopic\n    Export:\n      Name: flights-archive-record-topic\n"),
+    "record stack: starts at 01:50": (RECORD_STACK, "ScheduleExpression: cron(20 2 * * ? *)", "ScheduleExpression: cron(50 1 * * ? *)"),
+    "record stack: schedule on by default": (RECORD_STACK, "    Default: DISABLED\n", "    Default: ENABLED\n"),
+    "record stack: function retries": (RECORD_STACK, "      EventInvokeConfig:\n        MaximumRetryAttempts: 0\n", "      EventInvokeConfig:\n        MaximumRetryAttempts: 2\n"),
+    "record stack: schedule retries": (RECORD_STACK, "            RetryPolicy:\n              MaximumRetryAttempts: 0\n", "            RetryPolicy:\n              MaximumRetryAttempts: 2\n"),
+    "record stack: more than one run at a time": (RECORD_STACK, "      ReservedConcurrentExecutions: 1\n", "      ReservedConcurrentExecutions: 2\n"),
+    "record stack: memory 1024": (RECORD_STACK, "      MemorySize: 3008\n", "      MemorySize: 1024\n"),
+    "record stack: system zone data": (RECORD_STACK, '          PYTHONTZPATH: ""\n', ""),
+    "record stack: email address shown": (RECORD_STACK, "  AlertEmail:\n    Type: String\n    NoEcho: true\n", "  AlertEmail:\n    Type: String\n"),
+    "record layer: another DuckDB": (RECORD_LAYER, "duckdb==1.5.6", "duckdb==1.5.5"),
+    "record layer: tzdata unpinned": (RECORD_LAYER, "tzdata==2026.5", "tzdata>=2026.5"),
+    "record samconfig: aimed at the publish stack": (RECORD_SAMCONFIG, 'stack_name = "flights-archive-record"', 'stack_name = "flights-archive-publish"'),
+    # the record stack's deploy script: the publish script's breaks, less the site bucket's (it reads none), then the
+    # tag guard's: removed, narrowed, a branch read as the tag, run only after the identity check, not run again
+    "deploy record: identity not checked": (DEPLOY_RECORD, 'if [ "$who" != "$EXPECTED" ]; then', "if false; then"),
+    "deploy record: stack not named": (DEPLOY_RECORD, ' --stack-name "$STACK"', ""),
+    "deploy record: build folder not named": (DEPLOY_RECORD, " --build-dir .aws-sam/build", ""),
+    "deploy record: commit not HEAD's": (DEPLOY_RECORD, 'commit=$(git -C "$ROOT" rev-parse HEAD)', 'commit=$(git -C "$ROOT" rev-parse HEAD~0^{tree})'),
+    "deploy record: any argument accepted": (DEPLOY_RECORD, '  *) echo "give the schedule\'s state, DISABLED or ENABLED, and nothing else; nothing deployed" >&2; exit 1 ;;', "  *) state=${1:-DISABLED} ;;"),
+    "deploy record: no argument taken as DISABLED": (DEPLOY_RECORD, "  1:DISABLED | 1:ENABLED) state=$1 ;;", "  0: | 1:DISABLED | 1:ENABLED) state=${1:-DISABLED} ;;"),
+    "deploy record: the stack name check removed": (DEPLOY_RECORD, 'if ! grep -qsxF "stack_name = \\"$STACK\\"" "$FOLDER/samconfig.toml"; then', "if false; then"),
+    "deploy record: changes no commit holds accepted": (DEPLOY_RECORD, 'if [ -n "$changes" ]; then', "if false; then"),
+    "deploy record: a tree git cannot read accepted": (DEPLOY_RECORD, 'if ! changes=$(git -C "$ROOT" status --porcelain --untracked-files=normal); then', 'if ! changes=$(git -C "$ROOT" status --porcelain --untracked-files=normal 2>/dev/null || true); then'),
+    "deploy record: ignored files counted as changes": (DEPLOY_RECORD, "--untracked-files=normal); then", "--untracked-files=normal --ignored); then"),
+    "deploy record: git's setting for new files followed": (DEPLOY_RECORD, " status --porcelain --untracked-files=normal)", " status --porcelain)"),
+    "deploy record: the tree checked only after the identity check": (DEPLOY_RECORD, "\nclean_tree\nfrozen_as_tagged\nwho=$(", "\nfrozen_as_tagged\nwho=$("),
+    "deploy record: the tree not checked again before the commit is read": (DEPLOY_RECORD, "clean_tree  # again: the tree may have changed while the prompts waited\n", ""),
+    "deploy record: the starting folder's tree checked": (DEPLOY_RECORD, 'git -C "$ROOT" status', "git status"),
+    "deploy record: model bucket not checked": (DEPLOY_RECORD, "  flights-archive-model-modelbucket-?*) ;;", "  *) ;;"),
+    "deploy record: any ping address accepted": (DEPLOY_RECORD, "  https://hc-ping.com/?*) ;;", "  *) ;;"),
+    "deploy record: a bare ping address accepted": (DEPLOY_RECORD, "  https://hc-ping.com/?*) ;;", "  https://hc-ping.com/*) ;;"),
+    "deploy record: the ping address printed": (DEPLOY_RECORD, "  https://hc-ping.com/?*) ;;", '  https://hc-ping.com/?*) echo "ping address: $url" ;;'),
+    "deploy record: ping address with a space accepted": (DEPLOY_RECORD, '  *[[:space:]]*) echo "the ping address has a space in it; nothing deployed" >&2; exit 1 ;;\n', ""),
+    "deploy record: any email accepted": (DEPLOY_RECORD, '  *) echo "the email address is not of the form name@domain.tld; nothing deployed" >&2; exit 1 ;;', "  *) ;;"),
+    "deploy record: an email with a space accepted": (DEPLOY_RECORD, '  *[[:space:]]*) echo "the email address has a space in it; nothing deployed" >&2; exit 1 ;;\n', ""),
+    "deploy record: the email printed": (DEPLOY_RECORD, "  ?*@?*.?*) ;;", '  ?*@?*.?*) echo "email address: $email" ;;'),
+    "deploy record: run where it was started": (DEPLOY_RECORD, 'cd "$FOLDER"\n', ""),
+    "deploy record: the address echoed at a terminal": (DEPLOY_RECORD, "  stty -echo\n", ""),
+    "deploy record: echo left off after an interrupt": (DEPLOY_RECORD, "  trap 'stty echo' EXIT\n", ""),
+    "deploy record: echo off through the email and sam deploy's confirmation": (DEPLOY_RECORD, "  stty echo\n", ""),
+    "deploy record: the tag check removed": (DEPLOY_RECORD, 'if ! git -C "$ROOT" diff --quiet "refs/tags/$TAG" -- \\\n    src/timeline/load.py src/timeline/counting.py src/timeline/rates.py src/timeline/record.py; then', "if false; then"),
+    "deploy record: the tag check narrowed to three files": (DEPLOY_RECORD, " src/timeline/rates.py", ""),
+    "deploy record: a branch named like the tag accepted": (DEPLOY_RECORD, '"refs/tags/$TAG"', '"$TAG"'),
+    "deploy record: the tag checked only after the identity check": (DEPLOY_RECORD, '\nfrozen_as_tagged\nwho=$(aws sts get-caller-identity --profile "$PROFILE" --query Arn --output text)\n', '\nwho=$(aws sts get-caller-identity --profile "$PROFILE" --query Arn --output text)\nfrozen_as_tagged\n'),
+    "deploy record: the tag not checked again before the commit is read": (DEPLOY_RECORD, "frozen_as_tagged  # again: a commit made meanwhile leaves the tree clean, so only this sees a change to the four\n", ""),
+    "record check: text not compared": (RECORD_CHECK, "    if theirs != ran.progress:\n", "    if False:\n"),
+    "record check: exit 0 on a difference": (RECORD_CHECK, "    return 1 if lines else 0\n", "    return 0\n"),
+    "record check: exit code not compared": (RECORD_CHECK, '    if doc["exit_code"] != ran.exit_code:\n', "    if False:\n"),
+    "record check: recorder code not compared": (RECORD_CHECK, '    if RECORDER_SHA256 != code["recorder_sha256"]:\n', "    if False:\n"),
+    "record check: frozen files not compared": (RECORD_CHECK, "        if ours != theirs:\n", "        if False:\n"),
+    "record check: model code not compared": (RECORD_CHECK, '    if own_model != doc["model"]["model_fingerprint"]:\n', "    if False:\n"),
+    "record check: stored result not placed": (RECORD_CHECK, '            ran = call(record_main, work / "model", work / "mac", work, stored)\n', '            ran = call(record_main, work / "model", work / "mac", work, None)\n'),
+    "record check: stored result's hash not checked": (RECORD_CHECK, '    if _sha256(body) != found["sha256"]:\n', "    if False:\n"),
+    "record check: the text printed": (RECORD_CHECK, '    print(f"text SHA-256: lambda {_sha256(theirs)}, mac {_sha256(ran.progress)}")\n', '    print(ran.progress.decode("utf-8"))\n    print(f"text SHA-256: lambda {_sha256(theirs)}, mac {_sha256(ran.progress)}")\n'),
+    "record check: the frozen code's lines printed": (RECORD_CHECK, "        with contextlib.redirect_stdout(log), contextlib.redirect_stderr(log):\n", "        with contextlib.nullcontext():\n"),
 }
 
 MUTATIONS = {name: (MODEL, old, new) for name, (old, new) in MODEL_MUTATIONS.items()} | COLLECTOR_MUTATIONS
