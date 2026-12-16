@@ -184,6 +184,11 @@ RECORDER_HANDLER = ("src/recorder/handler.py", ["tests/test_recorder_handler.py"
 # (tests/test_recorder_handler.py, misdeeds): an import of timeline or model under another name is refused, so
 # the break is written into that file and its own refused cases must catch it.
 RECORDER_HANDLER_GUARD = ("tests/test_recorder_handler.py", ["tests/test_recorder_handler.py"])
+# The record stack (record-stack/, docs/nightly-record.md, sections 1, 4, 7, 8 and 10): its template, the layer's
+# DuckDB and tzdata pins and the folder's own samconfig.toml.
+RECORD_STACK = ("record-stack/template.yaml", ["tests/test_record_stack.py"])
+RECORD_LAYER = ("record-stack/layer/requirements.txt", ["tests/test_record_stack.py"])
+RECORD_SAMCONFIG = ("record-stack/samconfig.toml", ["tests/test_record_stack.py"])
 
 # name -> (file, text as it stands, the broken replacement) ; model entries use MODEL below
 MODEL_MUTATIONS = {
@@ -1317,6 +1322,38 @@ COLLECTOR_MUTATIONS = {
     "recorder: imports timeline.counting": (RECORDER_HANDLER, "import timeline.record\n", "import timeline.counting\nimport timeline.record\n"),
     "recorder: reads COUNTING_START": (RECORDER_HANDLER, 'WORK_DIR = Path("/tmp/record")  #', 'STARTS = timeline.record.COUNTING_START\nWORK_DIR = Path("/tmp/record")  #'),
     "recorder test: the guard accepts an aliased frozen import": (RECORDER_HANDLER_GUARD, '    bad += [f"imports {name} under another name" for name in aliased(tree)]\n', ""),
+    # the record stack: no other bucket and no CloudFront; nothing deletes, bypasses retention, reads an older version
+    # or changes the bucket; the design's table; the locked writes under the tag; the bucket locked, versioned, private,
+    # kept and never expired; no export; the start after the model's end; off by default, no retries, one run at a time,
+    # its memory, the layer's zone data and the email address hidden; the layer's pins and the folder's own samconfig.toml
+    "record stack: the archive readable": (RECORD_STACK, '                - !Sub "arn:aws:s3:::${ModelBucketName}/models/*"\n', '                - !Sub "arn:aws:s3:::${ModelBucketName}/models/*"\n                - "arn:aws:s3:::flights-archive-archivebucket-onpwo5ns74tw/*"\n'),
+    "record stack: the site writable": (RECORD_STACK, '              Resource: !Sub "${RecordBucket.Arn}/dry-run/*"\n', '              Resource:\n                - !Sub "${RecordBucket.Arn}/dry-run/*"\n                - "arn:aws:s3:::flights-archive-site-sitebucket-abc/*"\n'),
+    "record stack: a CloudFront permission": (RECORD_STACK, "                - sns:Publish\n                - sns:GetTopicAttributes\n", "                - sns:Publish\n                - sns:GetTopicAttributes\n                - cloudfront:CreateInvalidation\n"),
+    "record stack: notes deletable": (RECORD_STACK, "                - s3:PutObject\n                - s3:PutObjectRetention\n", "                - s3:PutObject\n                - s3:PutObjectRetention\n                - s3:DeleteObject\n"),
+    "record stack: retention bypassable": (RECORD_STACK, "                - s3:PutObject\n                - s3:PutObjectRetention\n", "                - s3:PutObject\n                - s3:PutObjectRetention\n                - s3:BypassGovernanceRetention\n"),
+    "record stack: a version readable": (RECORD_STACK, "            - Sid: ReadTheResult\n              Effect: Allow\n              Action: s3:GetObject\n", "            - Sid: ReadTheResult\n              Effect: Allow\n              Action:\n                - s3:GetObject\n                - s3:GetObjectVersion\n"),
+    "record stack: versioning changeable": (RECORD_STACK, "              Action: s3:ListBucketVersions\n", "              Action:\n                - s3:ListBucketVersions\n                - s3:PutBucketVersioning\n"),
+    "record stack: no version listing": (RECORD_STACK, "            - Sid: ListTheVersions\n              Effect: Allow\n              Action: s3:ListBucketVersions\n              Resource: !GetAtt RecordBucket.Arn\n", ""),
+    "record stack: no lock permission": (RECORD_STACK, "                - s3:PutObject\n                - s3:PutObjectRetention\n", "                - s3:PutObject\n"),
+    "record stack: the result's key not the tag's": (RECORD_STACK, 'Resource: !Sub "${RecordBucket.Arn}/record-v1/result.json"', 'Resource: !Sub "${RecordBucket.Arn}/result.json"'),
+    "record stack: Object Lock off": (RECORD_STACK, "      ObjectLockEnabled: true\n", "      ObjectLockEnabled: false\n"),
+    "record stack: versioning suspended": (RECORD_STACK, "      VersioningConfiguration:\n        Status: Enabled\n", "      VersioningConfiguration:\n        Status: Suspended\n"),
+    "record stack: a default retention": (RECORD_STACK, "      ObjectLockEnabled: true\n", "      ObjectLockEnabled: true\n      ObjectLockConfiguration:\n        ObjectLockEnabled: Enabled\n        Rule:\n          DefaultRetention:\n            Mode: GOVERNANCE\n            Days: 3650\n"),
+    "record stack: bucket public": (RECORD_STACK, "        BlockPublicPolicy: true\n", "        BlockPublicPolicy: false\n"),
+    "record stack: bucket deleted with the stack": (RECORD_STACK, "    DeletionPolicy: Retain\n", "    DeletionPolicy: Delete\n"),
+    "record stack: bucket expires": (RECORD_STACK, "      BucketEncryption:\n", "      LifecycleConfiguration:\n        Rules:\n          - Id: expire-after-a-year\n            Status: Enabled\n            ExpirationInDays: 365\n      BucketEncryption:\n"),
+    "record stack: an exported output": (RECORD_STACK, "  RecordTopicArn:\n    Value: !Ref RecordTopic\n", "  RecordTopicArn:\n    Value: !Ref RecordTopic\n    Export:\n      Name: flights-archive-record-topic\n"),
+    "record stack: starts at 01:50": (RECORD_STACK, "ScheduleExpression: cron(20 2 * * ? *)", "ScheduleExpression: cron(50 1 * * ? *)"),
+    "record stack: schedule on by default": (RECORD_STACK, "    Default: DISABLED\n", "    Default: ENABLED\n"),
+    "record stack: function retries": (RECORD_STACK, "      EventInvokeConfig:\n        MaximumRetryAttempts: 0\n", "      EventInvokeConfig:\n        MaximumRetryAttempts: 2\n"),
+    "record stack: schedule retries": (RECORD_STACK, "            RetryPolicy:\n              MaximumRetryAttempts: 0\n", "            RetryPolicy:\n              MaximumRetryAttempts: 2\n"),
+    "record stack: more than one run at a time": (RECORD_STACK, "      ReservedConcurrentExecutions: 1\n", "      ReservedConcurrentExecutions: 2\n"),
+    "record stack: memory 1024": (RECORD_STACK, "      MemorySize: 3008\n", "      MemorySize: 1024\n"),
+    "record stack: system zone data": (RECORD_STACK, '          PYTHONTZPATH: ""\n', ""),
+    "record stack: email address shown": (RECORD_STACK, "  AlertEmail:\n    Type: String\n    NoEcho: true\n", "  AlertEmail:\n    Type: String\n"),
+    "record layer: another DuckDB": (RECORD_LAYER, "duckdb==1.5.6", "duckdb==1.5.5"),
+    "record layer: tzdata unpinned": (RECORD_LAYER, "tzdata==2026.5", "tzdata>=2026.5"),
+    "record samconfig: aimed at the publish stack": (RECORD_SAMCONFIG, 'stack_name = "flights-archive-record"', 'stack_name = "flights-archive-publish"'),
 }
 
 MUTATIONS = {name: (MODEL, old, new) for name, (old, new) in MODEL_MUTATIONS.items()} | COLLECTOR_MUTATIONS

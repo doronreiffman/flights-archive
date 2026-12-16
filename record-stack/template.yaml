@@ -1,0 +1,201 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Transform: AWS::Serverless-2016-10-31
+Description: >-
+  flights-archive nightly record (docs/nightly-record.md): once a night a Lambda reads the newest model build, runs the
+  frozen record's code on it unchanged and keeps what it said in a write-once bucket of its own, with Object Lock and
+  versioning. Separate from the collector's, the model's, the site's and the publisher's stacks so a change to the
+  record never puts a change set on them; it imports nothing and exports nothing, so no stack depends on it.
+
+Parameters:
+  ModelBucketName:
+    Type: String
+    AllowedPattern: '^flights-archive-model-modelbucket-[a-z0-9]+$'
+    Description: The model stack's bucket, read only. Given here, not imported from the model's stack, so the two stay apart.
+  HealthcheckUrl:
+    Type: String
+    NoEcho: true
+    MinLength: 20
+    Description: This function's own healthchecks.io ping URL, e.g. https://hc-ping.com/<uuid>. Typed at the prompt, never in a file.
+  # Single-quoted: \s is not an escape a double-quoted YAML string allows.
+  AlertEmail:
+    Type: String
+    NoEcho: true
+    AllowedPattern: '^[^@\s]+@[^@\s]+\.[^@\s]+$'
+    Description: Gets an email at the gate, when a later run differs, and on a drill. Typed at the prompt, never in a file.
+  Commit:
+    Type: String
+    AllowedPattern: '^[0-9a-f]{40}$'
+    Description: The deployed commit (git rev-parse HEAD), written into each night's note.
+  ScheduleState:
+    Type: String
+    Default: DISABLED
+    AllowedValues: [ENABLED, DISABLED]
+    Description: Start DISABLED to test the stack without the nightly run; redeploy with ENABLED to go live.
+
+Resources:
+  # What the record keeps (section 4): each night's note (record-v1/nights/), the first result (record-v1/result.json),
+  # the markers that an email was accepted (state/) and each dry run's file (dry-run/). Object Lock and versioning on,
+  # as the archive's bucket has. No default retention: each put under record-v1/ sets its own lock, so the markers and
+  # the dry runs stay unlocked. Kept when the stack is deleted or the bucket replaced, and no rule expires anything in
+  # it (section 7).
+  RecordBucket:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      ObjectLockEnabled: true
+      VersioningConfiguration:
+        Status: Enabled
+      OwnershipControls:
+        Rules:
+          - ObjectOwnership: BucketOwnerEnforced
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+
+  # The email at the gate and when a later run differs (sections 5 and 6), the pattern of the collector's and the
+  # publisher's topics. AWS sends one confirmation email first; the subscription receives nothing until it is confirmed.
+  RecordTopic:
+    Type: AWS::SNS::Topic
+    Properties:
+      Subscription:
+        - Protocol: email
+          Endpoint: !Ref AlertEmail
+
+  # DuckDB, the other layers' pin, and the tzdata package the frozen code reads zone data from when it is imported
+  # (section 10). Both stay out of src/requirements.txt, which would put them in the collector's package too.
+  DuckDBLayer:
+    Type: AWS::Serverless::LayerVersion
+    Properties:
+      ContentUri: layer/
+      CompatibleRuntimes:
+        - python3.13
+      CompatibleArchitectures:
+        - arm64
+    Metadata:
+      BuildMethod: python3.13
+      BuildArchitecture: arm64
+
+  RecordFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: ../src/
+      Handler: recorder.handler.handler
+      Runtime: python3.13
+      # Sizes from section 8: 3,008 MB as the other two nightly functions, the default 512 MB /tmp, a 900 s timeout.
+      Architectures:
+        - arm64
+      MemorySize: 3008
+      EphemeralStorage:
+        Size: 512
+      Timeout: 900
+      # One run at a time (section 1).
+      ReservedConcurrentExecutions: 1
+      Layers:
+        - !Ref DuckDBLayer
+      # A newer Python runtime arrives only with a deploy.
+      RuntimeManagementConfig:
+        UpdateRuntimeOn: FunctionUpdate
+      # A failed night fails again the same way: the next night is the retry. A throttled or late copy of a night's
+      # event is dropped after 60 s, the shortest Lambda allows.
+      EventInvokeConfig:
+        MaximumRetryAttempts: 0
+        MaximumEventAgeInSeconds: 60
+      LoggingConfig:
+        LogGroup: !Ref RecordLogs
+      Environment:
+        Variables:
+          MODEL_BUCKET: !Ref ModelBucketName
+          RECORD_BUCKET: !Ref RecordBucket
+          TOPIC_ARN: !Ref RecordTopic
+          HEALTHCHECK_URL: !Ref HealthcheckUrl
+          COMMIT: !Ref Commit
+          # Empty: zoneinfo skips the image's zone data and reads the layer's tzdata package (section 10).
+          PYTHONTZPATH: ""
+      # Section 7's table, one statement for each row and resource. Nothing names the archive, the site bucket, the
+      # publisher's state bucket or CloudFront; nothing deletes an object or a version, bypasses retention or changes
+      # the bucket. Logs: SAM's default AWSLambdaBasicExecutionRole, as the model's and the publisher's functions have.
+      Policies:
+        - Statement:
+            # No list on the model bucket: the reader never lists, so a missing pointer answers 403, read as no model.
+            - Sid: ReadTheModel
+              Effect: Allow
+              Action: s3:GetObject
+              Resource:
+                - !Sub "arn:aws:s3:::${ModelBucketName}/latest.json"
+                - !Sub "arn:aws:s3:::${ModelBucketName}/models/*"
+            # The night's notes and the first result, each put once with its lock, which needs PutObjectRetention.
+            - Sid: WriteTheRecord
+              Effect: Allow
+              Action:
+                - s3:PutObject
+                - s3:PutObjectRetention
+              Resource: !Sub "${RecordBucket.Arn}/record-v1/*"
+            # The current object only, whose reply names its version id: no s3:GetObjectVersion, so no older version is
+            # read.
+            - Sid: ReadTheResult
+              Effect: Allow
+              Action: s3:GetObject
+              Resource: !Sub "${RecordBucket.Arn}/record-v1/result.json"
+            - Sid: KeepTheMarkers
+              Effect: Allow
+              Action:
+                - s3:GetObject
+                - s3:PutObject
+              Resource: !Sub "${RecordBucket.Arn}/state/*"
+            # Put only: the function never reads a dry run's file; the owner's proof script does, under the owner's
+            # login.
+            - Sid: WriteTheDryRuns
+              Effect: Allow
+              Action: s3:PutObject
+              Resource: !Sub "${RecordBucket.Arn}/dry-run/*"
+            # Without ListBucket, S3 answers a missing marker with 403 instead of 404, and a night with no marker needs
+            # 404.
+            - Sid: ListTheRecord
+              Effect: Allow
+              Action: s3:ListBucket
+              Resource: !GetAtt RecordBucket.Arn
+            # The one-version check on record-v1/result.json (section 4).
+            - Sid: ListTheVersions
+              Effect: Allow
+              Action: s3:ListBucketVersions
+              Resource: !GetAtt RecordBucket.Arn
+            # The emails, and the count of confirmed subscriptions read each night (section 6).
+            - Sid: UseTheTopic
+              Effect: Allow
+              Action:
+                - sns:Publish
+                - sns:GetTopicAttributes
+              Resource: !Ref RecordTopic
+      Events:
+        # 02:20 UTC: the model's function starts at 01:40 with a 900 s timeout, so it has ended by 01:55; the
+        # publisher's has ended by 02:15 (section 1).
+        Nightly:
+          Type: ScheduleV2
+          Properties:
+            ScheduleExpression: cron(20 2 * * ? *)
+            State: !Ref ScheduleState
+            RetryPolicy:
+              MaximumRetryAttempts: 0
+
+  # Created before the function, under its own name, so the first run can't race CloudFormation by
+  # auto-creating /aws/lambda/<name>.
+  RecordLogs:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub "/${AWS::StackName}/record"
+      RetentionInDays: 30
+
+Outputs:
+  RecordBucketName:
+    Value: !Ref RecordBucket
+  RecordFunctionName:
+    Value: !Ref RecordFunction
+  RecordTopicArn:
+    Value: !Ref RecordTopic
