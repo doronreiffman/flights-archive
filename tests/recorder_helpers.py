@@ -1,6 +1,7 @@
-"""For the nightly record's tests (docs/nightly-record.md): the night's clock, a gate time, a manifest as the model's
-function writes one with the archive's facts, a text in the frozen code's form, a stand-in for the frozen code's
-`main`, and a small model built once for a test module. Every figure here is made up."""
+"""For the nightly record's tests (docs/nightly-record.md): the night's clock and settings, a gate time, a manifest as
+the model's function writes one with the archive's facts, a model bucket as that function leaves it, a text in the
+frozen code's form, a stand-in for the frozen code's `main`, and a small model built once for a test module. Every
+figure here is made up."""
 from __future__ import annotations
 
 import json
@@ -11,9 +12,16 @@ from typing import Callable
 import pytest
 
 import publisher_helpers
+from model.build import TABLES as BUILT_TABLES
+from nightly.bucket import MemoryBucket
+from publisher_helpers import ADDRESS, BUILD, COMMIT, MODEL_BUCKET, RUNTIME  # noqa: F401  (the publisher's, shared)
+from recorder.bucket import MemoryRecordBucket
+from recorder.handler import Config
 from timeline.record import SIGNS, TAG
 
 NOW = datetime(2026, 12, 17, 2, 20, 31, tzinfo=timezone.utc)
+RECORD_BUCKET = MemoryRecordBucket().name
+TOPIC_ARN = "arn:aws:sns:il-central-1:123456789012:flights-archive-record-topic"  # AWS's example account
 GATE_AT = "2027-01-16T22:00:00Z"  # in the form the frozen code writes a time: UTC, ending in Z
 ARCHIVE_BUCKET = "flights-archive-archivebucket-test"
 # The manifest's facts about the archive, as nightly.archive.Listing.summary() gives them for each listing
@@ -32,6 +40,25 @@ def manifest(build_id: str, tables: dict[str, bytes]) -> bytes:
     doc = json.loads(publisher_helpers.manifest(build_id, tables))
     doc["archive"] = {"bucket": ARCHIVE_BUCKET, **ARCHIVE}
     return json.dumps(doc, sort_keys=True, indent=2).encode()
+
+
+def config(tmp_path: Path) -> Config:
+    return Config(model_bucket=MODEL_BUCKET, record_bucket=RECORD_BUCKET, topic_arn=TOPIC_ARN, commit=COMMIT,
+                  healthcheck_url=ADDRESS, work_dir=tmp_path / "work")
+
+
+def model_bucket(model_dir: Path, build_id: str = BUILD) -> MemoryBucket:
+    """As publisher_helpers.model_bucket: the five tables of `model_dir` under models/<build_id>/, written as the
+    model's function writes them (no call in the bucket's ops), its manifest beside them with the archive's facts, and
+    latest.json the same bytes as the manifest."""
+    bucket = MemoryBucket(MODEL_BUCKET)
+    tables = {table: (model_dir / f"{table}.parquet").read_bytes() for table in BUILT_TABLES}
+    for table, body in tables.items():
+        bucket.force(f"models/{build_id}/{table}.parquet", body)
+    body = manifest(build_id, tables)
+    bucket.force(f"models/{build_id}/manifest.json", body)
+    bucket.force("latest.json", body)
+    return bucket
 
 
 def result_text(gate_at: str | None, passes: dict[str, bool], row_cancelled: int = 217, days: float = 61.5) -> bytes:

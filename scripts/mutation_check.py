@@ -173,6 +173,13 @@ RECORDER_NOTES = ("src/recorder/notes.py", ["tests/test_recorder_notes.py"])
 # absolute folders, the work folder current and the old one restored, exits 0 and 1 the answers, SystemExit caught,
 # progress.json read as JSON, and a result written tonight the same bytes as tonight's progress.
 RECORDER_FROZEN = ("src/recorder/frozen.py", ["tests/test_recorder_frozen.py"])
+# The nightly record's night (src/recorder/handler.py, docs/nightly-record.md, "What one night does", steps 1 to 11):
+# the work folder emptied first, the extensions and the model's code checked, the stored result checked, the note
+# written once and locked, the first result stored once, locked, after it and only when none was, a raced or failed
+# put failing the night, a dry run storing only its own file, each email marked only after its send and once for each
+# differing text, a topic with no confirmed subscription failing the night after the files are stored, the pings, and
+# no count in the summary; the guard on what src/recorder/ may import or use of the frozen record.
+RECORDER_HANDLER = ("src/recorder/handler.py", ["tests/test_recorder_handler.py"])
 
 # name -> (file, text as it stands, the broken replacement) ; model entries use MODEL below
 MODEL_MUTATIONS = {
@@ -1276,6 +1283,35 @@ COLLECTOR_MUTATIONS = {
     "recorder: progress not read as JSON": (RECORDER_FROZEN, '        json.loads(progress.decode("utf-8"))\n', '        progress.decode("utf-8")\n'),
     "recorder: tonight's result not compared with its progress": (RECORDER_FROZEN, "    if wrote and result != progress:\n", "    if False:\n"),
     "recorder: text read from result.json": (RECORDER_FROZEN, "        progress = (folder / PROGRESS).read_bytes()\n", "        progress = (folder / (RESULT if (folder / RESULT).exists() else PROGRESS)).read_bytes()\n"),
+    "recorder: no note": (RECORDER_HANDLER, "        records.put_locked(note, body, until)\n", ""),
+    "recorder: note put unlocked": (RECORDER_HANDLER, "records.put_locked(note, body, until)", "records.put_new(note, body)"),
+    "recorder: a taken note key swallowed": (RECORDER_HANDLER, "        records.put_locked(note, body, until)\n", "        try:\n            records.put_locked(note, body, until)\n        except Exception:\n            pass\n"),
+    "recorder: the stored result not checked": (RECORDER_HANDLER, "        stored = frozen.read_stored(records)\n", "        stored = None\n"),
+    "recorder: fingerprint guard not called": (RECORDER_HANDLER, "        source.check_code(manifest, own)\n", ""),
+    "recorder: a note on a dry run": (RECORDER_HANDLER, "        records.put_new(dry_run, ", '        records.put_locked(notes.note_key(now), b"{}", retain_until(now))\n        records.put_new(dry_run, '),
+    "recorder: dry run stores a result": (RECORDER_HANDLER, "        records.put_new(dry_run, ", "        if ran.wrote_result:\n            records.put_locked(RESULT_KEY, ran.result, retain_until(now))\n        records.put_new(dry_run, "),
+    "recorder: result stored when one was copied in": (RECORDER_HANDLER, "        if stored is None and ran.wrote_result:", "        if ran.result is not None:"),
+    "recorder: result stored before the note": (RECORDER_HANDLER, '        records.put_locked(note, body, until)\n        if stored is None and ran.wrote_result:  # the gate, reached tonight: the first result, stored once\n            version = records.put_locked(RESULT_KEY, ran.result, until,\n                                         {"note": note, "model-build-id": build_id, "commit": cfg.commit})\n            stored, result = frozen.Stored(ran.result, version), "stored tonight"\n', '        if stored is None and ran.wrote_result:  # the gate, reached tonight: the first result, stored once\n            version = records.put_locked(RESULT_KEY, ran.result, until,\n                                         {"note": note, "model-build-id": build_id, "commit": cfg.commit})\n            stored, result = frozen.Stored(ran.result, version), "stored tonight"\n        records.put_locked(note, body, until)\n'),
+    "recorder: result put unlocked": (RECORDER_HANDLER, '            version = records.put_locked(RESULT_KEY, ran.result, until,\n                                         {"note": note, "model-build-id": build_id, "commit": cfg.commit})\n', "            version = records.put_new(RESULT_KEY, ran.result)\n"),
+    "recorder: a raced result put swallowed": (RECORDER_HANDLER, '            version = records.put_locked(RESULT_KEY, ran.result, until,\n                                         {"note": note, "model-build-id": build_id, "commit": cfg.commit})\n', '            try:\n                version = records.put_locked(RESULT_KEY, ran.result, until,\n                                             {"note": note, "model-build-id": build_id, "commit": cfg.commit})\n            except Exception:\n                version = "unknown"\n'),
+    "recorder: a gate email with no result stored": (RECORDER_HANDLER, "            version = records.put_locked(RESULT_KEY, ran.result, until,\n", '            mailer(*notes.gate_email(ran.result, records.name, "not yet stored", note, build_id))\n            version = records.put_locked(RESULT_KEY, ran.result, until,\n'),
+    "recorder: an exit of 1 with no stored result taken": (RECORDER_HANDLER, "    if ran.exit_code == 1 and stored is None:", "    if False:"),
+    "recorder: a differing night failed": (RECORDER_HANDLER, "    return summary | _measured(seconds, started, runtime, work, disk.peak, own, code), untold\n", '    return summary | _measured(seconds, started, runtime, work, disk.peak, own, code), untold + ["a run that differs"] * (ran.exit_code == 1)\n'),
+    "recorder: an email every differing night": (RECORDER_HANDLER, "        if records.read_current(marker) is None:\n", "        if True:\n"),
+    "recorder: marker before the send": (RECORDER_HANDLER, "        try:\n            mailer(*message)\n", "        records.put_new(marker, notes.marker_body(now, note))\n        try:\n            mailer(*message)\n"),
+    "recorder: a failed send swallowed": (RECORDER_HANDLER, '            failed.append((name, f"{type(err).__name__}: {err}"))\n', "            pass\n"),
+    "recorder: subscription check removed": (RECORDER_HANDLER, "    if not count:\n", "    if False:\n"),
+    "recorder: subscriptions checked before the files are stored": (RECORDER_HANDLER, "    count = subscriptions()\n", "    count = subscriptions()\n    if not count:\n        raise NotTold(NO_SUBSCRIPTION)\n"),
+    "recorder: zero read as a count": (RECORDER_HANDLER, "    if not count:\n", "    if count is None:\n"),
+    "recorder: a count in the summary": (RECORDER_HANDLER, '            "subscriptions_confirmed": count}\n', '            "subscriptions_confirmed": count, "row_cancelled": json.loads(ran.progress)["row_cancelled"]}\n'),
+    "recorder: work folder not emptied first": (RECORDER_HANDLER, "    if work.exists():\n        shutil.rmtree(work)\n    work.mkdir(parents=True)\n", "    work.mkdir(parents=True, exist_ok=True)\n"),
+    "recorder: drill after the reads": (RECORDER_HANDLER, '    if mode == "drill":\n', '    if source.read_pointer(models) and frozen.read_stored(records) is None and mode == "drill":\n'),
+    "recorder: no start ping": (RECORDER_HANDLER, '    pinger(f"{url}/start" if url else "", "")\n', ""),
+    "recorder: no reason in the fail ping": (RECORDER_HANDLER, 'pinger(f"{url}/fail" if url else "", f"{type(err).__name__}: {err}")', 'pinger(f"{url}/fail" if url else "", "")'),
+    "recorder: summary not sent": (RECORDER_HANDLER, "        pinger(url, line)\n", '        pinger(url, "")\n'),
+    "recorder: extensions not checked": (RECORDER_HANDLER, "    if found:\n        raise ExtensionError", "    if False:\n        raise ExtensionError"),
+    "recorder: imports timeline.counting": (RECORDER_HANDLER, "import timeline.record\n", "import timeline.counting\nimport timeline.record\n"),
+    "recorder: reads COUNTING_START": (RECORDER_HANDLER, 'WORK_DIR = Path("/tmp/record")  #', 'STARTS = timeline.record.COUNTING_START\nWORK_DIR = Path("/tmp/record")  #'),
 }
 
 MUTATIONS = {name: (MODEL, old, new) for name, (old, new) in MODEL_MUTATIONS.items()} | COLLECTOR_MUTATIONS
