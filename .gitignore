@@ -14,3 +14,6 @@ site.old/
 # Project notes (CLAUDE.md, work queue, open issues): a private repo of their own inside .claude/
 /.claude/
 /CLAUDE.md
+
+# macOS folder metadata (a stray one blocked the deploy script's clean-tree check, 2026-12-10)
+.DS_Store
