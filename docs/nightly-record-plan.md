@@ -276,7 +276,7 @@ Implementer: integration (Opus). Design: section 4 (the keys, "The night's note"
     - `gate_email(result: bytes, bucket: str, version_id: str, note: str, build_id: str)`: `ValueError` when `gate_at` is not a string or a sign of `S1` to `S4` lacks a boolean `lift.passes`. Subject `"Will It Fly?: the record's gate is reached"`. Body:
 
       ```
-      The nightly record reached the gate of the sign test tonight. The gate: {gate_at}.
+      The nightly record has reached the gate of the sign test. The gate: {gate_at}.
 
       S1: passed. S2: did not pass. S3: did not pass. S4: passed.      (one sentence per sign, in order)
 
@@ -285,7 +285,7 @@ Implementer: integration (Opus). Design: section 4 (the keys, "The night's note"
 
       What waits for you: the result goes on "How this works", either way. {one of the two lines below}
 
-      Tonight's note: {note}. Model build {build_id}. docs/nightly-record.md, "The gate, and how the owner hears".
+      Sent by the night whose note is {note}, model build {build_id}; the result's own metadata names the night that stored it. docs/nightly-record.md, "The gate, and how the owner hears".
       ```
 
       With a sign that passed: `A sign that passed opens two follow-ons: its split on the site, then the re-test's start (docs/nightly-record.md, "The re-test: left to a named follow-on").` With none: `No sign passed, so there is no split to show and no re-test to start.`
@@ -772,7 +772,7 @@ Not agent tasks. Each step is on the owner's go, at the terminal, from the merge
    - `aws s3api list-object-versions --bucket <RecordBucketName> --prefix record-v1/result.json` shows nothing.
 
    The lock is proved by reading, never by trying to delete: the console sends the bypass.
-9. **Live.** `sh scripts/deploy_record.sh ENABLED`. The next morning: a start and a success on the check, and a second note.
+9. **Live.** `sh scripts/deploy_record.sh ENABLED`, then the drill again (step 7's invoke and a dry run to clear it), since this deploy retyped both addresses and the design runs the drill after every deploy (`docs/nightly-record.md:285`). The next morning: a start and a success on the check, and a second note.
 10. **The documents the deploy makes true** (main session, Sonnet, on the owner's go), as the design's "Changes to other documents" lists them. The sentences there in the owner's voice go to the owner for approval first ("Design and code", 12). `docs/operations.md` gets the deploy date and the section's status; `README.md` its line for the function; `docs/nightly-record.md` its status line.
 11. **After seven nights:** the seven summaries in a table under "Sizing" in `docs/nightly-record.md`, the rules for acting on the seconds and memory set, and the memory rule (2,400 MB proposed) set by the owner.
 
@@ -805,3 +805,10 @@ Departures from the plan, in the order they were made, each with its reason.
 6. **Task 5's build and checks (2026-12-16).** cfn-lint on the five templates printed nothing. `sam build` without Docker (SAM CLI 1.170.0, Python 3.13.18), rerun by the main session after the task's review: the function's folder 29 MB (`src/` with `boto3` 1.43.119 from `src/requirements.txt`, which pulled `botocore` 1.43.127, as the publisher's package does), the layer's 55 MB (`duckdb` 1.5.6, `tzdata` 2026.5); the built `recorder/` equals `RECORDER_SHA256` and the four built frozen files `FROZEN_SHA256`. Two checks beyond the task's list: no action in the role holds a wildcard (`s3:Put*` would grant bucket changes the listed names miss), and `ModelBucketName`'s pattern is pinned. 28 entries, each failing the test the task names (the task's reviewer applied each to a copy). **Logs:** SAM's default `AWSLambdaBasicExecutionRole` (logs written on `*`, not only the function's own group, against the design's row "its own log group"), as for the two live functions; kept as for q23 (`docs/nightly-site-plan.md`, Deviations 1, "Logs"), for the owner to confirm for this stack before the first deploy.
 7. **Task 6's deploy script (2026-12-16).** The test copies carry an annotated tag, as the real `record-v1` is; the publish script's `output()` helper is written inline for the one model-bucket read; two cases kept from the publish tests beyond the task's list (an empty argument, the site's bucket as the model bucket's name); one renamed entry's old text adapted, since the tag guard's call now sits between the clean-tree check and the identity check; "the tag checked only after the identity check" moves the call rather than deleting it. When the tag is missing, git's own "fatal: bad revision" line prints above the script's reason. `record-v1` is on GitHub (`git ls-remote`, 2026-12-16), so a plain clone carries it. 48 tests, under `sh` and `dash`; 32 entries, about 205 s a run.
 8. **Task 7's proof script (2026-12-16).** The task's test for a placed stored result could pass with a result never placed (a stored result equal to the text gives 0 either way), so the test also reads the placed file and adds a stored result that differs from the run (both sides answer 1). Five tests beyond the task's list: both differences named together, every differing fingerprint named, a file that is not a dry run refused, a table that does not match its manifest refused, an empty or relative work folder used.
+9. **The final fix wave, after the whole-branch review (2026-12-16; Fable reviewer, Opus fixer).**
+   - **A subscription count the night cannot read** (an SNS fault, a missing or malformed `SubscriptionsConfirmed`) stopped the night before the reads, so nothing was stored, against the design's step 10 and call 9. A night now takes the count as zero: it sends nothing, writes no marker, stores its files, and fails with `NotTold`, its reason naming the error's type and message, never its chain. The summary's `subscriptions_confirmed` stays a whole number, 0, and its `email` reads "not sent: the subscription count could not be read". A dry run still fails where it reads the count, before anything else: it is the deploy's first run in AWS, and a zero would hide a fault of the deploy. Two entries, one for each new test.
+   - **The gate email no longer says "tonight"**, since after a failed send a later night sends it again: its first line says the record "has reached the gate", and its last names the sending night's note and points to the result's metadata for the night that stored it (Task 2's interface above shows the new words).
+   - **Tests tie the gate email's parser** to a text the frozen `timeline.record` writes from real `rates` answers (called unchanged), and `notes.ARCHIVE_FIELDS` and the test helpers' archive facts to `nightly.archive.Listing.summary()`.
+   - The proof script's docstring says the function's role may write `dry-run/` but not read it; the record template's top-level keys are pinned (no `Globals`); the deploy tests assert the tag guard's own reason and compare the tag with `HEAD`.
+   - The design's own text (step 10, section 6, its test table) is left as approved; this entry records where the build goes further.
+   - Checklist step 9 gains the drill after the `ENABLED` deploy (the review's finding; the design's `:285`).
