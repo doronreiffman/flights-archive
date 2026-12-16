@@ -1,6 +1,6 @@
 # Publishing the history timeline (q15)
 
-Grade: portfolio project. Careful where it faces the public (wording, permissions, what the bucket exposes); quick everywhere else: uploads by hand, no custom domain, no automation.
+Grade: portfolio project. Careful where it faces the public (wording, permissions, what the bucket exposes); quick everywhere else: no custom domain, and uploads by hand as the fallback, since the site now publishes itself every night ([nightly-site.md](nightly-site.md)).
 
 Goal: one HTTPS link to the history site that I can send, for a few cents a month, without touching the collector's stack.
 
@@ -8,7 +8,7 @@ Goal: one HTTPS link to the history site that I can send, for a few cents a mont
 
 - **Public is copyable.** Taking our copy down takes minutes; copies others make (archive.org, scrapers) can outlive it. The terms reading (`docs/terms.md`) is what makes this acceptable.
 - **`noindex` stays on every page** (`docs/site-redesign.md`, "Pages"), so search engines will not list the site; people arrive by the link I share. Dropping it is a one-line change, my call.
-- **The site is a snapshot.** It shows the data as of the last upload. The model is built every night (q2, live since 2026-11-22), but the site is not yet rebuilt from it (q23). Every page says when it was last updated ("Updated 3 hours ago", or its date and time without scripts).
+- **The site is a snapshot.** It shows the data as of the last publish. The model is built every night (q2, live since 2026-11-22), and since q23 (live 2026-12-10) the site is rebuilt from it and published every night ([nightly-site.md](nightly-site.md)); a hand upload lasts until the next night's publish. Every page says when it was last updated ("Updated 3 hours ago", or its date and time without scripts).
 - **The address is a random `dxxxx.cloudfront.net` name.** A custom domain is a later, separate decision with its own cost.
 - **Pay-as-you-go has no spending cap.** The account's existing "My Monthly Cost Budget" ($5, emails at 85% and 100% of actual, 100% of forecast) is the guard.
 - **My name goes on the site.** Every page's footer carries a built-by line and a link to the code; the line held a placeholder until I wrote it (`BUILT_BY`, `src/timeline/words.py`); the upload check still refuses a site that contains the placeholder.
@@ -40,7 +40,7 @@ Resources:
   6. a CloudFront invalidation of the literal `'/*'`.
 - **The terms date** (`docs/terms.md`, clause 2) is not a script flag: anyone could copy it from our own doc. I read the date on the live page before each upload; my go means it still reads 30/08/2025, and I name the date only when it has changed, which stops the upload until the terms are read again.
 - **The sentences on "How this works" that rest on the data** (my decision at the q27 hand check, 2026-11-17, changed 2026-12-10): the first is reworded to rest on no data, and each of the other four now has a check in the build that stops it when the sentence no longer holds ([nightly-site.md](nightly-site.md), "The sentence checks"). Nothing is re-read by hand before an upload.
-- **Takedown**: `aws s3 rm s3://<site bucket>/ --recursive`, then invalidate `'/*'`; minutes, and the stack can go later.
+- **Takedown**: switch the nightly schedule off first (`sh scripts/deploy_publish.sh DISABLED`), or the next 02:00 UTC run puts the whole site back; then `aws s3 rm s3://<site bucket>/ --recursive`, then invalidate `'/*'`; minutes, and the stack can go later.
 
 ### Tests and mutation checks
 
@@ -52,9 +52,11 @@ Resources:
 
 ### Deploy, then publish (each only when I approve it)
 
+The site is published every night by the function in [nightly-site.md](nightly-site.md). The steps below are the hand upload, kept as the fallback; what it uploads lasts until the next night's publish.
+
 1. Identity check, then `aws cloudformation deploy --template-file site-template.yaml --stack-name flights-archive-site --profile flights-sam --region il-central-1`.
 2. `scripts/sync.sh`, model build, timeline build.
-3. I read the terms page's update date and give the go (a changed date stops it); `sh scripts/publish.sh`.
+3. `sh scripts/publish.sh`. The build's own checks hold the "How this works" sentences, and I read the terms date monthly, so my go no longer carries either.
 4. I open the link and check a day page, a flight and the search.
 
 ## Cost (monthly)
@@ -62,7 +64,7 @@ Resources:
 - S3 storage at $0.025 per GB-month (AWS price list, il-central-1, published 2026-10-15): well under a cent for the 3.9 MB site of 2026-10-30, about $0.03 near 1 GB.
 - S3 requests: every build rewrites every file, so each upload PUTs all of them (961 on 2026-10-30, more as new flight numbers and days appear; since q27 the four font files and their licence among them, five PUTs more) plus a few LISTs, at $0.0055 per 1,000 (AWS Price List API, il-central-1, read 2026-10-29; `docs/receipts.md`, "Cost (monthly)"): about half a cent an upload. CloudFront caches the GETs.
 - CloudFront: inside the always-free 1 TB and 10 million requests a month; invalidations: the first 1,000 paths a month are free, and `/*` counts as one path (https://aws.amazon.com/cloudfront/pricing/pay-as-you-go, https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/PayingForInvalidation.html).
-- Total: under $0.05 a month at up to about nine uploads a month; uploading every day would come to about $0.16. Guard: the account's "My Monthly Cost Budget", $5, emails at 85% and 100% of actual and 100% of forecast (`aws budgets describe-budgets` and `describe-notifications-for-budget`, read 2026-10-29).
+- Total: under $0.05 a month at up to about nine uploads a month; uploading every day would come to about $0.16. Since q23 the nightly publish is the regular upload; its own cost, about $0.37 a month at list price, is estimated in [nightly-site.md](nightly-site.md), "Cost". Guard: the account's "My Monthly Cost Budget", $5, emails at 85% and 100% of actual and 100% of forecast (`aws budgets describe-budgets` and `describe-notifications-for-budget`, read 2026-10-29).
 
 ## Unverified until the deploy
 
@@ -74,7 +76,7 @@ Resources:
 - CloudFront's flat-rate Free plan: no overage charges, but a console opt-in and an eligibility check; revisit if traffic ever costs money.
 - S3 static website hosting: needs a public bucket and serves HTTP only.
 - Adding the site to `template.yaml`: one deploy would touch both the archive and the site.
-- Publishing automatically after each build: left to q23, which builds on the nightly model build (live since 2026-11-22).
+- Publishing automatically after each build: left to q23, which builds on the nightly model build (live since 2026-11-22); built and live since 2026-12-10 ([nightly-site.md](nightly-site.md)).
 - A build-time banned-phrase stop beside the upload check: one check, where publication happens, is what the terms record promises.
 - A `--terms-date` flag: it proves nothing a reader of `docs/terms.md` could not type.
 

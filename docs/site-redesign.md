@@ -403,7 +403,7 @@ For q27:
 The questions this section held, from 2026-10-30 and from the q27 update, are settled (`docs/flight-lookup.md`, D13). What is left is mine to do:
 
 - Done at the hand check during the build, 2026-11-17 (the plan's "Deviations", Task 15): I looked at the built pages at phone width and on a desktop, light and dark, and approved the list of spoken names and the text of "How this works", sections 2 to 10.
-- Freshness: the scheduled rebuild comes next after q27 (q5, then q2 and q23). Until then every page says how old it is.
+- Freshness: done by q23, live 2026-12-10: the site is rebuilt and published every night from the nightly model ([nightly-site.md](nightly-site.md)). Every page still says how old it is.
 - The link-preview image (q17) waits for the new look, and `noindex` stays until the launch decision.
 - The five outsider sessions (q13), on the script I approved on 2026-11-17 (`docs/flight-lookup.md`, "Five outsiders").
 

@@ -146,7 +146,7 @@ It reads `latest.json` and the five tables from the model bucket, refuses tables
 
 ## Nightly site publish
 
-Status: built, not yet deployed. Design, sizes and the reasons: [nightly-site.md](nightly-site.md); how it was built, and where the build departed from the plan: [nightly-site-plan.md](nightly-site-plan.md), "Deviations". Once a night (02:00 UTC, after the model's function has ended) a function in a stack of its own, `flights-archive-publish` (`publish-stack/template.yaml`), does this:
+Status: deployed 2026-12-10; the schedule on since 22:25 UTC that day, and the first scheduled night 2026-12-11 (the first deploy, dry run and proof: [nightly-site.md](nightly-site.md), "The first deploy, dry run and proof (2026-12-10)"). Design, sizes and the reasons: [nightly-site.md](nightly-site.md); how it was built, and where the build departed from the plan: [nightly-site-plan.md](nightly-site-plan.md), "Deviations". Once a night (02:00 UTC, after the model's function has ended) a function in a stack of its own, `flights-archive-publish` (`publish-stack/template.yaml`), does this:
 
 1. Pings healthchecks.io's `/start`, empties its work folder under `/tmp`, reads `latest.json` from the model bucket once and reads its own `state/published.json`. It stops if the model was built by other model code or another DuckDB than its own package holds.
 2. If the pointer names the build already published, by the same site code, it uploads nothing: it checks the published board's age and reports "unchanged".
@@ -161,7 +161,7 @@ The function reads the model bucket (`latest.json` and `models/*`) and writes th
 
 **The order of deploys.** A change to `src/model/` or to DuckDB is deployed to the model's stack first (`sh scripts/deploy_nightly.sh ENABLED`), then to this one, the same day. The function refuses a model built by other model code. If the second deploy is forgotten, the night fails, the check emails, and the site stays as the night before left it.
 
-The first deploy leaves the schedule off. The owner's checklist, in [nightly-site-plan.md](nightly-site-plan.md), "Deploy and prove: the owner's checklist", then runs the dry run, the proof and the drill (below), a first publish by hand with the owner watching, and only then `sh scripts/deploy_publish.sh ENABLED`. Between the merge and that first publish, do not upload a new build with `scripts/publish.sh`: its "How it's built" sentence says a program uploads the pages every night, and that is not yet true.
+The first deploy left the schedule off (2026-12-10). The owner's checklist, in [nightly-site-plan.md](nightly-site-plan.md), "Deploy and prove: the owner's checklist", then ran the dry run, the proof and the drill (below), a first publish by hand with the owner watching, and only then `sh scripts/deploy_publish.sh ENABLED`.
 
 **A run by hand.** `{}` as the payload is a real publish, as the schedule's event is. The function name and `StateBucketName` are the stack's outputs. Write the output file outside the checkout (here `/tmp/publish-out.json`), so that the deploy script's clean-tree check has nothing to refuse:
 
@@ -219,7 +219,7 @@ PYTHONPATH=src .venv/bin/python -m timeline.build --model data/model --out site
 .venv/bin/python -m http.server -d site 8000   # then open http://localhost:8000
 ```
 
-Publishing (live since 2026-10-30): a separate stack, `site-template.yaml`, serves the site from a private S3 bucket through CloudFront, and `sh scripts/publish.sh` uploads a build after checking the AWS identity, the build marker, the banned phrases and words, the built-by placeholder (which stops any upload while it is still there), the source, unofficial and estimates lines on every page, and a "Worked out from" line on every flight page that gives a chance. Both write to AWS, so each runs only when I approve it; design, takedown and cost in [publishing.md](publishing.md).
+Publishing (live since 2026-10-30; since 2026-12-10 a function publishes every night, see "Nightly site publish" above, and the hand upload below is the fallback, which lasts until the next night): a separate stack, `site-template.yaml`, serves the site from a private S3 bucket through CloudFront, and `sh scripts/publish.sh` uploads a build after checking the AWS identity, the build marker, the banned phrases and words, the built-by placeholder (which stops any upload while it is still there), the source, unofficial and estimates lines on every page, and a "Worked out from" line on every flight page that gives a chance. Both write to AWS, so each runs only when I approve it; design, takedown and cost in [publishing.md](publishing.md).
 
 ## Cost
 
