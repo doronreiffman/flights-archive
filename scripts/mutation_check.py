@@ -157,6 +157,11 @@ DEPLOY_PUBLISH = ("scripts/deploy_publish.sh", ["tests/test_deploy_publish.py"])
 # same model, by key, size, SHA-256 and content type, with both code fingerprints checked first (docs/nightly-site.md,
 # "Deploy and prove").
 PUBLISH_CHECK = ("scripts/publish_check.py", ["tests/test_publish_check.py"])
+# The nightly record's bucket (src/recorder/bucket.py): the versions at exactly one key, every page of them, delete
+# markers included; the locked put with its condition and the archive's lock; and the in-memory bucket the night's tests
+# run on, which refuses a put over a current version, writes over a delete marker and reads nothing through one
+# (docs/nightly-record.md, section 4).
+RECORDER_BUCKET = ("src/recorder/bucket.py", ["tests/test_recorder_bucket.py"])
 
 # name -> (file, text as it stands, the broken replacement) ; model entries use MODEL below
 MODEL_MUTATIONS = {
@@ -1225,6 +1230,15 @@ COLLECTOR_MUTATIONS = {
     "publish check: model code not compared": (PUBLISH_CHECK, '    if own != doc["model_fingerprint"]:\n', "    if False:\n"),
     "publish check: exit 0 on a difference": (PUBLISH_CHECK, "    return 1 if lines else 0\n", "    return 0\n"),
     "publish check: the oldest dry run read": (PUBLISH_CHECK, "    key = max(item.key for item in items)\n", "    key = min(item.key for item in items)\n"),
+    "recorder: versions of another key counted": (RECORDER_BUCKET, ' if entry["Key"] == key]', "]"),
+    "recorder: version listing stops after the first page": (RECORDER_BUCKET, '            if not page.get("IsTruncated"):\n', "            if True:\n"),
+    "recorder: delete markers not listed": (RECORDER_BUCKET, '            markers += _ids_at(key, page.get("DeleteMarkers", []))\n', ""),
+    "recorder: locked put without its condition": (RECORDER_BUCKET, 'IfNoneMatch="*", ObjectLockMode=LOCK_MODE,', "ObjectLockMode=LOCK_MODE,"),
+    "recorder: locked put without its lock": (RECORDER_BUCKET, 'IfNoneMatch="*", ObjectLockMode=LOCK_MODE,', 'IfNoneMatch="*",'),
+    "recorder: a lock of 365 days": (RECORDER_BUCKET, "LOCK_DAYS = 3650\n", "LOCK_DAYS = 365\n"),
+    "recorder: memory put over a current version": (RECORDER_BUCKET, "        if self._current(key) is not None:\n", "        if False:\n"),
+    "recorder: memory put refused over a delete marker": (RECORDER_BUCKET, "        if self._current(key) is not None:\n", "        if self.history.get(key):\n"),
+    "recorder: memory read through a delete marker": (RECORDER_BUCKET, '        self._call("read_current", key)\n        current = self._current(key)\n', '        self._call("read_current", key)\n        current = next((v for v in reversed(self.history.get(key, [])) if v.body is not None), None)\n'),
 }
 
 MUTATIONS = {name: (MODEL, old, new) for name, (old, new) in MODEL_MUTATIONS.items()} | COLLECTOR_MUTATIONS
