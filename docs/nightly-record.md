@@ -2,7 +2,7 @@
 
 Grade: production-lean, as the two nightly functions were built ([nightly-model.md](nightly-model.md), [nightly-site.md](nightly-site.md)): tested code, a mutation check (the code is broken on purpose and a test must fail), a fresh review before anything ships. Cheap, boring infrastructure: one function, one schedule, one small private bucket, one email topic. The grade is assumed. It is mine to change.
 
-Status: approved by me on 2026-12-16, with every designer's call as written; not yet built. Designed 2026-12-16. The design and its measurements are an agent's (Fable 5.2). I skipped the question round, so every open point is a designer's call, listed at the end. Nothing here ran in AWS. It was revised the same day after a fact check and a builder check of the first draft; what changed is marked in the list of designer's calls. File and line references are to commit 55a4616.
+Status: approved by me on 2026-12-16, with every designer's call as written; built to [nightly-record-plan.md](nightly-record-plan.md); not deployed. Where the build goes further than this design (the function's logs permission, and a subscription count the night cannot read) is in that plan's Deviations 6 and 9. Designed 2026-12-16. The design and its measurements are an agent's (Fable 5.2). I skipped the question round, so every open point is a designer's call, listed at the end. Nothing here ran in AWS. It was revised the same day after a fact check and a builder check of the first draft; what changed is marked in the list of designer's calls. File and line references are to commit 55a4616.
 
 Data: Israel Airports Authority, published on data.gov.il (dataset `flydata`). The counts here are of archived boards, not official figures.
 

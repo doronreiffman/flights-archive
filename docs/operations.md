@@ -89,8 +89,8 @@ From the repo root:
 ```bash
 python3.13 -m venv .venv && source .venv/bin/activate
 pip install -r requirements-dev.txt
-pytest --cov=collector --cov=model --cov=nightly --cov=timeline --cov=publisher
-cfn-lint --regions il-central-1 -- template.yaml site-template.yaml model-stack/template.yaml publish-stack/template.yaml
+pytest --cov=collector --cov=model --cov=nightly --cov=timeline --cov=publisher --cov=recorder
+cfn-lint --regions il-central-1 -- template.yaml site-template.yaml model-stack/template.yaml publish-stack/template.yaml record-stack/template.yaml
 python scripts/mutation_check.py
 ```
 
@@ -159,7 +159,7 @@ The function reads the model bucket (`latest.json` and `models/*`) and writes th
 
 **Deploying** (on the owner's go, from a clean committed tree). Run `sh scripts/deploy_publish.sh DISABLED` (or `ENABLED`) in a terminal window: the script needs a real terminal to turn echo off and to ask for confirmation. The state is always given, and no argument is refused. It refuses a tree with changes no commit holds, before any AWS call and again before the build, checks that the `flights-sam` profile is the project's user, and reads the model's and the site's bucket names from those stacks' outputs, refusing a name outside their own prefix. It asks for two addresses: this check's own healthchecks.io ping address (echo off, never printed; the collector's and the model's checks have addresses of the same form, and neither is this one) and the address the emails go to. It passes the commit, `git rev-parse HEAD`, to the stack for the dated notes, builds in `publish-stack/` and runs `sam deploy` with `--confirm-changeset`: review the change set, which on the first deploy must hold only new resources in `flights-archive-publish`, and confirm. Afterwards the other three stacks show no change. On the first deploy, AWS sends one email to confirm the subscription.
 
-**The order of deploys.** A change to `src/model/` or to DuckDB is deployed to the model's stack first (`sh scripts/deploy_nightly.sh ENABLED`), then to this one, the same day. The function refuses a model built by other model code. If the second deploy is forgotten, the night fails, the check emails, and the site stays as the night before left it.
+**The order of deploys.** A change to `src/model/` or to DuckDB is deployed to the model's stack first (`sh scripts/deploy_nightly.sh ENABLED`), then to this one, the same day. The function refuses a model built by other model code. If the second deploy is forgotten, the night fails, the check emails, and the site stays as the night before left it. A change to `src/model/` or to DuckDB also reaches the nightly record's stack, last, the same day (`sh scripts/deploy_record.sh ENABLED`): its function too refuses a model built by other model code, so if that third deploy is forgotten, the night fails and its check emails.
 
 The first deploy left the schedule off (2026-12-10). The owner's checklist, in [nightly-site-plan.md](nightly-site-plan.md), "Deploy and prove: the owner's checklist", then ran the dry run, the proof and the drill (below), a first publish by hand with the owner watching, and only then `sh scripts/deploy_publish.sh ENABLED`.
 
@@ -209,6 +209,118 @@ It reads the newest dry run's file, and refuses to compare unless this checkout'
 **Takedown.** Switch the schedule off first: `sh scripts/deploy_publish.sh DISABLED` (it asks for both addresses at its prompts, as any deploy does). Then empty the site bucket and invalidate `/*`, the two commands in [publishing.md](publishing.md). In the other order the next 02:00 UTC run puts the whole site back. The dated notes stay in the state bucket.
 
 **Cost**: see [nightly-site.md](nightly-site.md), "Cost".
+
+## Nightly record
+
+Status: built, not yet deployed. Design and reasons: [nightly-record.md](nightly-record.md); how it was built, and where the build departed from the plan and from the design: [nightly-record-plan.md](nightly-record-plan.md), "Deviations". Once a night (02:20 UTC, after the model's and the publisher's functions have ended) a fourth Lambda function, in a stack of its own, `flights-archive-record` (`record-stack/template.yaml`), runs the frozen statistical test on the newest model and keeps what it said in a private bucket of its own. It does this:
+
+1. Pings healthchecks.io's `/start`, empties its work folder under `/tmp`, checks that DuckDB has nothing installed beyond its built-in extensions, and asks the email topic how many confirmed subscriptions it has.
+2. Reads `latest.json` from the model bucket once, stops if the model was built by other model code than its own package holds, and downloads the three tables the pointer names, each checked by size and SHA-256.
+3. Reads the stored first result, if there is one, only when its key holds exactly one version and no delete marker and the object read is that version; anything else stops the night before the frozen code runs. It copies the result into the work folder, where the frozen code looks for it, and calls `timeline.record.main` unchanged. Whether a run "differs" is the frozen code's exit code (1), never this function's judgement.
+4. Writes the night's note once, locked for 3,650 days in governance mode (the archive's own mode and length). If no result was stored and the frozen code wrote one tonight, it then stores that result, once, locked, after the note.
+5. Emails the owner what waits: the gate, and a later run that differs, each marked as told only after AWS accepted the email. It fails the night, with its files already stored, if the topic has no confirmed subscription, if the subscription count cannot be read (the build treats an unreadable count as zero, so the files are stored first; the design stopped the night before the reads, [nightly-record-plan.md](nightly-record-plan.md), Deviations 9), or if an email that was due could not be sent.
+6. Logs one summary line and sends it as the success ping. Any error is logged, sent to `/fail` with its reason (the error's type and message, never its chain) and raised.
+
+The function never calls data.gov.il and never reads the archive bucket, the site bucket or CloudFront. The stack imports nothing and exports nothing, so a change to it puts no change set on the other four. The settings: 3,008 MB on arm64, the default 512 MB of `/tmp`, a 900 s timeout, one run at a time, no retries (`record-stack/template.yaml`).
+
+**What the function may do** (the role in `record-stack/template.yaml`): read `latest.json` and `models/*` in the model bucket; put, with a lock, under `record-v1/` and read the current `record-v1/result.json`; read and put under `state/`; put under `dry-run/` (never read there; the proof script reads dry runs under the owner's own login); list the record bucket and its versions; publish to its topic and read the topic's attributes. It has no permission to delete an object or a version, to bypass retention, or to change the bucket. Logs: the build uses SAM's default basic execution role, which may write to any log group, as the model's and the publisher's functions have; the design's row said "its own log group" ([nightly-record-plan.md](nightly-record-plan.md), "Design and code" 5 and Deviations 6). The function's own group is `/flights-archive-record/record`, kept 30 days.
+
+**Deploying** (on the owner's go). Run `sh scripts/deploy_record.sh DISABLED` (or `ENABLED`) in a terminal window: the script needs a real terminal to turn echo off and to ask for confirmation. The state is always given, and no argument is refused, so a redeploy never switches a live schedule off unasked. Before any AWS call, and again just before the build, it refuses:
+
+- a tree with changes no commit holds (a changed, staged or new file; what git ignores does not count);
+- a checkout whose four frozen timeline files (`src/timeline/load.py`, `counting.py`, `rates.py` and `record.py`) differ from tag `record-v1`, or a tag it cannot read. It has no override: a change to one of those files is a new version of the record or housekeeping, which the owner rules on ([flight-lookup.md](flight-lookup.md), "The record", condition 2). The guard covers only those four files.
+
+It then checks that the `flights-sam` profile is the project's user, reads the model bucket's name from the model stack's outputs (refusing a name outside the model bucket's own prefix), and asks for two addresses at its prompts: this check's own healthchecks.io ping address (echo off, never printed; the collector's, the model's and the publisher's checks have addresses of the same form, and none of them is this one) and the address the emails go to. It passes the commit, `git rev-parse HEAD`, to the stack for the notes, builds in `record-stack/`, and runs `sam deploy` with `--confirm-changeset`: review the change set, which on the first deploy must hold only new resources in `flights-archive-record`, and confirm. Afterwards the other four stacks show no change. AWS sends one email to confirm the subscription, and the subscription receives nothing until it is confirmed.
+
+The healthchecks.io check is created before the first deploy. The first deploy leaves the schedule off; the owner's checklist, in [nightly-record-plan.md](nightly-record-plan.md), "Deploy and prove: the owner's checklist", then runs the dry run, the proof, the drill, a first real night by hand with the owner watching, and only then `sh scripts/deploy_record.sh ENABLED`.
+
+**The order of deploys** is in "The order of deploys", above: a change to `src/model/` or to DuckDB reaches this stack last.
+
+**A run by hand.** `{}` as the payload is a real night, as the schedule's event is, and near the gate it can store the first result, once and for good: it is not a test. The function name, `RecordBucketName` and the topic are the stack's outputs (`RecordFunctionName`, `RecordBucketName`, `RecordTopicArn`). Write the output file outside the checkout (here `/tmp/record-out.json`), so that the deploy script's clean-tree check has nothing to refuse:
+
+```bash
+aws lambda invoke --function-name <RecordFunctionName> --invocation-type Event --payload '{}' \
+  --cli-binary-format raw-in-base64-out /tmp/record-out.json --profile flights-sam --region il-central-1
+```
+
+The summary is the success ping's body in healthchecks.io, and in the log group `/flights-archive-record/record`.
+
+**The dry run** is the same command with `--payload '{"dry_run": true}'`. It does a night's steps 1 to 3 above, then writes the night's note as a file of its own, `dry-run/<UTC time>.json`, and nothing else: no note, no result, no marker, no email. It does not fail on a topic with no confirmed subscription; a count it cannot read still fails it, before anything is read, so that a fault of the deploy shows. It is also the first measurement in a Lambda: seconds by step, memory, disk, and `tzpath`.
+
+**The proof script** compares that dry run with a run on the Mac of the same frozen code on the same model, from this checkout. The script reads both buckets as profile `flights-sam`, which must be the project's user.
+
+```bash
+PYTHONPATH=src .venv/bin/python scripts/record_check.py --record-bucket <RecordBucketName> \
+  --model-bucket <ModelBucketName> --work <a new folder>
+```
+
+It reads the newest dry run's file, and refuses to compare unless this checkout's recorder package, four frozen timeline files and model code are the ones the function ran, naming each that differs and the commit to check out. It reads the manifest of the model build the dry run read (not `latest.json`, which may have moved) and downloads the three tables, each checked against the manifest. When the dry run found a stored result, it reads `record-v1/result.json` again and refuses unless its SHA-256 is the one the dry run found, then places it as the function did. It compares the frozen code's text, byte for byte, and its exit code. It prints `identical: the record's text, byte for byte, and its exit code` and exits 0 when nothing differs; 1 on a difference or an unexpected error; 2 when it refuses to compare. It never prints the text: both streams of the frozen call go to `record.log` in the work folder, which holds the record's own count, so that file is never published or committed. Nothing is written to either bucket. `--work` must be a new or empty folder.
+
+**The drill** fails on purpose before anything is read, to prove the alert, and sends one test email through the topic: the same command with `--payload '{"drill": true}'`. This function's own check, not the collector's, the model's or the publisher's, should show a failure whose reason says the alert drill of the nightly record and that the test email was sent, and the test email should arrive. A dry run clears the failure. Run the drill after every deploy of this stack, the `ENABLED` one included: the email is the only sign that the address still receives, and it can lapse unseen.
+
+**The summary line** is one JSON line with:
+
+- `action` (`recorded`, `differs` or `dry_run`), `model_build_id` and `exit_code` (the frozen code's: 0, or 1 when the run differs from the stored result);
+- `gate`: `not reached`, or the gate's time as the frozen code wrote it. After a run that differs it still says the stored result's gate;
+- `result` (`none`, `stored tonight` or `stored`), `note` (the night's note key, empty on a dry run) and `dry_run` (a dry run's file key, empty otherwise);
+- `email` (`none`, `sent: <names>`, `failed: <name>: <reason>`, `not sent: no confirmed subscription` or `not sent: the subscription count could not be read`) and `subscriptions_confirmed` (the topic's confirmed email subscriptions, a whole number; 0 when the count could not be read);
+- `seconds` by step (`read`, `record`, `store` and `total`; a dry run has no `store`) and `seconds_left`;
+- `memory_mb` (the peak and the function's configured memory) and `tmp_mb` (the peak and the disk's total size, as read);
+- `model_fingerprint`, `recorder_sha256` (this package's), `frozen_sha256` (each of the four frozen timeline files'), `commit`, `duckdb`, `python`, `tzdata` (the package's version, or null) and `tzpath` (where the zone data was read from; `[]` means the layer's `tzdata` package).
+
+**The summary carries no count of the record.** It goes to healthchecks.io, which sits outside AWS, so it says only where the gate stands. The emails follow the same rule. The record's counts are in the night's note and in the function's log, both inside the account.
+
+**Where the notes and the result are.** In the record bucket, `RecordBucketName` in the stack's outputs. It has versioning and Object Lock on, is kept when the stack is deleted or the bucket replaced, and nothing expires in it.
+
+- `record-v1/nights/<UTC time>.json`: one note a night, written once and locked. It holds the frozen code's text exactly as written, with its SHA-256 and exit code, and what the text was computed from: the model (build id, fingerprint, each table's SHA-256 and the archive's listing facts) and the code (the commit, the fingerprints, the DuckDB, Python and tzdata versions), and the stored result as the night found it. The text holds the record's counts: read a note at the terminal and keep what it says out of anything public.
+- `record-v1/result.json`: the first result, once, locked, the frozen code's file byte for byte; its metadata names the note, the model build and the commit.
+- `state/told-gate.json` and `state/told-differs-<12 hex>.json`: markers that an email was accepted. Not locked; the role cannot delete them. A lost marker means one repeated email.
+- `dry-run/<UTC time>.json`: a dry run's file. Not locked.
+
+The read-only commands, all with `--profile flights-sam --region il-central-1`:
+
+```bash
+# the notes: the newest is the last line, since the keys are UTC times
+aws s3 ls s3://<RecordBucketName>/record-v1/nights/ --profile flights-sam --region il-central-1
+# read one
+aws s3 cp s3://<RecordBucketName>/record-v1/nights/<key> - --profile flights-sam --region il-central-1
+# its retention: GOVERNANCE, and a date 3,650 days on
+aws s3api get-object-retention --bucket <RecordBucketName> --key record-v1/nights/<key> \
+  --profile flights-sam --region il-central-1
+# its versions: one
+aws s3api list-object-versions --bucket <RecordBucketName> --prefix record-v1/nights/<key> \
+  --profile flights-sam --region il-central-1
+# the first result's versions: none before the gate, one after
+aws s3api list-object-versions --bucket <RecordBucketName> --prefix record-v1/result.json \
+  --profile flights-sam --region il-central-1
+```
+
+The lock is proved by reading, never by trying to delete.
+
+**Nothing in this bucket is deleted in the console.** The console sends the governance bypass by default, so a delete there would succeed, and a plain upload or a plain delete puts a new version or a delete marker on top of a locked one. The function checks for exactly that each night (the one-version check above) and the night then fails, but it cannot undo it.
+
+**When a night fails on the stored result.** The check shows a failure that begins `StoredResultError`: the key `record-v1/result.json` holds two versions, or a delete marker. Only a hand can cause it: a plain upload to that key, or a plain delete, in the console or the CLI ([nightly-record.md](nightly-record.md), section 4, "What the lock does not do"). The night then stays red every night until the stray version or marker is gone. The remedy is the owner's own act, at the terminal, and a write to the record bucket:
+
+1. Read the key's versions: `aws s3api list-object-versions --bucket <RecordBucketName> --prefix record-v1/result.json --profile flights-sam --region il-central-1`. The function's own version is the oldest and is locked: `aws s3api get-object-retention ... --version-id <id>` shows `GOVERNANCE` and its date.
+2. Remove only the stray one, by its own version id, from the CLI: `aws s3api delete-object --bucket <RecordBucketName> --key record-v1/result.json --version-id <the stray id> --profile flights-sam --region il-central-1`. S3 deletes the named version permanently when a version id is given (botocore's S3 model, `DeleteObject`, read 2026-12-16). A hand upload carries no lock, since the bucket has no default retention (`record-stack/template.yaml`, the comment on `RecordBucket`); a delete marker is removed the same way, by its version id.
+3. Never in the console, and never with `--bypass-governance-retention`.
+
+**A deleted stack starts an empty bucket.** The bucket is kept when the stack is deleted or the bucket replaced (`DeletionPolicy: Retain` and `UpdateReplacePolicy: Retain`), so its notes and result survive. But a stack created again gets a new, empty bucket, and after the gate the function would store a second "first" result there with every check green. So the stack is switched off with `DISABLED`, never deleted. If it is ever deleted, the old bucket's name goes into the record before a new stack runs.
+
+**The alert** is one healthchecks.io check of its own, period 1 day, grace 1 hour, created before the first deploy, its address kept out of the repository. It gets a start ping and then a success or a failure; a killed night sends no success and is marked down after the grace. A night that never ran (schedule off, function broken, account trouble) leaves the check without a ping for a day and an hour, and an email goes out. The check sits outside AWS: if healthchecks.io is down, no alert goes out. A ping that cannot be sent is logged and never fails the night.
+
+**The emails** go through an SNS topic in this stack, to the address given at the deploy prompt. There are two, each sent only when something waits:
+
+- **The gate**, on the first night the frozen code writes a `result.json`, or on any later night that finds a stored result and no `state/told-gate.json`, so a night that failed before sending is made up. It gives the gate's time, whether each of the four signs passed, the key and version id of the stored result and the command that reads it, and what waits. It gives no count and no lift.
+- **A later run that differs**, once for each differing text (the marker's name carries the first 12 hex characters of the text's SHA-256). The stored result stands. The email names the night's note, where both texts can be read, and asks for the cause to be found and written beside the result. A run that differs is a good night, not a failed one: the summary says `differs`, and the email carries the news.
+
+A marker is written only after AWS accepted the email. A failed send is logged, and fails the night once its files are stored; the next night tries again. The drill also sends one test email. The check reports the failures, which is how the owner hears of a night that could not tell them.
+
+**The memory rule** is proposed, and the owner's to set: act when memory passes 2,400 MB on the function's own figure, `memory_mb.peak`, as for the model's function (see above; AWS's `REPORT` line counts more). The rules for acting on the seconds are set after the first seven nights ([nightly-record.md](nightly-record.md), "Sizing").
+
+**Switching it off.** `sh scripts/deploy_record.sh DISABLED` (it asks for both addresses at its prompts, as any deploy does). What is stored stays, and a locked note or result cannot be removed before its date short of a deliberate governance bypass. Do not delete the stack (see above).
+
+**Cost**: see [nightly-record.md](nightly-record.md), "Cost".
 
 ## Timeline
 
