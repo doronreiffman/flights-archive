@@ -1326,7 +1326,7 @@ COLLECTOR_MUTATIONS = {
     "recorder: marker before the send": (RECORDER_HANDLER, "        try:\n            mailer(*message)\n", "        records.put_new(marker, notes.marker_body(now, note))\n        try:\n            mailer(*message)\n"),
     "recorder: a failed send swallowed": (RECORDER_HANDLER, '            failed.append((name, f"{type(err).__name__}: {err}"))\n', "            pass\n"),
     "recorder: subscription check removed": (RECORDER_HANDLER, "    if not count:\n", "    if False:\n"),
-    "recorder: subscriptions checked before the files are stored": (RECORDER_HANDLER, '        count, unread = subscriptions(), ""\n', '        count, unread = subscriptions(), ""\n        if not count:\n            raise NotTold(NO_SUBSCRIPTION)\n'),
+    "recorder: subscriptions checked before the files are stored": (RECORDER_HANDLER, "\n    seconds: dict[str, float] = {}\n", "\n    if not count:\n        raise NotTold(NO_SUBSCRIPTION)\n    seconds: dict[str, float] = {}\n"),
     "recorder: an unreadable count stops the night before the files": (RECORDER_UNREAD, '    try:\n        count, unread = subscriptions(), ""\n    except Exception as err:  # noqa: BLE001 - taken as zero: the files are stored first, then the night fails (call 9)\n', '    count, unread = subscriptions(), ""\n    if False:\n'),
     "recorder: an unreadable count passes a dry run": (RECORDER_UNREAD_DRY_RUN, '        if mode == "dry_run":  # the deploy\'s first run in AWS: a count it cannot read is the deploy\'s to fix\n            raise\n', ""),
     "recorder: zero read as a count": (RECORDER_HANDLER, "    if not count:\n", "    if count is None:\n"),
