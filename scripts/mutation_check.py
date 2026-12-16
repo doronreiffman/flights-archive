@@ -173,6 +173,16 @@ RECORDER_NOTES = ("src/recorder/notes.py", ["tests/test_recorder_notes.py"])
 # absolute folders, the work folder current and the old one restored, exits 0 and 1 the answers, SystemExit caught,
 # progress.json read as JSON, and a result written tonight the same bytes as tonight's progress.
 RECORDER_FROZEN = ("src/recorder/frozen.py", ["tests/test_recorder_frozen.py"])
+# The stored result's two checks, added after the build (src/recorder/frozen.py; docs/nightly-record.md, section 4,
+# "Two checks added after the build"), each removed and caught by the night it protects: the gate's marker with no
+# result (a result deleted for good after the gate's email), and the night's labels (a hand upload before the gate);
+# and the labels the gate night stores, given back by the in-memory bucket so that the next night passes.
+RECORDER_REMOVED = ("src/recorder/frozen.py", [
+    "tests/test_recorder_handler.py::test_a_result_removed_after_the_gate_stops_the_night_and_the_dry_run"])
+RECORDER_UNLABELLED = ("src/recorder/frozen.py", [
+    "tests/test_recorder_handler.py::test_a_hand_upload_before_the_gate_stops_the_night"])
+RECORDER_ROUND_TRIP = ("src/recorder/bucket.py", [
+    "tests/test_recorder_handler.py::test_the_gate_nights_result_passes_the_next_night"])
 # The nightly record's night (src/recorder/handler.py, docs/nightly-record.md, "What one night does", steps 1 to 11):
 # the work folder emptied first, the extensions and the model's code checked, the stored result checked, the note
 # written once and locked, the first result stored once, locked, after it and only when none was, a raced or failed
@@ -1308,6 +1318,17 @@ COLLECTOR_MUTATIONS = {
     "recorder: progress not read as JSON": (RECORDER_FROZEN, '        json.loads(progress.decode("utf-8"))\n', '        progress.decode("utf-8")\n'),
     "recorder: tonight's result not compared with its progress": (RECORDER_FROZEN, "    if wrote and result != progress:\n", "    if False:\n"),
     "recorder: text read from result.json": (RECORDER_FROZEN, "        progress = (folder / PROGRESS).read_bytes()\n", "        progress = (folder / (RESULT if (folder / RESULT).exists() else PROGRESS)).read_bytes()\n"),
+    # the stored result's two checks, added after the build: each removed, then each loosened
+    "recorder: a removed result taken as none": (RECORDER_REMOVED, "        if records.read_current(GATE_MARKER) is not None:\n", "        if False:\n"),
+    "recorder: the night's labels not checked": (RECORDER_UNLABELLED, "    _check_labels(records, current)\n", ""),
+    "recorder: an empty label taken": (RECORDER_FROZEN, "isinstance(metadata.get(label), str) and metadata[label]", "isinstance(metadata.get(label), str)"),
+    "recorder: a label that is not text taken": (RECORDER_FROZEN, "isinstance(metadata.get(label), str) and metadata[label]", "metadata.get(label)"),
+    "recorder: a note the bucket does not hold taken": (RECORDER_FROZEN, "note.startswith(NIGHTS) and records.versions(note).versions", "note.startswith(NIGHTS)"),
+    "recorder: a note outside the nights taken": (RECORDER_FROZEN, "note.startswith(NIGHTS) and records.versions(note).versions", "records.versions(note).versions"),
+    "recorder: a note matched by prefix": (RECORDER_FROZEN, "note.startswith(NIGHTS) and records.versions(note).versions", "note.startswith(NIGHTS) and records.list(note)"),
+    "recorder: S3 metadata not read": (RECORDER_BUCKET, 'dict(obj.get("Metadata", {}))', "{}"),
+    "recorder: memory metadata not given back": (RECORDER_ROUND_TRIP, "Current(current.body, current.version_id, dict(current.metadata))", "Current(current.body, current.version_id, {})"),
+    "recorder: memory delete for good leaves a marker": (RECORDER_BUCKET, "        if kept:\n            self.history[key] = kept\n        else:\n            del self.history[key]\n", '        self.history[key] = kept + [Version(f"v{next(self._ids)}", None, None, {})]\n'),
     "recorder: no note": (RECORDER_HANDLER, "        records.put_locked(note, body, until)\n", ""),
     "recorder: note put unlocked": (RECORDER_HANDLER, "records.put_locked(note, body, until)", "records.put_new(note, body)"),
     "recorder: a taken note key swallowed": (RECORDER_HANDLER, "        records.put_locked(note, body, until)\n", "        try:\n            records.put_locked(note, body, until)\n        except Exception:\n            pass\n"),

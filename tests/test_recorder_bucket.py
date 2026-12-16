@@ -15,7 +15,7 @@ from cfnlint.decode import decode
 
 from collector.store import S3Store
 from nightly.bucket import ConditionFailed, Item, S3Bucket
-from recorder.bucket import (LOCK_DAYS, LOCK_MODE, MemoryRecordBucket, S3RecordBucket, Version, Versions,
+from recorder.bucket import (LOCK_DAYS, LOCK_MODE, Current, MemoryRecordBucket, S3RecordBucket, Version, Versions,
                              retain_until)
 
 TEMPLATE = Path(__file__).parent.parent / "template.yaml"
@@ -23,6 +23,7 @@ KEY = "record-v1/result.json"
 BESIDE = "record-v1/result.json.bak"  # a hand's key that starts with KEY, so a listing by KEY's prefix holds it too
 NOTE = "record-v1/nights/20261217T022031Z.json"
 UNTIL = datetime(2036, 12, 14, 2, 20, 31, tzinfo=timezone.utc)
+NAMED = {"note": NOTE, "model-build-id": "20261217T014003Z-1a2b3c4d", "commit": "0123abcd"}  # the night's labels
 
 
 @pytest.fixture
@@ -63,12 +64,17 @@ def test_versions_of_a_key_never_written_is_empty(s3):
     assert bucket.versions(KEY) == Versions((), ())
 
 
-def test_read_current_gives_the_body_and_its_version_id(s3):
-    """No version id is asked for: the current version is read with s3:GetObject alone (design, section 7)."""
+def test_read_current_gives_the_body_its_version_id_and_its_metadata(s3):
+    """No version id is asked for: the current version is read with s3:GetObject alone (design, section 7). Its user
+    metadata comes in the same reply, under the lower-case names S3 gives it (botocore's S3 model, GetObject's output,
+    Metadata), and is empty when the object has none."""
     bucket, stub = s3
-    stub.add_response("get_object", {"Body": body(b'{"made": "up"}'), "VersionId": "v3"},
+    stub.add_response("get_object", {"Body": body(b'{"made": "up"}'), "VersionId": "v3", "Metadata": NAMED},
                       {"Bucket": "b", "Key": KEY, "ChecksumMode": "ENABLED"})
-    assert bucket.read_current(KEY) == (b'{"made": "up"}', "v3")
+    stub.add_response("get_object", {"Body": body(b'{"made": "up"}'), "VersionId": "v4"},
+                      {"Bucket": "b", "Key": KEY, "ChecksumMode": "ENABLED"})
+    assert bucket.read_current(KEY) == Current(b'{"made": "up"}', "v3", NAMED)
+    assert bucket.read_current(KEY) == Current(b'{"made": "up"}', "v4", {})
 
 
 @pytest.mark.parametrize("code", ["NoSuchKey", "404"])
@@ -93,11 +99,10 @@ def test_put_locked_sends_the_condition_the_lock_and_the_checksum(s3):
     sent = {"Bucket": "b", "Key": NOTE, "Body": b'{"made": "up"}', "ContentType": "application/json",
             "IfNoneMatch": "*", "ObjectLockMode": "GOVERNANCE", "ObjectLockRetainUntilDate": UNTIL,
             "ChecksumAlgorithm": "SHA256"}
-    named = {"note": NOTE, "model-build-id": "20261217T014003Z-1a2b3c4d", "commit": "0123abcd"}
     stub.add_response("put_object", {"VersionId": "n1"}, sent)
-    stub.add_response("put_object", {"VersionId": "r1"}, sent | {"Key": KEY, "Metadata": named})
+    stub.add_response("put_object", {"VersionId": "r1"}, sent | {"Key": KEY, "Metadata": NAMED})
     assert bucket.put_locked(NOTE, b'{"made": "up"}', UNTIL) == "n1"
-    assert bucket.put_locked(KEY, b'{"made": "up"}', UNTIL, named) == "r1"
+    assert bucket.put_locked(KEY, b'{"made": "up"}', UNTIL, NAMED) == "r1"
 
 
 @pytest.mark.parametrize("code, status", [("PreconditionFailed", 412), ("ConditionalRequestConflict", 409)])
@@ -146,7 +151,8 @@ def test_the_memory_bucket_answers_as_a_versioned_locked_bucket():
     assert bucket.versions(KEY) == Versions((), ())
     assert bucket.read_current(KEY) is None
 
-    # a locked put keeps its lock and metadata; a second write to the key is refused, and nothing changes
+    # a locked put keeps its lock and metadata, and the read gives the metadata back; a second write to the key is
+    # refused, and nothing changes
     assert bucket.put_locked(KEY, b"first", UNTIL, {"note": NOTE}) == "v1"
     with pytest.raises(ConditionFailed, match=KEY):
         bucket.put_new(KEY, b"second")
@@ -154,12 +160,12 @@ def test_the_memory_bucket_answers_as_a_versioned_locked_bucket():
         bucket.put_locked(KEY, b"second", UNTIL)
     assert bucket.history[KEY] == [Version("v1", b"first", ("GOVERNANCE", UNTIL), {"note": NOTE})]
     assert bucket.versions(KEY) == Versions(("v1",), ())
-    assert bucket.read_current(KEY) == (b"first", "v1")
+    assert bucket.read_current(KEY) == Current(b"first", "v1", {"note": NOTE})
 
-    # a hand's plain upload: a new version on top, with no lock; the locked one stays beneath
+    # a hand's plain upload: a new version on top, with no lock and no metadata; the locked one stays beneath
     bucket.hand_put(KEY, b"by hand")
     assert bucket.versions(KEY) == Versions(("v2", "v1"), ())
-    assert bucket.read_current(KEY) == (b"by hand", "v2")
+    assert bucket.read_current(KEY) == Current(b"by hand", "v2", {})
     assert bucket.history[KEY][-1] == Version("v2", b"by hand", None, {})
 
     # a hand's plain delete: a delete marker on top; no current object, so a conditional put succeeds again
@@ -167,7 +173,7 @@ def test_the_memory_bucket_answers_as_a_versioned_locked_bucket():
     assert bucket.versions(KEY) == Versions(("v2", "v1"), ("v3",))
     assert bucket.read_current(KEY) is None
     bucket.put_new(KEY, b"after the marker")
-    assert bucket.read_current(KEY) == (b"after the marker", "v4")
+    assert bucket.read_current(KEY) == Current(b"after the marker", "v4", {})
     assert bucket.history[KEY][-1] == Version("v4", b"after the marker", None, {})
 
     # a delete of a key never written puts a marker there too ("If bucket versioning is enabled, the operation inserts
@@ -215,6 +221,48 @@ def test_the_memory_bucket_answers_as_a_versioned_locked_bucket():
         bucket.hand_put(KEY, b"raced")
 
     bucket.hooks[("read_current", KEY)] = a_hand_writes
-    assert bucket.read_current(KEY) == (b"raced", "v10")
-    assert bucket.read_current(KEY) == (b"raced", "v10")
+    assert bucket.read_current(KEY) == Current(b"raced", "v10", {})
+    assert bucket.read_current(KEY) == Current(b"raced", "v10", {})
     assert runs == ["hook"] and bucket.hooks == {}
+
+
+def test_the_memory_bucket_takes_a_hands_metadata_and_deletes_a_version_for_good():
+    """A hand's upload may carry metadata, as `aws s3api put-object --metadata` sends it. A delete of one version for
+    good, as the console's delete sends it with its governance bypass by default: the version goes, lock or no lock,
+    and no delete marker is added; neither is in `ops`."""
+    bucket = MemoryRecordBucket()
+    bucket.hand_put(KEY, b"by hand", NAMED)
+    assert bucket.history[KEY] == [Version("v1", b"by hand", None, NAMED)]
+    assert bucket.read_current(KEY) == Current(b"by hand", "v1", NAMED)
+    bucket.ops.clear()
+
+    # the newest version deleted for good: the one beneath is current again, and no marker is added
+    assert bucket.put_locked(NOTE, b"night", UNTIL) == "v2"
+    bucket.hand_put(NOTE, b"on top")
+    bucket.hand_delete_version(NOTE, "v3")
+    assert bucket.history[NOTE] == [Version("v2", b"night", ("GOVERNANCE", UNTIL), {})]
+    assert bucket.read_current(NOTE) == Current(b"night", "v2", {})
+
+    # a locked version deleted for good, and a delete marker removed by its own id
+    bucket.hand_delete(KEY)
+    bucket.hand_delete_version(KEY, "v4")
+    bucket.hand_delete_version(NOTE, "v2")
+    assert NOTE not in bucket.history
+    assert bucket.versions(NOTE) == Versions((), ())
+    assert bucket.read_current(NOTE) is None
+    assert bucket.versions(KEY) == Versions(("v1",), ())
+
+    # the key's last version deleted for good: the key is gone, so a conditional put writes again
+    bucket.hand_delete_version(KEY, "v1")
+    assert KEY not in bucket.history
+    assert bucket.versions(KEY) == Versions((), ())
+    assert bucket.put_locked(KEY, b"again", UNTIL) == "v5"
+    assert bucket.ops == [("put_locked", NOTE), ("read_current", NOTE), ("versions", NOTE), ("read_current", NOTE),
+                          ("versions", KEY), ("versions", KEY), ("put_locked", KEY)]
+
+    # a version the key does not hold is refused, and nothing changes
+    with pytest.raises(KeyError, match="v9"):
+        bucket.hand_delete_version(KEY, "v9")
+    with pytest.raises(KeyError, match="v9"):
+        bucket.hand_delete_version("record-v1/never.json", "v9")
+    assert bucket.history[KEY] == [Version("v5", b"again", ("GOVERNANCE", UNTIL), {})]

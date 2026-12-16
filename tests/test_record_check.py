@@ -53,10 +53,11 @@ def check():
 
 def function_side(models: MemoryBucket, root: Path, stored: bytes | None = None) -> MemoryRecordBucket:
     """A record bucket after one dry run of the function on `models` at NOW, with the real frozen code; with `stored`,
-    a first result stored before it as the function stores one: locked, its metadata naming a night's note. The calls
-    made on both buckets are cleared."""
+    a first result stored before it as the function stores one: its night's note first (v1), then the result (v2),
+    both locked, the result's metadata naming the note. The calls made on both buckets are cleared."""
     records = MemoryRecordBucket()
     if stored is not None:
+        records.put_locked(notes.note_key(NIGHT), b'{"made_up": "note"}', retain_until(NIGHT))
         records.put_locked(RESULT_KEY, stored, retain_until(NIGHT),
                            {"note": notes.note_key(NIGHT), "model-build-id": BUILD, "commit": COMMIT})
     summary = run(config(root), models, records, RUNTIME, lambda: NOW, lambda url, message: None,
@@ -244,7 +245,7 @@ def test_a_stored_result_is_placed_before_the_run(check, records, models, tmp_pa
     records = function_side(models, tmp_path / "function", stored=text)
     doc = dry_run_doc(records)
     assert (doc["exit_code"], doc["progress"].encode(), doc["stored_result"]) == (
-        0, text, {"key": RESULT_KEY, "sha256": sha256(text), "version_id": "v1"})
+        0, text, {"key": RESULT_KEY, "sha256": sha256(text), "version_id": "v2"})
     work = tmp_path / "work"
     code, out, err = run_main(check, capsys, records, models, work)
     assert code == 0, out + err

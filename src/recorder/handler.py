@@ -4,7 +4,8 @@ One night (docs/nightly-record.md, "What one night does", steps 1 to 11): ping h
 work folder; check that DuckDB has nothing installed beyond its built-in extensions, and ask the email topic how many
 confirmed subscriptions it has; read latest.json once and refuse a model of other model code; fetch the three tables
 it names, each checked by size and SHA-256; read the stored first result only when its key holds exactly one version
-and no delete marker and the object read is that version; copy it where the frozen code looks, and call
+and no delete marker, the object read is that version and it carries the night's labels, and stop when the key holds
+nothing though the gate's marker is there (frozen.read_stored); copy it where the frozen code looks, and call
 timeline.record.main unchanged in the work folder; write the night's note, once, locked; when no result was stored
 and the frozen code wrote one tonight, store it, once, locked, after the note; email the owner what waits (the gate,
 a run that differs), each marked as told only after AWS accepted it; fail the night, its files stored, when the topic

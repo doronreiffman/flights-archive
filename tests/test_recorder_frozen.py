@@ -1,8 +1,9 @@
 """The stored first result and the frozen call (docs/nightly-record.md, section 3, "Copy, then run" and "What the
 function reads afterwards"; section 4, "So the function checks"; "The frozen record").
 
-The stored result is read only when its key holds exactly one version and no delete marker, and the object read is
-that version. It is copied where the frozen code looks for it; `timeline.record.main` is then called with the model
+The stored result is read only when its key holds exactly one version and no delete marker, the object read is that
+version, and its metadata carries the night's three labels, its note one the bucket holds; with no result, the night
+stops when the gate's marker says one was stored. It is copied where the frozen code looks for it; `timeline.record.main` is then called with the model
 and out folders and nothing else, in the work folder, and its exit code and files are read back. The real `main` runs
 here unpatched; every other `main` is a stand-in. Every text is made up.
 """
@@ -16,19 +17,25 @@ import pytest
 
 from recorder.bucket import MemoryRecordBucket, retain_until
 from recorder.frozen import PROGRESS, RESULT, Ran, RecordError, Stored, StoredResultError, call, read_stored
-from recorder.notes import RESULT_KEY
-from recorder_helpers import GATE_AT, NOW, fake_record, model_dir, result_text  # noqa: F401  (model_dir: a fixture)
+from recorder.frozen import LABELS
+from recorder.notes import GATE_MARKER, NIGHTS, RESULT_KEY, note_key
+from recorder_helpers import (BUILD, COMMIT, GATE_AT, NOW, fake_record, model_dir,  # noqa: F401  (model_dir: a fixture)
+                              result_text)
 from timeline.record import TAG, main
 
 BESIDE = f"{RESULT_KEY}.bak"  # a hand's key that starts with the result's, so a listing by prefix holds it too
 TEXT = b'{\n  "made_up": true\n}\n'  # tonight's progress.json, in the stand-ins
 STORED = b'{\n  "made_up": "stored"\n}\n'  # a stored first result, in the stand-ins
+NOTE = note_key(NOW)  # the note of the night that stored it
+LABELLED = {"note": NOTE, "model-build-id": BUILD, "commit": COMMIT}  # the metadata the night stores it with
 
 
-def stored_once(text: bytes = STORED) -> MemoryRecordBucket:
-    """A record bucket holding one stored result, as the night writes it, with its calls cleared."""
+def stored_once(text: bytes = STORED, metadata: dict[str, str] | None = None) -> MemoryRecordBucket:
+    """A record bucket holding one stored result as the night writes it: its note first (v1), then the result (v2),
+    locked, its metadata the night's labels unless `metadata` is given; its calls cleared."""
     bucket = MemoryRecordBucket()
-    bucket.put_locked(RESULT_KEY, text, retain_until(NOW))
+    bucket.put_locked(NOTE, b'{"made_up": "note"}', retain_until(NOW))
+    bucket.put_locked(RESULT_KEY, text, retain_until(NOW), LABELLED if metadata is None else metadata)
     bucket.ops.clear()
     return bucket
 
@@ -46,24 +53,137 @@ def folders(tmp_path) -> tuple[Path, Path, Path]:
 def test_no_version_means_no_result():
     bucket = MemoryRecordBucket()
     assert read_stored(bucket) is None
-    assert bucket.ops == [("versions", RESULT_KEY)]
+    assert bucket.ops == [("versions", RESULT_KEY), ("read_current", GATE_MARKER)]
 
 
 def test_one_version_is_read_and_its_id_checked():
     bucket = stored_once()
     found = read_stored(bucket)
-    assert found == Stored(STORED, "v1")
+    assert found == Stored(STORED, "v2")
     assert found.sha256 == hashlib.sha256(STORED).hexdigest()
-    assert bucket.ops == [("versions", RESULT_KEY), ("read_current", RESULT_KEY)]
+    assert bucket.ops == [("versions", RESULT_KEY), ("read_current", RESULT_KEY), ("versions", NOTE)]
+
+
+# --- check one: the gate's marker without a result -----------------------------------------------------------------
+
+REMOVED = (f"{RESULT_KEY} has no version and no delete marker, but {GATE_MARKER} is there: the gate's email was sent, "
+           "so a result was stored, and the key now holds none: it was removed; the night stops before the frozen "
+           "code runs")
+
+
+def test_the_gates_marker_with_no_result_stops():
+    """The result's one version deleted for good, as the console deletes it, after the gate's email: the key lists
+    nothing, as before the gate, and the marker tells the two apart."""
+    bucket = stored_once()
+    bucket.put_new(GATE_MARKER, b'{"made_up": "marker"}')
+    bucket.hand_delete_version(RESULT_KEY, "v2")
+    bucket.ops.clear()
+    with pytest.raises(StoredResultError) as raised:
+        read_stored(bucket)
+    assert str(raised.value) == REMOVED
+    assert bucket.ops == [("versions", RESULT_KEY), ("read_current", GATE_MARKER)]
+
+
+def test_a_marker_deleted_by_hand_is_no_marker():
+    """A plain delete puts a marker on top of the gate's marker: it reads as absent, as the night's emails read it
+    (src/recorder/handler.py, _due), so the removed result is not seen. The limit, stated."""
+    bucket = MemoryRecordBucket()
+    bucket.put_new(GATE_MARKER, b'{"made_up": "marker"}')
+    bucket.hand_delete(GATE_MARKER)
+    assert read_stored(bucket) is None
+
+
+# --- check two: the night's labels ---------------------------------------------------------------------------------
+
+def test_the_labels_are_the_ones_the_night_stores():
+    """The three names the night stores the result with (src/recorder/handler.py), lower case as S3 gives them back."""
+    assert LABELS == ("note", "model-build-id", "commit")
+    assert all(label == label.lower() for label in LABELS)
+
+
+def without(*labels: str) -> dict[str, str]:
+    return {label: value for label, value in LABELLED.items() if label not in labels}
+
+
+@pytest.mark.parametrize("metadata, named", [
+    ({}, "note, model-build-id, commit"),
+    (without("note"), "note"),
+    (without("model-build-id"), "model-build-id"),
+    (without("commit"), "commit"),
+    (LABELLED | {"note": ""}, "note"),
+    (LABELLED | {"model-build-id": ""}, "model-build-id"),
+    (LABELLED | {"commit": ""}, "commit"),
+    (without("note", "commit"), "note, commit"),
+], ids=["none", "no note", "no build id", "no commit", "an empty note", "an empty build id", "an empty commit",
+        "two missing"])
+def test_a_result_without_the_nights_labels_stops(metadata, named):
+    bucket = stored_once(metadata=metadata)
+    with pytest.raises(StoredResultError) as raised:
+        read_stored(bucket)
+    assert str(raised.value) == (
+        f"{RESULT_KEY} version v2 has no {named} in its metadata, where the night stores its result with note, "
+        "model-build-id and commit, each a non-empty text: something other than the night put this version there; "
+        "the night stops before the frozen code runs")
+    assert bucket.ops == [("versions", RESULT_KEY), ("read_current", RESULT_KEY)]  # no note looked for
+
+
+def test_a_label_that_is_not_text_stops():
+    """S3 gives every metadata value as text; the stand-in can hold another."""
+    bucket = stored_once(metadata=LABELLED | {"commit": 7})
+    with pytest.raises(StoredResultError, match=re.escape("has no commit in its metadata")):
+        read_stored(bucket)
+
+
+@pytest.mark.parametrize("note", [
+    note_key(NOW.replace(second=32)),  # under the nights, and never written
+    NOTE[:-len(".json")],  # the start of a note's key: a listing by prefix would find the note
+    GATE_MARKER,  # a key the bucket holds, outside the nights
+    RESULT_KEY,  # the result's own key
+    NIGHTS,  # the nights' prefix itself
+], ids=["a note never written", "a prefix of a note", "the gate's marker", "the result itself", "the prefix itself"])
+def test_a_note_label_naming_no_note_the_bucket_holds_stops(note):
+    bucket = stored_once(metadata=LABELLED | {"note": note})
+    bucket.put_new(GATE_MARKER, b'{"made_up": "marker"}')
+    bucket.ops.clear()
+    with pytest.raises(StoredResultError) as raised:
+        read_stored(bucket)
+    assert str(raised.value) == (
+        f"{RESULT_KEY} version v2 names the note {note!r}, which is no key under {NIGHTS} that the bucket holds: the "
+        "night writes its note before its result, so something other than the night put this version there; the "
+        "night stops before the frozen code runs")
+    assert bucket.ops[:2] == [("versions", RESULT_KEY), ("read_current", RESULT_KEY)]
+
+
+def test_a_note_deleted_by_hand_still_holds_its_version():
+    """A plain delete puts a marker on top of the note; its locked version is still in the bucket, so the result's
+    note is still held. What the night checks is the result's labels, not the notes."""
+    bucket = stored_once()
+    bucket.hand_delete(NOTE)
+    assert read_stored(bucket) == Stored(STORED, "v2")
+
+
+def test_a_hand_upload_before_the_gate_stops():
+    bucket = MemoryRecordBucket()
+    bucket.hand_put(RESULT_KEY, STORED)
+    with pytest.raises(StoredResultError, match=re.escape("has no note, model-build-id, commit in its metadata")):
+        read_stored(bucket)
+
+
+def test_a_hand_upload_with_labels_copied_on_purpose_passes():
+    """The limit, stated: the labels prove the night's hand only against a hand that does not copy them."""
+    bucket = MemoryRecordBucket()
+    bucket.put_locked(NOTE, b'{"made_up": "note"}', retain_until(NOW))
+    bucket.hand_put(RESULT_KEY, STORED, LABELLED)
+    assert read_stored(bucket) == Stored(STORED, "v2")
 
 
 def _hand_put_over(bucket: MemoryRecordBucket) -> None:
-    bucket.put_locked(RESULT_KEY, STORED, retain_until(NOW))
+    bucket.put_locked(RESULT_KEY, STORED, retain_until(NOW), LABELLED)
     bucket.hand_put(RESULT_KEY, b"by hand")
 
 
 def _hand_delete_of(bucket: MemoryRecordBucket) -> None:
-    bucket.put_locked(RESULT_KEY, STORED, retain_until(NOW))
+    bucket.put_locked(RESULT_KEY, STORED, retain_until(NOW), LABELLED)
     bucket.hand_delete(RESULT_KEY)
 
 
@@ -86,7 +206,7 @@ def test_more_than_one_version_or_a_delete_marker_stops(hand, counts):
 
 
 @pytest.mark.parametrize("hand, said", [
-    (lambda bucket: bucket.hand_put(RESULT_KEY, b"by hand"), "version v2, not the listed v1"),
+    (lambda bucket: bucket.hand_put(RESULT_KEY, b"by hand"), "version v3, not the listed v2"),
     (lambda bucket: bucket.hand_delete(RESULT_KEY), "no current object"),
 ], ids=["a hand_put between the listing and the read", "a hand_delete between the listing and the read"])
 def test_a_current_object_not_the_listed_version_stops(hand, said):
@@ -103,7 +223,7 @@ def test_a_key_beside_the_result_is_not_a_version_of_it():
     bucket.hand_put(BESIDE, b"by hand")
     bucket.hand_put(BESIDE, b"by hand, again")
     bucket.hand_delete(BESIDE)
-    assert read_stored(bucket) == Stored(STORED, "v1")
+    assert read_stored(bucket) == Stored(STORED, "v2")
 
 
 # --- the frozen call -----------------------------------------------------------------------------------------------

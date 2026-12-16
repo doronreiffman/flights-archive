@@ -5,6 +5,11 @@ function reads afterwards"; section 4, "So the function checks"; "The frozen rec
   and only one version with no delete marker is read. The current object is then read, and the version id S3 returns
   with it must be the listed one, so a write between the listing and the read is caught too. Anything else stops the
   night before the frozen code runs. Their order is never read, only how many there are.
+- Two checks added after the build (design, section 4, "Two checks added after the build"). No version and no
+  delete marker, but the gate's marker there: the gate's email was sent only once a result was stored, so the result
+  was removed (a version deleted for good, as the console's delete does), and the night stops. One version: it must
+  carry the three labels the night stores it with, each a non-empty text, and its note must be a key under
+  `record-v1/nights/` that the bucket holds a version of; else a hand put it there, and the night stops.
 - The call: the stored result, if any, copied to `<out>/record-v1/result.json`, where the frozen code looks for it;
   then `timeline.record.main` called unchanged, with `--model` and `--out` and nothing else, in the work folder; then
   its exit code and the files it wrote read back.
@@ -23,16 +28,18 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
 
-from recorder.bucket import RecordBucket
-from recorder.notes import RESULT_KEY
+from recorder.bucket import Current, RecordBucket
+from recorder.notes import GATE_MARKER, NIGHTS, RESULT_KEY
 from timeline.record import TAG
 
 PROGRESS = "progress.json"  # written by the frozen code on every run
 RESULT = "result.json"  # the first result: written by the frozen code once, when the gate is reached
+LABELS = ("note", "model-build-id", "commit")  # the metadata the night stores the result with (handler.py)
 
 
 class StoredResultError(Exception):
-    """The stored result's key holds other than one version with no delete marker, or the object read is not it."""
+    """The stored result's key holds other than one version with no delete marker, or the object read is not it, or
+    it lacks the night's labels; or the key holds nothing after the gate's email was sent."""
 
 
 class RecordError(Exception):
@@ -64,13 +71,40 @@ def _count(n: int, thing: str) -> str:
     return f"{n} {thing}" + ("" if n == 1 else "s")
 
 
+def _check_labels(records: RecordBucket, current: Current) -> None:
+    """StoredResultError unless the result read carries the night's labels, each a non-empty text, and its note is a
+    key under the nights that the bucket holds a version of (listed at its exact key: a delete marker on top of a note
+    leaves its version there). The message names the labels missing, or the note; never a byte of the result."""
+    metadata = current.metadata
+    missing = [label for label in LABELS if not (isinstance(metadata.get(label), str) and metadata[label])]
+    if missing:
+        raise StoredResultError(
+            f"{RESULT_KEY} version {current.version_id} has no {', '.join(missing)} in its metadata, where the night "
+            f"stores its result with {', '.join(LABELS[:-1])} and {LABELS[-1]}, each a non-empty text: something "
+            "other than the night put this version there; the night stops before the frozen code runs")
+    note = metadata["note"]
+    if not (note.startswith(NIGHTS) and records.versions(note).versions):
+        raise StoredResultError(
+            f"{RESULT_KEY} version {current.version_id} names the note {note!r}, which is no key under {NIGHTS} that "
+            "the bucket holds: the night writes its note before its result, so something other than the night put "
+            "this version there; the night stops before the frozen code runs")
+
+
 def read_stored(records: RecordBucket) -> Stored | None:
-    """The stored first result, or None when its key has no version and no delete marker. StoredResultError, before
-    any read, when the key holds more than one version or any delete marker; and when the current object is missing
-    or is not the one version listed."""
+    """The stored first result, or None when its key has no version and no delete marker and the gate's marker is
+    absent. StoredResultError, before any read of the key, when it holds more than one version or any delete marker,
+    or holds nothing while the gate's marker is there; and when the current object is missing, is not the one version
+    listed, or lacks the night's labels."""
     listed = records.versions(RESULT_KEY)
     found = (len(listed.versions), len(listed.delete_markers))
     if found == (0, 0):
+        # The marker is written only once the gate's email was accepted, and that email is sent only once a result is
+        # stored: a marker with no result follows a removal
+        if records.read_current(GATE_MARKER) is not None:
+            raise StoredResultError(
+                f"{RESULT_KEY} has no version and no delete marker, but {GATE_MARKER} is there: the gate's email was "
+                "sent, so a result was stored, and the key now holds none: it was removed; the night stops before the "
+                "frozen code runs")
         return None
     if found != (1, 0):
         raise StoredResultError(
@@ -81,10 +115,11 @@ def read_stored(records: RecordBucket) -> Stored | None:
     if current is None:
         raise StoredResultError(f"{RESULT_KEY} has no current object, though its one version {listed.versions[0]} "
                                 "was listed: it was deleted between the listing and the read")
-    body, version_id = current
+    body, version_id, _ = current
     if version_id != listed.versions[0]:
         raise StoredResultError(f"{RESULT_KEY}'s current object is version {version_id}, not the listed "
                                 f"{listed.versions[0]}: it was written between the listing and the read")
+    _check_labels(records, current)
     return Stored(body, version_id)
 
 
