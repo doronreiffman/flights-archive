@@ -15,8 +15,10 @@ byte, and its exit code with the dry run's.
 
 It never prints the text. The frozen code prints the row's count on every run, and both texts when a stored result
 differs, and this script's output goes into a public document: both streams of the call go to record.log in the work
-folder. This script prints the keys and buckets it read, the commit, the fingerprints, each text's SHA-256 and each
-exit code. Run from the repository root:
+folder. This script prints the keys and buckets it read, the commit, the fingerprints, each side's Python and tzdata
+versions and this machine's zone path, the stored result's version id and SHA-256 (or none), each text's SHA-256 and
+each exit code. The versions inform and never change the exit code: the text's comparison is the judge. Run from the
+repository root:
 
     PYTHONPATH=src .venv/bin/python scripts/record_check.py --record-bucket <RecordBucketName> \
         --model-bucket <ModelBucketName> --work DIR
@@ -34,7 +36,9 @@ import argparse
 import contextlib
 import hashlib
 import json
+import platform
 import sys
+import zoneinfo
 from collections.abc import Callable
 from pathlib import Path
 
@@ -43,7 +47,7 @@ from model.stage import fingerprint
 from nightly.bucket import Bucket
 from publisher.source import ModelError, fetch_tables
 from recorder.frozen import call
-from recorder.notes import FROZEN_SHA256, RECORDER_SHA256, RESULT_KEY
+from recorder.notes import FROZEN_SHA256, RECORDER_SHA256, RESULT_KEY, tzdata_version
 
 # scripts/nightly_check.py holds the identity check, and scripts/publish_check.py the work folder's check and the read
 # of the newest dry run. They are imported from there, the script's own folder put on the path, so that one check of
@@ -60,6 +64,27 @@ CHANGED = "it changed after the dry run, so this machine cannot place what the f
 
 def _sha256(body: bytes) -> str:
     return hashlib.sha256(body).hexdigest()
+
+
+def _tzdata(version: str | None) -> str:
+    """A tzdata version as printed: None is the package not installed (recorder.notes.tzdata_version)."""
+    return "not installed" if version is None else version
+
+
+def version_lines(doc: dict) -> list[str]:
+    """The lines on each side's Python and zone data, and on the stored result. The function's side is its dry run's
+    note: its Python and tzdata versions (the note holds no zone path; the dry run's summary does, as tzpath). This
+    machine's side is its own, with zoneinfo.TZPATH: zoneinfo opens a zone's file from those folders first and reads
+    the tzdata package only for a zone none of them holds, so the package's version alone could mislead."""
+    ran, found = doc["code"], doc["stored_result"]
+    return [
+        f"python: lambda {ran['python']}, mac {platform.python_version()}",
+        f"tzdata: lambda {_tzdata(ran['tzdata'])}, mac {_tzdata(tzdata_version())}",
+        f"zone path: mac {json.dumps(list(zoneinfo.TZPATH))}, read before the tzdata package; the dry run's note holds "
+        "none (its summary's tzpath does)",
+        "stored result: none" if found is None else
+        f"stored result: version {found['version_id']}, SHA-256 {found['sha256']}, placed on both sides before the run",
+    ]
 
 
 def check_code(doc: dict, own_model: str) -> None:
@@ -143,6 +168,8 @@ def compare(records: Bucket, models: Bucket, work: Path,
     for path, digest in FROZEN_SHA256.items():
         print(f"frozen file {path} SHA-256 {digest}: this checkout's equals the function's")
     print(f"model fingerprint {own}: this checkout's equals the function's")
+    for line in version_lines(doc):
+        print(line)
     print(f"text SHA-256: lambda {_sha256(theirs)}, mac {_sha256(ran.progress)}")
     print(f"exit code: lambda {doc['exit_code']}, mac {ran.exit_code}")
     for line in lines or [IDENTICAL]:

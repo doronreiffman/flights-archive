@@ -1436,6 +1436,15 @@ COLLECTOR_MUTATIONS = {
     "record check: stored result's hash not checked": (RECORD_CHECK, '    if _sha256(body) != found["sha256"]:\n', "    if False:\n"),
     "record check: the text printed": (RECORD_CHECK, '    print(f"text SHA-256: lambda {_sha256(theirs)}, mac {_sha256(ran.progress)}")\n', '    print(ran.progress.decode("utf-8"))\n    print(f"text SHA-256: lambda {_sha256(theirs)}, mac {_sha256(ran.progress)}")\n'),
     "record check: the frozen code's lines printed": (RECORD_CHECK, "        with contextlib.redirect_stdout(log), contextlib.redirect_stderr(log):\n", "        with contextlib.nullcontext():\n"),
+    # the lines on each side's Python and zone data and on the stored result: each side's own, and never a judge
+    "record check: the Mac's Python printed as the function's": (RECORD_CHECK, "mac {platform.python_version()}", "mac {ran['python']}"),
+    "record check: the function's Python printed as the Mac's": (RECORD_CHECK, "python: lambda {ran['python']}", "python: lambda {platform.python_version()}"),
+    "record check: the Mac's tzdata printed as the function's": (RECORD_CHECK, "mac {_tzdata(tzdata_version())}", "mac {_tzdata(ran['tzdata'])}"),
+    "record check: the function's tzdata printed as the Mac's": (RECORD_CHECK, "tzdata: lambda {_tzdata(ran['tzdata'])}", "tzdata: lambda {_tzdata(tzdata_version())}"),
+    "record check: no tzdata printed as None": (RECORD_CHECK, '"not installed" if version is None else version', "str(version)"),
+    "record check: the Mac's zone path left out": (RECORD_CHECK, '        f"zone path: mac {json.dumps(list(zoneinfo.TZPATH))}, read before the tzdata package; the dry run\'s note holds "\n        "none (its summary\'s tzpath does)",\n', ""),
+    "record check: a stored result printed as none": (RECORD_CHECK, '        "stored result: none" if found is None else\n', '        "stored result: none" if True else\n'),
+    "record check: another Python a difference": (RECORD_CHECK, '    if doc["exit_code"] != ran.exit_code:\n', '    if doc["code"]["python"] != platform.python_version():\n        lines.append("python differs")\n    if doc["exit_code"] != ran.exit_code:\n'),
 }
 
 MUTATIONS = {name: (MODEL, old, new) for name, (old, new) in MODEL_MUTATIONS.items()} | COLLECTOR_MUTATIONS
