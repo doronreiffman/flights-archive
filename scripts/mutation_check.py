@@ -193,6 +193,12 @@ RECORD_SAMCONFIG = ("record-stack/samconfig.toml", ["tests/test_record_stack.py"
 # the tag guard: the four frozen timeline files held to tag record-v1, read as a tag only, before any AWS call and
 # again before the commit is read (docs/nightly-record.md, "Deploy and prove" and section 10, "Packaging").
 DEPLOY_RECORD = ("scripts/deploy_record.sh", ["tests/test_deploy_record.py"])
+# The nightly record's proof script (scripts/record_check.py, docs/nightly-record.md, "Deploy and prove", steps 5 and
+# 6): the newest dry run's text, byte for byte, and its exit code against a run on this machine of the frozen code on
+# the same model, the stored result placed as the function placed it and its SHA-256 checked, the recorder's, the four
+# frozen files' and the model code's fingerprints checked first, and neither the text nor the frozen code's lines
+# printed.
+RECORD_CHECK = ("scripts/record_check.py", ["tests/test_record_check.py"])
 
 # name -> (file, text as it stands, the broken replacement) ; model entries use MODEL below
 MODEL_MUTATIONS = {
@@ -1391,6 +1397,16 @@ COLLECTOR_MUTATIONS = {
     "deploy record: a branch named like the tag accepted": (DEPLOY_RECORD, '"refs/tags/$TAG"', '"$TAG"'),
     "deploy record: the tag checked only after the identity check": (DEPLOY_RECORD, '\nfrozen_as_tagged\nwho=$(aws sts get-caller-identity --profile "$PROFILE" --query Arn --output text)\n', '\nwho=$(aws sts get-caller-identity --profile "$PROFILE" --query Arn --output text)\nfrozen_as_tagged\n'),
     "deploy record: the tag not checked again before the commit is read": (DEPLOY_RECORD, "frozen_as_tagged  # again: a commit made meanwhile leaves the tree clean, so only this sees a change to the four\n", ""),
+    "record check: text not compared": (RECORD_CHECK, "    if theirs != ran.progress:\n", "    if False:\n"),
+    "record check: exit 0 on a difference": (RECORD_CHECK, "    return 1 if lines else 0\n", "    return 0\n"),
+    "record check: exit code not compared": (RECORD_CHECK, '    if doc["exit_code"] != ran.exit_code:\n', "    if False:\n"),
+    "record check: recorder code not compared": (RECORD_CHECK, '    if RECORDER_SHA256 != code["recorder_sha256"]:\n', "    if False:\n"),
+    "record check: frozen files not compared": (RECORD_CHECK, "        if ours != theirs:\n", "        if False:\n"),
+    "record check: model code not compared": (RECORD_CHECK, '    if own_model != doc["model"]["model_fingerprint"]:\n', "    if False:\n"),
+    "record check: stored result not placed": (RECORD_CHECK, '            ran = call(record_main, work / "model", work / "mac", work, stored)\n', '            ran = call(record_main, work / "model", work / "mac", work, None)\n'),
+    "record check: stored result's hash not checked": (RECORD_CHECK, '    if _sha256(body) != found["sha256"]:\n', "    if False:\n"),
+    "record check: the text printed": (RECORD_CHECK, '    print(f"text SHA-256: lambda {_sha256(theirs)}, mac {_sha256(ran.progress)}")\n', '    print(ran.progress.decode("utf-8"))\n    print(f"text SHA-256: lambda {_sha256(theirs)}, mac {_sha256(ran.progress)}")\n'),
+    "record check: the frozen code's lines printed": (RECORD_CHECK, "        with contextlib.redirect_stdout(log), contextlib.redirect_stderr(log):\n", "        with contextlib.nullcontext():\n"),
 }
 
 MUTATIONS = {name: (MODEL, old, new) for name, (old, new) in MODEL_MUTATIONS.items()} | COLLECTOR_MUTATIONS
