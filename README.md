@@ -45,7 +45,7 @@ This project keeps that record. It saves every version of the board, writes down
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/img/flow-dark.png">
-  <img alt="How it works: every 2 minutes the collector, an AWS Lambda function in Tel Aviv, checks whether data.gov.il's flight board changed; a new board and its receipt go into the archive on S3, kept 10 years; a sync feeds the data model (DuckDB to Parquet), which builds the history site's static pages; a checked upload puts them on S3 and CloudFront, every night since December 2026 by a Lambda function." src="docs/img/flow-light.png">
+  <img alt="How it works: every 2 minutes the collector, an AWS Lambda function in Tel Aviv, checks whether data.gov.il's flight board changed; a new board and its receipt go into the archive on S3, kept 10 years; a sync feeds the data model (DuckDB to Parquet), which builds the history site's static pages; a checked upload puts them on S3 and CloudFront. Since December 2026 a Lambda function builds and uploads the pages every night from the nightly model." src="docs/img/flow-light.png">
 </picture>
 
 ## Engineering choices worth a look

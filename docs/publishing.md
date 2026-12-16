@@ -76,7 +76,7 @@ The site is published every night by the function in [nightly-site.md](nightly-s
 - CloudFront's flat-rate Free plan: no overage charges, but a console opt-in and an eligibility check; revisit if traffic ever costs money.
 - S3 static website hosting: needs a public bucket and serves HTTP only.
 - Adding the site to `template.yaml`: one deploy would touch both the archive and the site.
-- Publishing automatically after each build: left to q23, which builds on the nightly model build (live since 2026-11-22); built and live since 2026-12-10 ([nightly-site.md](nightly-site.md)).
+- Publishing automatically after each build: left to q23, which builds on the nightly model build (live since 2026-11-22). q23 publishes on a schedule of its own instead, every night at 02:00 UTC, live since 2026-12-10 ([nightly-site.md](nightly-site.md)).
 - A build-time banned-phrase stop beside the upload check: one check, where publication happens, is what the terms record promises.
 - A `--terms-date` flag: it proves nothing a reader of `docs/terms.md` could not type.
 

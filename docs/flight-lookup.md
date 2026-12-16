@@ -728,7 +728,7 @@ The site is rebuilt and published every night since q23 (`docs/nightly-site.md`)
 - The freshness line sends the reader to their airline ("Things may have changed, so check with your airline."). The 2026-11-12 line sent them to the airport's own list.
 - A flight listed since the last upload has no row on its number's page. The front page's table still serves that traveller, and the search's "No flight found" line says that flights show up about 3 days before they leave.
 
-A site fresher than a nightly publish is outside version 1. Frequent uploads are not free with today's script: at 15-minute uploads, about $16.47 a month in upload requests and 2,880 invalidations against 1,000 free (A34; prices from `docs/publishing.md`, not re-read; the price of an invalidation beyond the free ones is not in the repository: UNVERIFIED). That estimate belongs to q23's design.
+A site fresher than a nightly publish is outside version 1. Frequent uploads are not free with today's script: at 15-minute uploads, about $16.47 a month in upload requests and 2,880 invalidations against 1,000 free (A34; prices from `docs/publishing.md`, not re-read; the price of an invalidation beyond the free ones is not in the repository: UNVERIFIED).
 
 ## How it is built
 
