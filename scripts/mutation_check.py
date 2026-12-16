@@ -162,6 +162,11 @@ PUBLISH_CHECK = ("scripts/publish_check.py", ["tests/test_publish_check.py"])
 # run on, which refuses a put over a current version, writes over a delete marker and reads nothing through one
 # (docs/nightly-record.md, section 4).
 RECORDER_BUCKET = ("src/recorder/bucket.py", ["tests/test_recorder_bucket.py"])
+# The nightly record's keys, note and emails (src/recorder/notes.py, docs/nightly-record.md, sections 4, 5, 6 and 9):
+# the keys to the second, a marker named by 12 hex characters, the text kept byte for byte with its own hash, the
+# archive's four facts required and its bucket's name left out, the four frozen files, the gate as the text gives it,
+# each sign's lift.passes, and no count in an email.
+RECORDER_NOTES = ("src/recorder/notes.py", ["tests/test_recorder_notes.py"])
 
 # name -> (file, text as it stands, the broken replacement) ; model entries use MODEL below
 MODEL_MUTATIONS = {
@@ -1239,6 +1244,17 @@ COLLECTOR_MUTATIONS = {
     "recorder: memory put over a current version": (RECORDER_BUCKET, "        if self._current(key) is not None:\n", "        if False:\n"),
     "recorder: memory put refused over a delete marker": (RECORDER_BUCKET, "        if self._current(key) is not None:\n", "        if self.history.get(key):\n"),
     "recorder: memory read through a delete marker": (RECORDER_BUCKET, '        self._call("read_current", key)\n        current = self._current(key)\n', '        self._call("read_current", key)\n        current = next((v for v in reversed(self.history.get(key, [])) if v.body is not None), None)\n'),
+    "recorder: note key without seconds": (RECORDER_NOTES, "ran_at.strftime(KEY_TIME)", 'ran_at.strftime("%Y%m%dT%H%MZ")'),
+    "recorder: differs marker on the whole hash": (RECORDER_NOTES, "hashlib.sha256(text).hexdigest()[:SHORT]", "hashlib.sha256(text).hexdigest()"),
+    "recorder: progress written as parsed JSON": (RECORDER_NOTES, '"progress": text,', '"progress": json.loads(progress),'),
+    "recorder: progress hash of nothing": (RECORDER_NOTES, '"progress_sha256": hashlib.sha256(progress).hexdigest()', '"progress_sha256": hashlib.sha256().hexdigest()'),
+    "recorder: archive facts optional": (RECORDER_NOTES, '_field(manifest, "archive", listing, field)', 'manifest.get("archive", {}).get(listing, {}).get(field)'),
+    "recorder: archive bucket copied in": (RECORDER_NOTES, '            "archive": {listing: {field: _field(manifest, "archive", listing, field) for field in ARCHIVE_FIELDS}\n                        for listing in LISTINGS}}\n', '            "archive": manifest["archive"]}\n'),
+    "recorder: a frozen file left out": (RECORDER_NOTES, 'FROZEN_FILES = ("load.py", "counting.py", "rates.py", "record.py")', 'FROZEN_FILES = ("load.py", "counting.py", "record.py")'),
+    "recorder: a null gate read as reached": (RECORDER_NOTES, "    return NOT_REACHED if gate is None else gate\n", "    return gate\n"),
+    "recorder: a sign's pass misread": (RECORDER_NOTES, 'lift.get("passes")', 'lift.get("clears_floor")'),
+    "recorder: the re-test named when no sign passed": (RECORDER_NOTES, "(FOLLOW_ONS if any(passes.values()) else NONE_PASSED)", "FOLLOW_ONS"),
+    "recorder: the gate email gives the count": (RECORDER_NOTES, 'f"The nightly record reached the gate of the sign test tonight. The gate: {gate_at}.",', 'f"The nightly record reached the gate of the sign test tonight. The gate: {gate_at}. Cancelled in the row: {doc[\'row_cancelled\']}.",'),
 }
 
 MUTATIONS = {name: (MODEL, old, new) for name, (old, new) in MODEL_MUTATIONS.items()} | COLLECTOR_MUTATIONS
