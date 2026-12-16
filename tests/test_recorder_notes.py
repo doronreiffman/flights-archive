@@ -13,7 +13,7 @@ import importlib.metadata
 import json
 import platform
 import re
-from datetime import timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 import duckdb
@@ -22,6 +22,8 @@ import pytest
 import timeline.rates
 import timeline.record
 from model.build import TABLES as BUILT_TABLES
+from nightly.archive import RAW, Listing
+from nightly.bucket import Item
 from publisher.site import code_fingerprint
 from publisher.source import TABLES, ModelError
 from recorder import notes
@@ -139,6 +141,15 @@ def test_the_model_facts_are_the_manifests():
     assert "bucket" not in json.dumps(facts) and doc["archive"]["bucket"] not in json.dumps(facts)
 
 
+def test_the_archive_fields_are_the_model_functions():
+    """The model function writes each listing's archive facts as nightly.archive.Listing.summary() gives them
+    (nightly.output.manifest): the fields the note copies, and the helpers' made-up facts, are exactly its keys."""
+    summary = Listing(RAW, (Item("raw/date=2026-12-17/013003Z-9a8b7c6d5e4f/page-000.json.gz", 12),)).summary()
+    assert set(notes.ARCHIVE_FIELDS) == set(summary)
+    assert {listing: set(facts) for listing, facts in ARCHIVE.items()} == {listing: set(summary)
+                                                                           for listing in notes.LISTINGS}
+
+
 @pytest.mark.parametrize("drop, named", [
     (lambda doc: doc.pop("archive"), "archive"),
     (lambda doc: doc["archive"].pop("raw"), "archive.raw"),
@@ -208,7 +219,7 @@ def test_the_gate_email_says_each_sign_and_where_the_result_is():
     subject, body = notes.gate_email(result_text(GATE_AT, {"S1": True, "S4": True}), BUCKET, "v7", NOTE, BUILD)
     assert subject == "Will It Fly?: the record's gate is reached"
     assert body == (
-        "The nightly record reached the gate of the sign test tonight. The gate: 2027-01-16T22:00:00Z.\n"
+        "The nightly record has reached the gate of the sign test. The gate: 2027-01-16T22:00:00Z.\n"
         "\n"
         "S1: passed. S2: did not pass. S3: did not pass. S4: passed.\n"
         "\n"
@@ -221,8 +232,9 @@ def test_the_gate_email_says_each_sign_and_where_the_result_is():
         "follow-ons: its split on the site, then the re-test's start (docs/nightly-record.md, \"The re-test: left to "
         'a named follow-on").\n'
         "\n"
-        "Tonight's note: record-v1/nights/20261217T022031Z.json. Model build 20261217T014015Z-1a2b3c4d. "
-        'docs/nightly-record.md, "The gate, and how the owner hears".'
+        "Sent by the night whose note is record-v1/nights/20261217T022031Z.json, model build "
+        "20261217T014015Z-1a2b3c4d; the result's own metadata names the night that stored it. docs/nightly-record.md, "
+        '"The gate, and how the owner hears".'
     )
     for part in ("S1: passed. S2: did not pass. S3: did not pass. S4: passed.", "record-v1/result.json, version v7",
                  "aws s3api get-object --bucket flights-archive-record-recordbucket-test --key record-v1/result.json "
@@ -234,6 +246,42 @@ def test_the_gate_email_says_each_sign_and_where_the_result_is():
     assert ('What waits for you: the result goes on "How this works", either way. No sign passed, so there is no '
             "split to show and no re-test to start.\n") in body
     assert "the re-test's start" not in body and "follow-on" not in body
+
+
+AIRLINES = tuple(f"A{n}" for n in range(8))
+DAYS = tuple(date(2026, 11, 16) + timedelta(days=n) for n in range(40))
+
+
+def made_up(flights: int, cancelled_every: int) -> list[timeline.rates.Counted]:
+    """Made-up flights as the frozen rates count them: every `cancelled_every`-th one cancelled, spread over eight
+    airlines and forty days."""
+    return [timeline.rates.Counted(int(n % cancelled_every == 0), AIRLINES[n % len(AIRLINES)], DAYS[n * 7 % len(DAYS)])
+            for n in range(flights)]
+
+
+def test_the_gate_email_reads_the_frozen_codes_own_text(tmp_path):
+    """The parser held to the frozen code's output, not only to the hand-written result_text: a text written by
+    timeline.record.write from a timeline.record.Result whose signs are rates.lift's and rates.scores' answers on
+    made-up flights. Two signs pass; two clear the floor and do not, so reading clears_floor shows. The frozen
+    functions are called unchanged, and only what they return or write is read."""
+    strong = (made_up(120, 3), made_up(2400, 50))  # a rate about 17 times the rest's
+    weak = (made_up(980, 49), made_up(2400, 50))  # about the rest's rate
+    signs = {sign: (timeline.rates.lift(*sets), timeline.rates.scores(*sets))
+             for sign, sets in zip(timeline.record.SIGNS, (strong, weak, weak, strong))}
+    assert {sign: (lift.passes, lift.clears_floor) for sign, (lift, _) in signs.items()} == {
+        "S1": (True, True), "S2": (False, True), "S3": (False, True), "S4": (True, True)}
+    result = timeline.record.Result(start=datetime(2026, 11, 15, 22), gate_at=datetime(2027, 1, 16, 22),
+                                    row_cancelled=217, days=61.5, signs=signs)
+    path = tmp_path / "result.json"
+    timeline.record.write(result, path, once=True)
+    text = path.read_bytes()
+    assert tuple(json.loads(text)["signs"]) == notes.SIGNS
+
+    assert notes.gate_of(text) == GATE_AT
+    _, body = notes.gate_email(text, BUCKET, "v7", NOTE, BUILD)
+    assert body.startswith(f"The nightly record has reached the gate of the sign test. The gate: {GATE_AT}.\n\n"
+                           "S1: passed. S2: did not pass. S3: did not pass. S4: passed.\n")
+    assert not COUNT.search(body) and "61.5" not in body
 
 
 @pytest.mark.parametrize("result", [

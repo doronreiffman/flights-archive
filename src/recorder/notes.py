@@ -203,15 +203,16 @@ NONE_PASSED = "No sign passed, so there is no split to show and no re-test to st
 def gate_email(result: bytes, bucket: str, version_id: str, note: str, build_id: str) -> tuple[str, str]:
     """The subject and body of the gate's email: the gate's time, whether each sign passed, where the stored result is
     and the command that reads it, and what waits. `result` is the stored result's text; the email gives no count and
-    no lift, which are read from the stored file. ValueError when its gate_at is not a string, or a sign of S1 to S4
-    lacks a true or false lift.passes."""
+    no lift, which are read from the stored file. `note` is the note of the night that sends it, a later night's when
+    an earlier send failed, so the words never say the gate was reached tonight. ValueError when its gate_at is not a
+    string, or a sign of S1 to S4 lacks a true or false lift.passes."""
     doc = _doc(result)
     gate_at = doc.get("gate_at")
     if not isinstance(gate_at, str):
         raise ValueError("the stored result names no gate: its gate_at is not a time")
     passes = _passes(doc)
     return GATE_SUBJECT, "\n\n".join([
-        f"The nightly record reached the gate of the sign test tonight. The gate: {gate_at}.",
+        f"The nightly record has reached the gate of the sign test. The gate: {gate_at}.",
         " ".join(f"{sign}: {'passed' if passed else 'did not pass'}." for sign, passed in passes.items()),
         f"The first result is stored once, locked, and is never replaced: {RESULT_KEY}, version {version_id}, in the "
         f"bucket {bucket}. To read it:\n"
@@ -219,8 +220,8 @@ def gate_email(result: bytes, bucket: str, version_id: str, note: str, build_id:
         f"--region il-central-1 result.json",
         'What waits for you: the result goes on "How this works", either way. '
         + (FOLLOW_ONS if any(passes.values()) else NONE_PASSED),
-        f'Tonight\'s note: {note}. Model build {build_id}. docs/nightly-record.md, "The gate, and how the owner '
-        'hears".',
+        f"Sent by the night whose note is {note}, model build {build_id}; the result's own metadata names the night "
+        'that stored it. docs/nightly-record.md, "The gate, and how the owner hears".',
     ])
 
 

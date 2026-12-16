@@ -1292,7 +1292,7 @@ COLLECTOR_MUTATIONS = {
     "recorder: a null gate read as reached": (RECORDER_NOTES, "    return NOT_REACHED if gate is None else gate\n", "    return gate\n"),
     "recorder: a sign's pass misread": (RECORDER_NOTES, 'lift.get("passes")', 'lift.get("clears_floor")'),
     "recorder: the re-test named when no sign passed": (RECORDER_NOTES, "(FOLLOW_ONS if any(passes.values()) else NONE_PASSED)", "FOLLOW_ONS"),
-    "recorder: the gate email gives the count": (RECORDER_NOTES, 'f"The nightly record reached the gate of the sign test tonight. The gate: {gate_at}.",', 'f"The nightly record reached the gate of the sign test tonight. The gate: {gate_at}. Cancelled in the row: {doc[\'row_cancelled\']}.",'),
+    "recorder: the gate email gives the count": (RECORDER_NOTES, 'f"The nightly record has reached the gate of the sign test. The gate: {gate_at}.",', 'f"The nightly record has reached the gate of the sign test. The gate: {gate_at}. Cancelled in the row: {doc[\'row_cancelled\']}.",'),
     "recorder: version check removed": (RECORDER_FROZEN, "    if found != (1, 0):\n", "    if False:\n"),
     "recorder: delete markers ignored": (RECORDER_FROZEN, "    found = (len(listed.versions), len(listed.delete_markers))\n", "    found = (len(listed.versions), 0)\n"),
     "recorder: version id not compared": (RECORDER_FROZEN, "    if version_id != listed.versions[0]:\n", "    if False:\n"),
