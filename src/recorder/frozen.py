@@ -6,10 +6,12 @@ function reads afterwards"; section 4, "So the function checks"; "The frozen rec
   with it must be the listed one, so a write between the listing and the read is caught too. Anything else stops the
   night before the frozen code runs. Their order is never read, only how many there are.
 - Two checks added after the build (design, section 4, "Two checks added after the build"). No version and no
-  delete marker, but the gate's marker there: the gate's email was sent only once a result was stored, so the result
-  was removed (a version deleted for good, as the console's delete does), and the night stops. One version: it must
-  carry the three labels the night stores it with, each a non-empty text, and its note must be a key under
-  `record-v1/nights/` that the bucket holds a version of; else a hand put it there, and the night stops.
+  delete marker, but a version of the gate's marker listed: the gate's email was sent only once a result was stored,
+  so the result was removed (a version deleted for good, as the console's delete does), and the night stops. The
+  marker is listed, not read: a hand's plain delete puts a delete marker on top, which hides it from a read of the
+  current object. One version: it must carry the three labels the night stores it with, each a non-empty text, and
+  its note must be a key under `record-v1/nights/` that the bucket holds a version of; else a hand put it there, or its
+  note was deleted for good, and the night stops.
 - The call: the stored result, if any, copied to `<out>/record-v1/result.json`, where the frozen code looks for it;
   then `timeline.record.main` called unchanged, with `--model` and `--out` and nothing else, in the work folder; then
   its exit code and the files it wrote read back.
@@ -86,21 +88,23 @@ def _check_labels(records: RecordBucket, current: Current) -> None:
     if not (note.startswith(NIGHTS) and records.versions(note).versions):
         raise StoredResultError(
             f"{RESULT_KEY} version {current.version_id} names the note {note!r}, which is no key under {NIGHTS} that "
-            "the bucket holds: the night writes its note before its result, so something other than the night put "
-            "this version there; the night stops before the frozen code runs")
+            "the bucket holds: either something other than the night put this version there, or its note was deleted "
+            "for good; the night stops before the frozen code runs")
 
 
 def read_stored(records: RecordBucket) -> Stored | None:
-    """The stored first result, or None when its key has no version and no delete marker and the gate's marker is
-    absent. StoredResultError, before any read of the key, when it holds more than one version or any delete marker,
-    or holds nothing while the gate's marker is there; and when the current object is missing, is not the one version
-    listed, or lacks the night's labels."""
+    """The stored first result, or None when its key has no version and no delete marker and the gate's marker has no
+    version either. StoredResultError, before any read of the key, when it holds more than one version or any delete
+    marker, or holds nothing while a version of the gate's marker is listed; and when the current object is missing,
+    is not the one version listed, or lacks the night's labels."""
     listed = records.versions(RESULT_KEY)
     found = (len(listed.versions), len(listed.delete_markers))
     if found == (0, 0):
         # The marker is written only once the gate's email was accepted, and that email is sent only once a result is
-        # stored: a marker with no result follows a removal
-        if records.read_current(GATE_MARKER) is not None:
+        # stored: a marker with no result follows a removal. Its versions are listed, delete markers ignored, as for
+        # the note: a hand's plain delete hides it from a read of the current object, and the night's emails' read of
+        # it (handler._due) only sends one more email, where here an absent marker would store a new "first" result
+        if records.versions(GATE_MARKER).versions:
             raise StoredResultError(
                 f"{RESULT_KEY} has no version and no delete marker, but {GATE_MARKER} is there: the gate's email was "
                 "sent, so a result was stored, and the key now holds none: it was removed; the night stops before the "

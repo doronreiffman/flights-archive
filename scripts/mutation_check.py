@@ -183,6 +183,12 @@ RECORDER_UNLABELLED = ("src/recorder/frozen.py", [
     "tests/test_recorder_handler.py::test_a_hand_upload_before_the_gate_stops_the_night"])
 RECORDER_ROUND_TRIP = ("src/recorder/bucket.py", [
     "tests/test_recorder_handler.py::test_the_gate_nights_result_passes_the_next_night"])
+# The gate's marker is listed, not read (the fix wave after the follow-up's review): a hand's plain delete on top of it
+# hides it from a read of the current object; a delete marker alone at its key is no marker.
+RECORDER_MARKER_HIDDEN = ("src/recorder/frozen.py", [
+    "tests/test_recorder_frozen.py::test_a_marker_deleted_by_hand_still_stops"])
+RECORDER_MARKER_GONE = ("src/recorder/frozen.py", [
+    "tests/test_recorder_frozen.py::test_a_marker_deleted_for_good_is_no_marker"])
 # The nightly record's night (src/recorder/handler.py, docs/nightly-record.md, "What one night does", steps 1 to 11):
 # the work folder emptied first, the extensions and the model's code checked, the stored result checked, the note
 # written once and locked, the first result stored once, locked, after it and only when none was, a raced or failed
@@ -1319,7 +1325,9 @@ COLLECTOR_MUTATIONS = {
     "recorder: tonight's result not compared with its progress": (RECORDER_FROZEN, "    if wrote and result != progress:\n", "    if False:\n"),
     "recorder: text read from result.json": (RECORDER_FROZEN, "        progress = (folder / PROGRESS).read_bytes()\n", "        progress = (folder / (RESULT if (folder / RESULT).exists() else PROGRESS)).read_bytes()\n"),
     # the stored result's two checks, added after the build: each removed, then each loosened
-    "recorder: a removed result taken as none": (RECORDER_REMOVED, "        if records.read_current(GATE_MARKER) is not None:\n", "        if False:\n"),
+    "recorder: a removed result taken as none": (RECORDER_REMOVED, "        if records.versions(GATE_MARKER).versions:\n", "        if False:\n"),
+    "recorder: the gate's marker read as its current object": (RECORDER_MARKER_HIDDEN, "records.versions(GATE_MARKER).versions", "records.read_current(GATE_MARKER) is not None"),
+    "recorder: a delete marker taken as the gate's marker": (RECORDER_MARKER_GONE, "records.versions(GATE_MARKER).versions", "any(records.versions(GATE_MARKER))"),
     "recorder: the night's labels not checked": (RECORDER_UNLABELLED, "    _check_labels(records, current)\n", ""),
     "recorder: an empty label taken": (RECORDER_FROZEN, "isinstance(metadata.get(label), str) and metadata[label]", "isinstance(metadata.get(label), str)"),
     "recorder: a label that is not text taken": (RECORDER_FROZEN, "isinstance(metadata.get(label), str) and metadata[label]", "metadata.get(label)"),

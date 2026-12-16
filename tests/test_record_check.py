@@ -308,12 +308,12 @@ def test_the_versions_are_printed_and_never_judged(check, models, tmp_path, caps
     text's comparison is the judge."""
     records = function_side(models, tmp_path / "function", stored=stored)
     doc = dry_run_doc(records)
-    doc["code"]["python"], doc["code"]["tzdata"] = "3.13.0", None  # made up: another Python, and no tzdata package
+    doc["code"]["python"], doc["code"]["tzdata"] = "0.0.0", None  # made up: no real Python, and no tzdata package
     set_dry_run(records, doc)
     real = importlib.metadata.version
 
     def version(name: str) -> str:
-        return "2031.1" if name == "tzdata" else real(name)  # made up: the Mac's package
+        return "0000.0" if name == "tzdata" else real(name)  # made up: no real tzdata version
 
     monkeypatch.setattr(importlib.metadata, "version", version)
     code, out, err = run_main(check, capsys, records, models, tmp_path / "work")
@@ -321,8 +321,8 @@ def test_the_versions_are_printed_and_never_judged(check, models, tmp_path, caps
     found = "none" if stored is None else (
         f"version v2, SHA-256 {sha256(stored)}, placed on both sides before the run")
     lines = out.splitlines()
-    assert lines[-7:-3] == [f"python: lambda 3.13.0, mac {platform.python_version()}",
-                            "tzdata: lambda not installed, mac 2031.1", ZONE_PATH, f"stored result: {found}"]
+    assert lines[-7:-3] == [f"python: lambda 0.0.0, mac {platform.python_version()}",
+                            "tzdata: lambda not installed, mac 0000.0", ZONE_PATH, f"stored result: {found}"]
     assert lines[-1] == check.IDENTICAL and err == ""
 
 

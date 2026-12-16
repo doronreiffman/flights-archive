@@ -3,9 +3,10 @@ function reads afterwards"; section 4, "So the function checks"; "The frozen rec
 
 The stored result is read only when its key holds exactly one version and no delete marker, the object read is that
 version, and its metadata carries the night's three labels, its note one the bucket holds; with no result, the night
-stops when the gate's marker says one was stored. It is copied where the frozen code looks for it; `timeline.record.main` is then called with the model
-and out folders and nothing else, in the work folder, and its exit code and files are read back. The real `main` runs
-here unpatched; every other `main` is a stand-in. Every text is made up.
+stops when the gate's marker says one was stored. It is copied where the frozen code looks for it;
+`timeline.record.main` is then called with the model and out folders and nothing else, in the work folder, and its exit
+code and files are read back. The real `main` runs here unpatched; every other `main` is a stand-in. Every text is made
+up.
 """
 import hashlib
 import os
@@ -53,7 +54,7 @@ def folders(tmp_path) -> tuple[Path, Path, Path]:
 def test_no_version_means_no_result():
     bucket = MemoryRecordBucket()
     assert read_stored(bucket) is None
-    assert bucket.ops == [("versions", RESULT_KEY), ("read_current", GATE_MARKER)]
+    assert bucket.ops == [("versions", RESULT_KEY), ("versions", GATE_MARKER)]
 
 
 def test_one_version_is_read_and_its_id_checked():
@@ -81,15 +82,29 @@ def test_the_gates_marker_with_no_result_stops():
     with pytest.raises(StoredResultError) as raised:
         read_stored(bucket)
     assert str(raised.value) == REMOVED
-    assert bucket.ops == [("versions", RESULT_KEY), ("read_current", GATE_MARKER)]
+    assert bucket.ops == [("versions", RESULT_KEY), ("versions", GATE_MARKER)]
 
 
-def test_a_marker_deleted_by_hand_is_no_marker():
-    """A plain delete puts a marker on top of the gate's marker: it reads as absent, as the night's emails read it
-    (src/recorder/handler.py, _due), so the removed result is not seen. The limit, stated."""
+def test_a_marker_deleted_by_hand_still_stops():
+    """A plain delete puts a delete marker on top of the gate's marker, and a read of the current object then finds
+    none; its version is still listed, so the removal is still seen. (The night's emails read the current object,
+    src/recorder/handler.py, _due: there an absent marker means one more email, here a new "first" result.)"""
     bucket = MemoryRecordBucket()
     bucket.put_new(GATE_MARKER, b'{"made_up": "marker"}')
     bucket.hand_delete(GATE_MARKER)
+    with pytest.raises(StoredResultError) as raised:
+        read_stored(bucket)
+    assert str(raised.value) == REMOVED
+
+
+def test_a_marker_deleted_for_good_is_no_marker():
+    """The limit, stated: a marker whose every version was deleted for good is no marker, and a delete marker left at
+    its key is none either."""
+    bucket = MemoryRecordBucket()
+    bucket.put_new(GATE_MARKER, b'{"made_up": "marker"}')
+    bucket.hand_delete(GATE_MARKER)
+    bucket.hand_delete_version(GATE_MARKER, "v1")
+    assert bucket.versions(GATE_MARKER) == ((), ("v2",))
     assert read_stored(bucket) is None
 
 
@@ -134,6 +149,11 @@ def test_a_label_that_is_not_text_stops():
         read_stored(bucket)
 
 
+NO_NOTE = (f"{RESULT_KEY} version v2 names the note {{note}}, which is no key under {NIGHTS} that the bucket holds: "
+           "either something other than the night put this version there, or its note was deleted for good; the night "
+           "stops before the frozen code runs")
+
+
 @pytest.mark.parametrize("note", [
     note_key(NOW.replace(second=32)),  # under the nights, and never written
     NOTE[:-len(".json")],  # the start of a note's key: a listing by prefix would find the note
@@ -147,11 +167,20 @@ def test_a_note_label_naming_no_note_the_bucket_holds_stops(note):
     bucket.ops.clear()
     with pytest.raises(StoredResultError) as raised:
         read_stored(bucket)
-    assert str(raised.value) == (
-        f"{RESULT_KEY} version v2 names the note {note!r}, which is no key under {NIGHTS} that the bucket holds: the "
-        "night writes its note before its result, so something other than the night put this version there; the "
-        "night stops before the frozen code runs")
+    assert str(raised.value) == NO_NOTE.format(note=repr(note))
     assert bucket.ops[:2] == [("versions", RESULT_KEY), ("read_current", RESULT_KEY)]
+
+
+def test_the_nights_own_result_whose_note_was_deleted_for_good_stops():
+    """The function's own result, locked, its note's one version deleted for good: the message does not call it a
+    hand's, since it is the night's."""
+    bucket = stored_once()
+    bucket.hand_delete_version(NOTE, "v1")
+    assert bucket.history[RESULT_KEY][0].lock is not None  # the night's own, locked
+    with pytest.raises(StoredResultError) as raised:
+        read_stored(bucket)
+    assert str(raised.value) == NO_NOTE.format(note=repr(NOTE))
+    assert "or its note was deleted for good" in str(raised.value)
 
 
 def test_a_note_deleted_by_hand_still_holds_its_version():
