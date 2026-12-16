@@ -188,7 +188,11 @@ RECORDER_HANDLER_GUARD = ("tests/test_recorder_handler.py", ["tests/test_recorde
 # DuckDB and tzdata pins and the folder's own samconfig.toml.
 RECORD_STACK = ("record-stack/template.yaml", ["tests/test_record_stack.py"])
 RECORD_LAYER = ("record-stack/layer/requirements.txt", ["tests/test_record_stack.py"])
-RECORD_SAMCONFIG = ("record-stack/samconfig.toml", ["tests/test_record_stack.py"])
+RECORD_SAMCONFIG = ("record-stack/samconfig.toml", ["tests/test_record_stack.py", "tests/test_deploy_record.py"])
+# The record stack's deploy script (scripts/deploy_record.sh): deploy_publish.sh's checks less the site bucket's, and
+# the tag guard: the four frozen timeline files held to tag record-v1, read as a tag only, before any AWS call and
+# again before the commit is read (docs/nightly-record.md, "Deploy and prove" and section 10, "Packaging").
+DEPLOY_RECORD = ("scripts/deploy_record.sh", ["tests/test_deploy_record.py"])
 
 # name -> (file, text as it stands, the broken replacement) ; model entries use MODEL below
 MODEL_MUTATIONS = {
@@ -1354,6 +1358,39 @@ COLLECTOR_MUTATIONS = {
     "record layer: another DuckDB": (RECORD_LAYER, "duckdb==1.5.6", "duckdb==1.5.5"),
     "record layer: tzdata unpinned": (RECORD_LAYER, "tzdata==2026.5", "tzdata>=2026.5"),
     "record samconfig: aimed at the publish stack": (RECORD_SAMCONFIG, 'stack_name = "flights-archive-record"', 'stack_name = "flights-archive-publish"'),
+    # the record stack's deploy script: the publish script's breaks, less the site bucket's (it reads none), then the
+    # tag guard's: removed, narrowed, a branch read as the tag, run only after the identity check, not run again
+    "deploy record: identity not checked": (DEPLOY_RECORD, 'if [ "$who" != "$EXPECTED" ]; then', "if false; then"),
+    "deploy record: stack not named": (DEPLOY_RECORD, ' --stack-name "$STACK"', ""),
+    "deploy record: build folder not named": (DEPLOY_RECORD, " --build-dir .aws-sam/build", ""),
+    "deploy record: commit not HEAD's": (DEPLOY_RECORD, 'commit=$(git -C "$ROOT" rev-parse HEAD)', 'commit=$(git -C "$ROOT" rev-parse HEAD~0^{tree})'),
+    "deploy record: any argument accepted": (DEPLOY_RECORD, '  *) echo "give the schedule\'s state, DISABLED or ENABLED, and nothing else; nothing deployed" >&2; exit 1 ;;', "  *) state=${1:-DISABLED} ;;"),
+    "deploy record: no argument taken as DISABLED": (DEPLOY_RECORD, "  1:DISABLED | 1:ENABLED) state=$1 ;;", "  0: | 1:DISABLED | 1:ENABLED) state=${1:-DISABLED} ;;"),
+    "deploy record: the stack name check removed": (DEPLOY_RECORD, 'if ! grep -qsxF "stack_name = \\"$STACK\\"" "$FOLDER/samconfig.toml"; then', "if false; then"),
+    "deploy record: changes no commit holds accepted": (DEPLOY_RECORD, 'if [ -n "$changes" ]; then', "if false; then"),
+    "deploy record: a tree git cannot read accepted": (DEPLOY_RECORD, 'if ! changes=$(git -C "$ROOT" status --porcelain --untracked-files=normal); then', 'if ! changes=$(git -C "$ROOT" status --porcelain --untracked-files=normal 2>/dev/null || true); then'),
+    "deploy record: ignored files counted as changes": (DEPLOY_RECORD, "--untracked-files=normal); then", "--untracked-files=normal --ignored); then"),
+    "deploy record: git's setting for new files followed": (DEPLOY_RECORD, " status --porcelain --untracked-files=normal)", " status --porcelain)"),
+    "deploy record: the tree checked only after the identity check": (DEPLOY_RECORD, "\nclean_tree\nfrozen_as_tagged\nwho=$(", "\nfrozen_as_tagged\nwho=$("),
+    "deploy record: the tree not checked again before the commit is read": (DEPLOY_RECORD, "clean_tree  # again: the tree may have changed while the prompts waited\n", ""),
+    "deploy record: the starting folder's tree checked": (DEPLOY_RECORD, 'git -C "$ROOT" status', "git status"),
+    "deploy record: model bucket not checked": (DEPLOY_RECORD, "  flights-archive-model-modelbucket-?*) ;;", "  *) ;;"),
+    "deploy record: any ping address accepted": (DEPLOY_RECORD, "  https://hc-ping.com/?*) ;;", "  *) ;;"),
+    "deploy record: a bare ping address accepted": (DEPLOY_RECORD, "  https://hc-ping.com/?*) ;;", "  https://hc-ping.com/*) ;;"),
+    "deploy record: the ping address printed": (DEPLOY_RECORD, "  https://hc-ping.com/?*) ;;", '  https://hc-ping.com/?*) echo "ping address: $url" ;;'),
+    "deploy record: ping address with a space accepted": (DEPLOY_RECORD, '  *[[:space:]]*) echo "the ping address has a space in it; nothing deployed" >&2; exit 1 ;;\n', ""),
+    "deploy record: any email accepted": (DEPLOY_RECORD, '  *) echo "the email address is not of the form name@domain.tld; nothing deployed" >&2; exit 1 ;;', "  *) ;;"),
+    "deploy record: an email with a space accepted": (DEPLOY_RECORD, '  *[[:space:]]*) echo "the email address has a space in it; nothing deployed" >&2; exit 1 ;;\n', ""),
+    "deploy record: the email printed": (DEPLOY_RECORD, "  ?*@?*.?*) ;;", '  ?*@?*.?*) echo "email address: $email" ;;'),
+    "deploy record: run where it was started": (DEPLOY_RECORD, 'cd "$FOLDER"\n', ""),
+    "deploy record: the address echoed at a terminal": (DEPLOY_RECORD, "  stty -echo\n", ""),
+    "deploy record: echo left off after an interrupt": (DEPLOY_RECORD, "  trap 'stty echo' EXIT\n", ""),
+    "deploy record: echo off through the email and sam deploy's confirmation": (DEPLOY_RECORD, "  stty echo\n", ""),
+    "deploy record: the tag check removed": (DEPLOY_RECORD, 'if ! git -C "$ROOT" diff --quiet "refs/tags/$TAG" -- \\\n    src/timeline/load.py src/timeline/counting.py src/timeline/rates.py src/timeline/record.py; then', "if false; then"),
+    "deploy record: the tag check narrowed to three files": (DEPLOY_RECORD, " src/timeline/rates.py", ""),
+    "deploy record: a branch named like the tag accepted": (DEPLOY_RECORD, '"refs/tags/$TAG"', '"$TAG"'),
+    "deploy record: the tag checked only after the identity check": (DEPLOY_RECORD, '\nfrozen_as_tagged\nwho=$(aws sts get-caller-identity --profile "$PROFILE" --query Arn --output text)\n', '\nwho=$(aws sts get-caller-identity --profile "$PROFILE" --query Arn --output text)\nfrozen_as_tagged\n'),
+    "deploy record: the tag not checked again before the commit is read": (DEPLOY_RECORD, "frozen_as_tagged  # again: a commit made meanwhile leaves the tree clean, so only this sees a change to the four\n", ""),
 }
 
 MUTATIONS = {name: (MODEL, old, new) for name, (old, new) in MODEL_MUTATIONS.items()} | COLLECTOR_MUTATIONS
