@@ -67,9 +67,9 @@ def test_one_version_is_read_and_its_id_checked():
 
 # --- check one: the gate's marker without a result -----------------------------------------------------------------
 
-REMOVED = (f"{RESULT_KEY} has no version and no delete marker, but {GATE_MARKER} is there: the gate's email was sent, "
-           "so a result was stored, and the key now holds none: it was removed; the night stops before the frozen "
-           "code runs")
+REMOVED = (f"{RESULT_KEY} has no version and no delete marker, but a version of {GATE_MARKER} is listed: unless the "
+           "marker was put there by hand, the gate's email was accepted, so a result was stored, and the key now holds "
+           "none: it was removed; the night stops before the frozen code runs")
 
 
 def test_the_gates_marker_with_no_result_stops():

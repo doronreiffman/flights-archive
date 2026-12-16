@@ -256,7 +256,7 @@ After the first result is stored, each night's run is compared with it by the fr
 | the record bucket | `s3:GetObject` | `record-v1/result.json` and `state/*` |
 | the record bucket | `s3:PutObject` | `state/*` and `dry-run/*` |
 | the record bucket | `s3:ListBucket` | so a missing marker answers 404, not 403 |
-| the record bucket | `s3:ListBucketVersions` | the one-version check |
+| the record bucket | `s3:ListBucketVersions` | the one-version check; since the two checks added after the build, also the gate's marker and the result's note (section 4) |
 | the email topic | `sns:Publish`, `sns:GetTopicAttributes` | that one topic |
 | logs | write | its own log group |
 

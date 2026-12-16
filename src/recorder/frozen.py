@@ -106,9 +106,9 @@ def read_stored(records: RecordBucket) -> Stored | None:
         # it (handler._due) only sends one more email, where here an absent marker would store a new "first" result
         if records.versions(GATE_MARKER).versions:
             raise StoredResultError(
-                f"{RESULT_KEY} has no version and no delete marker, but {GATE_MARKER} is there: the gate's email was "
-                "sent, so a result was stored, and the key now holds none: it was removed; the night stops before the "
-                "frozen code runs")
+                f"{RESULT_KEY} has no version and no delete marker, but a version of {GATE_MARKER} is listed: unless "
+                "the marker was put there by hand, the gate's email was accepted, so a result was stored, and the key "
+                "now holds none: it was removed; the night stops before the frozen code runs")
         return None
     if found != (1, 0):
         raise StoredResultError(
