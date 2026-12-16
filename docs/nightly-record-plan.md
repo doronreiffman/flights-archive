@@ -101,13 +101,14 @@ The input classes and failure modes the design implies but its test table does n
 
 ## Order, and why
 
+- **One build branch, `q33-record`,** cut from `main` at the plan's commit. Every task's commit lands on it, so the "Nothing live changes" diff against `main` compares the build with what is live; on `main` itself that diff would prove nothing. Each second track is a git worktree on a branch cut from `q33-record`, merged back at its join.
 - **Two tracks first**, at most two builders at once, since a slowed machine could cut off a mutation run, which the check counts as caught.
-  - Track A, in the main checkout: Task 1.
-  - Track B, in a git worktree: Task 2. It needs nothing from Task 1.
+  - Track A, on `q33-record`: Task 1.
+  - Track B, in a git worktree: Task 2. It needs nothing from Task 1. It creates no `src/recorder/__init__.py` (Task 1 makes it; the package imports without one until the join).
   - A worktree has no `.venv/`: its builder runs the main checkout's venv by its absolute path, from the worktree's root.
   - The main session joins Track B before Task 3. The files both change: `scripts/mutation_check.py` (each adds its own constants and entries after the publish check's, Track B below Track A's) and none else. Then the stale check and the full suite.
 - **Task 3** needs Task 1's bucket and Task 2's keys; **Task 4** puts the night together.
-- **Then two tracks again:** Task 5 then Task 6 (the deploy script's tests read Task 5's `samconfig.toml`), beside Task 7 (the proof script, which reads Task 4's dry-run file). They share only `scripts/mutation_check.py`.
+- **Then two tracks again:** Track C, on `q33-record`: Task 5 then Task 6 (the deploy script's tests read Task 5's `samconfig.toml`). Track D, in a git worktree cut after Task 4: Task 7 (the proof script, which reads Task 4's dry-run file). They share only `scripts/mutation_check.py` (Track D's entries below Track C's). The main session joins Track D before Task 8, then the stale check and the full suite.
 - **Task 8** reviews the whole branch before the documents describe it; Task 10 measures the counts the documents carry.
 
 | Task | What | Implementer | Track |
@@ -157,10 +158,10 @@ The design leaves these to the plan ("Left to the plan").
 - **The summary's fields** are in Task 4's interface. Against the design's sketch: `record_code_sha256` becomes `recorder_sha256` and `frozen_sha256`; `dry_run`, `tzdata` and `tzpath` are added, as in the publisher's.
 - **The emails' exact words** are in Task 2's interface.
 - **`SystemExit` from `main`** is caught in `frozen.call` and raised as a `RecordError`, so `run()`'s `except Exception` sends the `/fail` ping.
-- **The proof script**, after `scripts/publish_check.py`: it reads the newest file under `dry-run/`, refuses unless this checkout's three fingerprints are the file's, fetches the build's three tables by its own manifest, places the stored result the file names (checked by its SHA-256), runs `timeline.record` through `frozen.call`, and compares the text byte for byte and the exit code. It prints SHA-256 values, never the text.
+- **The proof script**, after `scripts/publish_check.py`: it reads the newest file under `dry-run/`, refuses unless this checkout's three fingerprints are the file's, fetches the build's three tables by its own manifest, places the stored result the file names (checked by its SHA-256), runs `timeline.record` through `frozen.call`, and compares the text byte for byte and the exit code. It prints SHA-256 values, never the text. The frozen code's own lines (stdout: the row's count; stderr on a difference: both texts) go to `record.log` in the work folder, as `scripts/nightly_check.py:173` sends them, since the proof's output goes into a public document.
 - **The layer** is `record-stack/layer/requirements.txt` (`duckdb==1.5.6`, `tzdata==2026.5`). The pins are held equal in `tests/test_record_stack.py` (see "Design and code", 6).
 - **A test ties the template's `record-v1/` resources to `timeline.record.TAG`** and to `recorder.notes.RESULT_KEY` (Task 5).
-- **Mutation entries** are listed in each task, by target file. Expected addition: about 130 entries (62 on `src/recorder/`, 28 on `record-stack/`, 31 on the deploy script, 9 on the proof script), and an estimated 15 minutes more on the full local run, half of it the deploy script's 31 entries at about 15 s each (`tests/test_deploy_publish.py` took 15 s on 2026-12-16; the rest is an estimate, measured at Task 10).
+- **Mutation entries** are listed in each task, by target file. Expected addition: about 132 entries (63 on `src/recorder/`, 28 on `record-stack/`, 31 on the deploy script, 10 on the proof script), and an estimated 15 minutes more on the full local run, half of it the deploy script's 31 entries at about 15 s each (`tests/test_deploy_publish.py` took 15 s on 2026-12-16; the rest is an estimate, measured at Task 10).
 
 ## Design and code
 
@@ -179,7 +180,7 @@ Where the plan departs from or adds to the design, and what in it proved ambiguo
 11. **The gate email reads two things from the stored file**: `gate_at`, and each sign's `lift.passes`. That is reading the frozen code's output, not computing; a stored file without them fails the night after the files are stored, and the next night tries again.
 12. **"Changes to other documents" waits for the deploy** (`:421`), and its sentences in the owner's voice are "proposed here for my approval". The approval of 2026-12-16 names the designer's calls, not these sentences, so checklist step 10 asks the owner for them before they go in.
 13. **Not confirmed here:**
-    - the type of `SubscriptionsConfirmed` in boto3's reply; `confirmed()` takes a whole number or its digits, and the dry run's summary shows the value;
+    - settled at the pre-flight scan: botocore's model gives `GetTopicAttributes`'s `Attributes` as a map of text to text, so `SubscriptionsConfirmed` arrives as digits (`"1"`); `confirmed()` takes a whole number or its digits, and the dry run's summary shows the value;
     - the account's unreserved concurrency for a third reservation of one (the design's "Unverified"); checklist step 2;
     - room on healthchecks.io's free plan for a fifth check; checklist step 2.
 
@@ -304,7 +305,7 @@ Implementer: integration (Opus). Design: section 4 (the keys, "The night's note"
   - `NOW = datetime(2026, 12, 17, 2, 20, 31, tzinfo=timezone.utc)`; `GATE_AT = "2027-01-16T22:00:00Z"`;
   - `ARCHIVE`: made-up `receipts` and `raw` facts, the four fields each;
   - `manifest(build_id: str, tables: dict[str, bytes]) -> bytes`: `publisher_helpers.manifest(...)` with `"archive": {"bucket": "flights-archive-archivebucket-test", **ARCHIVE}` added, as the model function writes it;
-  - `result_text(gate_at: str | None, passes: dict[str, bool], row_cancelled: int = 217, days: float = 61.5) -> bytes`: a made-up text in the frozen code's form (keys sorted, indent 2, a final newline), each sign with made-up `lift` and `scores` fields.
+  - `result_text(gate_at: str | None, passes: dict[str, bool], row_cancelled: int = 217, days: float = 61.5) -> bytes`: a made-up text in the frozen code's form (keys sorted, indent 2, a final newline), each sign with made-up `lift` and `scores` fields; for at least one sign `lift.clears_floor` is the opposite of its `passes`, so reading the wrong field shows.
 
 - [ ] **Step 1: Write the failing tests** (`tests/test_recorder_notes.py`):
   - `test_the_keys` (Review Focus 5), plain and under `israeli_machine` (`tests/test_timeline_words.py`): `RESULT_KEY == "record-v1/result.json"`; `note_key(NOW) == "record-v1/nights/20261217T022031Z.json"`; a naive time raises `ValueError`; `differs_marker(b"abc") == "state/told-differs-ba7816bf8f01.json"`.
@@ -319,6 +320,7 @@ Implementer: integration (Opus). Design: section 4 (the keys, "The night's note"
   - `test_the_differs_email_says_what_waits`: the key, the version id, the note's key, "find the cause" and the 12 hex.
   - `test_the_emails_carry_no_count`: for `result_text(GATE_AT, …, row_cancelled=217, days=61.5)`, neither email's subject or body holds `row_cancelled`, `lift`, `61.5` or a `217` with no letter or digit on either side.
   - `test_the_drill_email_asks_nothing`; `test_the_marker_body`.
+  - `test_the_subjects_fit_sns`: each of the three subjects is under 100 characters and holds no line break or control character (SNS's limit for `Publish`'s `Subject`, read from botocore's model at the pre-flight scan).
 - [ ] **Step 2: Run; fail.**
 - [ ] **Step 3: Implement.**
 - [ ] **Step 4: Run; pass.** Then the full suite.
@@ -356,7 +358,7 @@ Implementer: integration (Opus). Design: section 3 ("Copy, then run", "What the 
     - anything else: `StoredResultError` naming the counts found ("2 versions and 1 delete marker"), with no read.
   - `@dataclass(frozen=True) class Ran`: `exit_code: int`, `progress: bytes`, `result: bytes | None` (the `result.json` in the folder afterwards), `wrote_result: bool` (one is there that was not copied in).
   - `call(record_main: Callable[[list[str]], int], model_dir: Path, out_dir: Path, work: Path, stored: bytes | None) -> Ran`, in order:
-    1. `stored`, when given, written to `out_dir / TAG / RESULT`, its folders made;
+    1. `model_dir`, `out_dir` and `work` made absolute (`Path.resolve()`), so a relative folder still names the same place once `work` is the current folder; then `stored`, when given, written to `out_dir / TAG / RESULT`, its folders made;
     2. with `work` as the current folder, the old one restored in a `finally` (the work folder's parent when the old one no longer exists, as `publisher.handler._current_folder`): `record_main(["--model", str(model_dir), "--out", str(out_dir)])`; a `SystemExit` becomes `RecordError(f"timeline.record ended with SystemExit({code!r})")`;
     3. `RecordError` unless the return is an `int`, not a `bool`, and is 0 or 1;
     4. `progress.json` read; `RecordError` when missing, or when it is not UTF-8 JSON (the message names the exception's type only);
@@ -372,6 +374,7 @@ Implementer: integration (Opus). Design: section 3 ("Copy, then run", "What the 
   - `test_a_current_object_not_the_listed_version_stops`, parametrized over a hook on the read that does `hand_put` (another version id) and one that does `hand_delete` (no current object).
   - `test_a_key_beside_the_result_is_not_a_version_of_it` (Review Focus 3): `record-v1/result.json.bak` written by hand beside one stored result: `read_stored` returns the stored one.
   - `test_the_call_passes_exactly_model_and_out`: `argv == ["--model", str(model), "--out", str(out)]`.
+  - `test_relative_folders_name_the_same_place`: with `tmp_path` as the current folder, `call` given `Path("work/model")`, `Path("work/out")` and `Path("work")` and a stored result: the fake saw the absolute model and out folders and the stored bytes under `tmp_path / "work/out/record-v1/result.json"`.
   - `test_the_call_runs_in_the_work_folder_and_restores_the_current_folder`: the recorded cwd is `work`; `Path.cwd()` after equals before, after a return and after a raise.
   - `test_the_stored_result_is_placed_where_the_frozen_code_reads_it`: the fake saw `out/record-v1/result.json` holding the stored bytes before its own run; `wrote_result` is false; `result` is the stored bytes.
   - `test_exit_0_and_1_are_answers_and_any_other_fails`, parametrized: 0 and 1 give `Ran`; 2, 3, `None` and `True` raise `RecordError`.
@@ -392,6 +395,7 @@ Implementer: integration (Opus). Design: section 3 ("Copy, then run", "What the 
   - "recorder: version id not compared" and "recorder: a missing current object read as no result" → `test_a_current_object_not_the_listed_version_stops`;
   - "recorder: stored result placed at the wrong path" (`RESULT` → `"stored.json"`) → `test_the_stored_result_is_placed_where_the_frozen_code_reads_it`;
   - "recorder: an extra argument" (`"--retest", "S1"` appended) → `test_the_call_passes_exactly_model_and_out`;
+  - "recorder: folders not made absolute" → `test_relative_folders_name_the_same_place`;
   - "recorder: work folder not the current folder" and "recorder: current folder not restored" → `test_the_call_runs_in_the_work_folder_and_restores_the_current_folder`;
   - "recorder: exit code ignored" and "recorder: exit 1 a failure" → `test_exit_0_and_1_are_answers_and_any_other_fails`;
   - "recorder: SystemExit not caught" → `test_a_system_exit_from_the_frozen_code_is_a_record_error`;
@@ -463,7 +467,7 @@ Implementer: integration (Opus). Design: "What one night does", steps 1 to 11; s
     - no result, no marker, no email; the summary's `action` is `recorded`, `gate` `not reached`, `result` `none`.
   - `test_a_later_night_compares_with_the_stored_result`: a stored result put as the function puts it, with its gate marker; the real `main`:
     - the same bytes as tonight's text: exit 0, `result` `stored`, no email;
-    - one byte more: exit 1, `action` `differs`, the night good; one differs email; its marker after the send in `ops`.
+    - one byte more: exit 1, `action` `differs`, the night good; the night's note holds `exit_code` 1 and tonight's text as its `progress`; one differs email; its marker after the send in `ops`.
   - `test_one_email_for_each_differing_text`: with `fake_record` and a stored result: a differing text emails once; the same text the next night sends nothing; another text sends again.
   - `test_the_gate_night_stores_the_result_after_the_note_and_emails`: `fake_record(GATE, result=GATE)`: in `records.ops`, the note's put, the result's put, the marker read, the marker's put; the result locked, its metadata naming the note, `BUILD` and `COMMIT`; the gate email names `RESULT_KEY` and the version id; the summary's `result` is `stored tonight` and `gate` is `GATE_AT`.
   - `test_a_result_is_stored_only_when_none_was_and_the_frozen_code_wrote_one`: a stored result and a run that writes none of its own: no result put; no stored result and none written: no result put.
@@ -473,10 +477,10 @@ Implementer: integration (Opus). Design: "What one night does", steps 1 to 11; s
   - `test_a_failed_result_put_fails_the_night_and_the_next_night_stores_its_own`: a `ClientError` on the result's put: the note is stored, no result, no email, `/fail`; the next night (`NOW + 1 day`) stores its own run's result and sends the gate email.
   - `test_a_failed_send_stores_everything_marks_nothing_and_fails`: the gate night with a mailer that raises: note and result stored, no marker, `NotTold`, `/fail` naming the gate's email; the next night sends it and writes the marker.
   - `test_no_confirmed_subscription_sends_nothing_stores_everything_and_fails`: `subscriptions=lambda: 0`, on a gate night and on a plain night: the files stored, no `mailer` call, no marker, `NotTold`; the summary line is logged with `email` `not sent: no confirmed subscription`.
-  - `test_the_summary_says_where_the_gate_stands_and_carries_no_count`, parametrized over the three actions: the keys exactly; `memory_mb.size == 3008`; `seconds_left == 800.0`; on a gate night with `row_cancelled=217, days=61.5`, the logged line and the success ping hold `GATE_AT` and neither `row_cancelled`, `61.5` nor a `217` with no letter or digit on either side.
+  - `test_the_summary_says_where_the_gate_stands_and_carries_no_count`, parametrized over the three actions: the keys exactly; `memory_mb.size == 3008`; `seconds_left == 800.0`; on a gate night with `row_cancelled=217, days=61.5`, the logged line and the success ping hold `GATE_AT` and neither `row_cancelled`, `61.5` nor a `217` with no letter or digit on either side. The measured fields (`seconds`, `seconds_left`, `memory_mb`, `tmp_mb`) are left out before that text check, since a measured figure such as a 217.4 MB peak could hold the digits by chance; the test checks them only by their keys and types.
   - `test_a_dry_run_stores_no_note_no_result_and_sends_nothing`: with `fake_record(GATE, result=GATE)` and `subscriptions=lambda: 0`: `records.ops` hold the listing and one `put_new` under `dry-run/`; its body is a note with `mode` `dry_run`, the text and exit code; no `put_locked`; no email; the summary's `action` is `dry_run` and `dry_run` names the key.
   - `test_no_note_on_a_drill_or_a_failed_night`.
-  - `test_pings_start_then_success_with_the_summary`; `test_each_failure_pings_fail_with_its_reason`, parametrized over a model of other code, a table whose hash differs, a manifest without archive facts, two versions of the result, an exit of 2, a `SystemExit`, no `progress.json`, and a note key already taken; `test_no_healthcheck_url_means_empty_ping_urls`.
+  - `test_pings_start_then_success_with_the_summary`; `test_each_failure_pings_fail_with_its_reason`, parametrized over no `latest.json`, a model of other code, a table whose hash differs, a table one byte short (`MemoryBucket.short`), a manifest without archive facts, two versions of the result, an exit of 2, a `SystemExit`, no `progress.json`, and a note key already taken; `test_no_healthcheck_url_means_empty_ping_urls`.
   - `test_no_failure_reason_carries_the_records_text` (Review Focus 2): over a `progress.json` of `b'{"row_cancelled": 217,'`, a written result that is not tonight's progress, and a stored result whose signs lack `passes`: the `/fail` body holds neither `row_cancelled` nor such a `217`.
   - `test_the_drill_fails_before_reading_anything_and_sends_the_test_email`: `DrillError`; both buckets' `ops` empty; one email, the drill's; the `/fail` reason names the nightly record and "test email sent". `test_a_drill_whose_email_fails_says_so`.
   - `test_a_warm_start_leaves_nothing_from_last_night` (Review Focus 1): `work_dir` holds `out/record-v1/result.json` (another text), `model/` and a stray file; with no stored result and the real `main`, the night's exit is 0 and its action `recorded`; the leftovers are gone; `Path.cwd()` is restored after a success and after a failing night.
@@ -502,7 +506,7 @@ Implementer: integration (Opus). Design: "What one night does", steps 1 to 11; s
   - "recorder: result stored when one was copied in" → `test_a_result_is_stored_only_when_none_was_and_the_frozen_code_wrote_one`;
   - "recorder: result stored before the note" and "recorder: result put unlocked" (`put_new` for the result) → `test_the_gate_night_stores_the_result_after_the_note_and_emails`;
   - "recorder: a raced result put swallowed" → `test_a_raced_result_is_refused_and_the_stored_object_unchanged`;
-  - "recorder: a gate email with no result stored" (the gate email due on `ran.wrote_result` alone) → `test_a_failed_result_put_fails_the_night_and_the_next_night_stores_its_own`;
+  - "recorder: a gate email with no result stored" (the gate email sent before the result's put) → `test_a_failed_result_put_fails_the_night_and_the_next_night_stores_its_own`;
   - "recorder: a differing night failed" and "recorder: an email every differing night" → `test_a_later_night_compares_with_the_stored_result` and `test_one_email_for_each_differing_text`;
   - "recorder: marker before the send" and "recorder: a failed send swallowed" → `test_a_failed_send_stores_everything_marks_nothing_and_fails`;
   - "recorder: subscription check removed" and "recorder: subscriptions checked before the files are stored" → `test_no_confirmed_subscription_sends_nothing_stores_everything_and_fails`;
@@ -631,6 +635,7 @@ Implementer: integration (Opus). Design: "Deploy and prove" (the script's paragr
   - `test_no_argument_deploys_nothing`; `test_an_unknown_argument_deploys_nothing` (`enabled`, `--stack-name flights-archive`, `ENABLED extra`, `ENABLED --skip-tag-check`).
   - `test_another_account_deploys_nothing`; `test_a_samconfig_naming_another_stack_deploys_nothing` (`flights-archive-publish`).
   - `test_changes_no_commit_holds_deploy_nothing` (changed, staged, new); `test_a_change_made_after_the_first_check_deploys_nothing`; `test_an_ignored_file_is_not_a_change`.
+  - `test_a_new_file_counts_whatever_git_is_set_to_show`, `test_the_tree_checked_is_the_scripts_own` and `test_outside_a_git_checkout_deploys_nothing`, as in `tests/test_deploy_publish.py`: three of the 26 renamed entries are caught by these alone. The last asserts "not a git checkout" in standard error, since a folder outside git also fails the tag guard, which would hide the clean-tree check's refusal.
   - `test_a_frozen_file_that_differs_from_the_tag_deploys_nothing`, parametrized over the four files: a committed change after the tag; refused before any call (`calls == []`).
   - `test_without_the_tag_nothing_deploys`: `tagged=False`; refused, no call, the reason names `record-v1`.
   - `test_a_branch_named_like_the_tag_is_not_the_tag`: no tag, a branch `record-v1` at `HEAD`; refused.
@@ -674,11 +679,11 @@ Implementer: integration (Opus). Design: "Deploy and prove", steps 5 and 6; "The
     3. `check_code(doc, fingerprint())`;
     4. `models.read(f"models/{build_id}/manifest.json")`, or `Refused` ("removed by the model's 30-day clean-up?"); `fetch_tables(...)` into `work / "model"` (`ModelError` → `Refused`);
     5. `stored_result(...)`;
-    6. `ran = call(record_main, work / "model", work / "mac", work, stored)`;
+    6. `ran = call(record_main, work / "model", work / "mac", work, stored)`, with standard output and standard error sent to `work / "record.log"` (`contextlib.redirect_stdout` and `redirect_stderr`, as `scripts/nightly_check.py:173`): the frozen code prints the row's count, and on a difference both texts, and this script's output goes into a public document;
     7. printed: the key read, the model build, the commit, the three fingerprints, `text SHA-256: lambda <x>, mac <y>`, `exit code: lambda <a>, mac <b>`, then `IDENTICAL`, or each of `text differs` and `exit code differs`.
 
     It returns 0 when identical and 1 on any difference.
-  - `main(argv: list[str], opener: Callable[[str], Bucket] = open_bucket, record_main=timeline.record.main) -> int`: `Refused` becomes its message on standard error and exit 2.
+  - `main(argv: list[str], opener: Callable[[str], Bucket] = open_bucket, record_main=timeline.record.main) -> int`: `check_work(args.work)` before `opener` is called, a local refusal before the identity check, as `scripts/publish_check.py:142`; `Refused` becomes its message on standard error and exit 2.
 
 - [ ] **Step 1: Write the failing tests.** The "Lambda" side is Task 4's `run` in dry-run mode with the real `main` on `model_dir`, into a `MemoryRecordBucket`; `main` gets `opener` returning that bucket or the model bucket by name.
   - `test_the_same_model_and_code_compare_identical`: exit 0, `IDENTICAL`.
@@ -687,7 +692,8 @@ Implementer: integration (Opus). Design: "Deploy and prove", steps 5 and 6; "The
   - `test_another_fingerprint_is_refused`, parametrized over `recorder_sha256`, one of `frozen_sha256`'s hashes and `model_fingerprint`: exit 2; `record_main` never called.
   - `test_a_stored_result_is_placed_before_the_run`: a stored result equal to the text (the function's own put), then a dry run: the proof exits 0 with exit code 0 on both sides; after a `hand_put` changes `record-v1/result.json`, it is refused.
   - `test_no_dry_run_is_refused`; `test_the_newest_dry_run_is_read` (two files); `test_a_model_cleaned_up_is_refused`; `test_a_work_folder_in_use_is_refused`.
-  - `test_the_output_carries_no_count`: the printed output holds neither `row_cancelled` nor any line of the text.
+  - `test_the_output_carries_no_count`, with `capfd` (both streams, at the file level): on an identical proof, and on one whose stored result differs from the run (both sides exit 1, so the real `main` prints both texts to standard error), neither stream holds "cancelled in the row", "Stored:", `row_cancelled` or any line of the text; `work / "record.log"` holds "cancelled in the row".
+  - `test_a_work_folder_in_use_is_refused_before_any_bucket_is_opened`: `opener` never called.
   - `test_the_proof_runs_the_real_frozen_code`: the `record_main` defaults of `compare` and `main` are `timeline.record.main`.
 - [ ] **Step 2: Run; fail.**
 - [ ] **Step 3: Implement.**
@@ -697,7 +703,7 @@ Implementer: integration (Opus). Design: "Deploy and prove", steps 5 and 6; "The
   - "record check: exit code not compared" → `test_another_exit_code_is_a_difference`;
   - "record check: recorder code not compared", "record check: frozen files not compared" and "record check: model code not compared" → `test_another_fingerprint_is_refused`;
   - "record check: stored result not placed" and "record check: stored result's hash not checked" → `test_a_stored_result_is_placed_before_the_run`;
-  - "record check: the text printed" (a `print` of the text added) → `test_the_output_carries_no_count`.
+  - "record check: the text printed" (a `print` of the text added) and "record check: the frozen code's lines printed" (the two redirects removed) → `test_the_output_carries_no_count`.
 
   Run the entries of `scripts/record_check.py`.
 - [ ] **Step 6: Commit.** Message: `q33: scripts/record_check.py: a dry run's text and exit code against a run of timeline.record on this machine of the same model, the stored result placed as the function placed it, three fingerprints checked first; no count printed`.
@@ -746,7 +752,7 @@ Implementer: transcription (Sonnet). Every claim is checked against the code as 
 
 ## Deploy and prove: the owner's checklist
 
-Not agent tasks. Each step is on the owner's go, at the terminal, from the merged and pushed `main`. Every AWS command uses `--profile flights-sam --region il-central-1`, after `aws sts get-caller-identity --profile flights-sam` shows account 137953273942 and user doron-admin. The steps are the design's "Deploy and prove", 1 to 10.
+Not agent tasks. Each step is on the owner's go, at the terminal, from the merged and pushed `main`. Every AWS command uses `--profile flights-sam --region il-central-1`, after `aws sts get-caller-identity --profile flights-sam` shows account 137953273942 and user doron-admin. The steps are the design's "Deploy and prove", 1 to 10, with the documents the deploy makes true added as step 10, so the design's step 10 is step 11 here.
 
 1. **Before any deploy:** the code is merged with its tests, its mutation entries and a fresh review (Tasks 8 and 10).
 2. **One healthchecks.io check**, period 1 day, grace 1 hour, its address in no file. First confirm that the free plan has room for a fifth check, and read the account's unreserved concurrency with `aws lambda get-account-settings`: a third reservation of one needs 100 left unreserved after it.
@@ -775,3 +781,13 @@ To switch it off: `sh scripts/deploy_record.sh DISABLED`. What is stored stays, 
 ## Deviations
 
 Departures from the plan, in the order they were made, each with its reason.
+
+1. **The pre-flight scan (2026-12-16).** A fresh Opus reviewer read this plan against the design and the code, read-only; the main session checked each finding against its source (the file and line, or a command's output) before folding it in. Twelve findings; every one held, and one detail of one was wrong (SNS subjects need not be ASCII: botocore's model says UTF-8, under 100 characters, no line breaks). Changed:
+   - **The proof script printed the row's count** (`src/timeline/record.py:320-321`, and both texts on a difference, `:328-330`), and checklist step 6 puts its output in a public document; the planned test looked only for `row_cancelled` and the text's lines. Task 7 now sends both streams to `record.log`, tests both with `capfd`, and has one more entry.
+   - **A relative `--work` folder broke the proof:** `call` changes into `work` and then passed relative paths. Task 3's `call` makes its folders absolute first, with a test and an entry.
+   - **One Task 4 entry named a test that cannot catch it** ("a gate email with no result stored": in that test the put fails before any email is due). The break is now the email sent before the result's put, the design's break in its words.
+   - **Task 6 lacked three tests** that three of the renamed deploy entries need (`tests/test_deploy_publish.py`); added, the last asserting "not a git checkout".
+   - **Two cases of the design's "Reading the model" row** (a missing pointer, a table whose size differs) added to Task 4's failure list; the "differing run" test now asserts the note's exit code and text; the summary's no-count check leaves out the measured fields, which could hold the digits by chance; `result_text` makes `clears_floor` differ from `passes` for one sign; a test holds the three subjects to SNS's limit.
+   - **Order:** one build branch, `q33-record`, so the diff against `main` means something; which track is a worktree and when each joins; Track B creates no `__init__.py`; the proof's `main` checks its work folder before opening a bucket.
+   - **Settled:** `SubscriptionsConfirmed` arrives as text (botocore's model). The checklist's numbering against the design's is stated.
+   - The expected entries are now about 132.
