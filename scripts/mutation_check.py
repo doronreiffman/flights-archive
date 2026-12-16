@@ -180,6 +180,10 @@ RECORDER_FROZEN = ("src/recorder/frozen.py", ["tests/test_recorder_frozen.py"])
 # differing text, a topic with no confirmed subscription failing the night after the files are stored, the pings, and
 # no count in the summary; the guard on what src/recorder/ may import or use of the frozen record.
 RECORDER_HANDLER = ("src/recorder/handler.py", ["tests/test_recorder_handler.py"])
+# The guard on what src/recorder/ may use of the frozen record lives in the test file itself
+# (tests/test_recorder_handler.py, misdeeds): an import of timeline or model under another name is refused, so
+# the break is written into that file and its own refused cases must catch it.
+RECORDER_HANDLER_GUARD = ("tests/test_recorder_handler.py", ["tests/test_recorder_handler.py"])
 
 # name -> (file, text as it stands, the broken replacement) ; model entries use MODEL below
 MODEL_MUTATIONS = {
@@ -1312,6 +1316,7 @@ COLLECTOR_MUTATIONS = {
     "recorder: extensions not checked": (RECORDER_HANDLER, "    if found:\n        raise ExtensionError", "    if False:\n        raise ExtensionError"),
     "recorder: imports timeline.counting": (RECORDER_HANDLER, "import timeline.record\n", "import timeline.counting\nimport timeline.record\n"),
     "recorder: reads COUNTING_START": (RECORDER_HANDLER, 'WORK_DIR = Path("/tmp/record")  #', 'STARTS = timeline.record.COUNTING_START\nWORK_DIR = Path("/tmp/record")  #'),
+    "recorder test: the guard accepts an aliased frozen import": (RECORDER_HANDLER_GUARD, '    bad += [f"imports {name} under another name" for name in aliased(tree)]\n', ""),
 }
 
 MUTATIONS = {name: (MODEL, old, new) for name, (old, new) in MODEL_MUTATIONS.items()} | COLLECTOR_MUTATIONS

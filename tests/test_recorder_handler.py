@@ -583,23 +583,38 @@ def no_passes(text: bytes) -> bytes:
     return (json.dumps(doc, sort_keys=True, indent=2) + "\n").encode()
 
 
+# What a failure's reason must never hold: the text's counters and the lift's fields, as the text holds them, and the
+# made-up figures result_text gives S1 and the row. "lift" is screened as the quoted key: the gate email's refusal
+# names the field lift.passes (src/recorder/notes.py, _passes), a name and no figure.
+SCREENED = ("row_cancelled", "cancelled_with", "flights_with", '"lift"', "61.5")
+FIGURES = re.compile(r"(?<![A-Za-z0-9])(?:217|31|802|160|11344)(?![A-Za-z0-9])")  # the row's count, S1's lift
+CUT_SHORT = (b'{"row_cancelled": 217, "days": 61.5, "signs": {"S1": {"lift": {"cancelled_with": 31, '
+             b'"flights_with": 802, "cancelled_without": 160, "flights_without": 11344,')  # not JSON: cut short
+
+
 @pytest.mark.parametrize("case", ["a progress.json that is not JSON", "a result that is not tonight's progress",
                                   "a stored result whose signs lack passes"])
 def test_no_failure_reason_carries_the_records_text(world, case):
     if case == "a progress.json that is not JSON":
-        record, kind = fake_record(b'{"row_cancelled": 217,'), RecordError
+        texts = [CUT_SHORT]
+        record, kind = fake_record(CUT_SHORT), RecordError
     elif case == "a result that is not tonight's progress":
-        record, kind = fake_record(GATE, result=LATER), RecordError  # each holds "row_cancelled": 217
+        texts = [GATE, LATER]
+        record, kind = fake_record(GATE, result=LATER), RecordError
     else:
         stored = no_passes(GATE)
-        assert b'"row_cancelled": 217' in stored
+        texts = [stored]
         store(world.records, stored, told=False)
         record, kind = fake_record(stored), ValueError
+    for text in texts:  # the screen looks for what the texts hold
+        assert all(word.encode() in text for word in SCREENED)
+        assert sorted(set(FIGURES.findall(text.decode()))) == ["11344", "160", "217", "31", "802"]
     with pytest.raises(kind) as info:
         world.night(record)
     failed_with(world, info.value)
     reason = world.pings[-1][1]
-    assert "row_cancelled" not in reason and not BARE_217.search(reason)
+    assert [word for word in SCREENED if word in reason] == []
+    assert FIGURES.findall(reason) == [] and not BARE_217.search(reason)
 
 
 # --- the work folder, the machine's zone, the extensions and the clock ---------------------------------------------
@@ -717,15 +732,42 @@ def chains(tree: ast.AST) -> list[str]:
     return found
 
 
+ALIAS_FREE = ("timeline", "model")  # an import of these, or of a module under them, never takes an `as` name
+DYNAMIC = ("getattr", "import_module", "__import__")  # a lookup by text, which no walk of the names can read
+
+
+def aliased(tree: ast.AST) -> list[str]:
+    """Each import of timeline, model or a module under them that carries an `as` name: the frozen modules' names
+    are read off the source, and an alias would hide them (`import timeline.record as tr; tr.COUNTING_START`)."""
+    found = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            found += [alias.name for alias in node.names if alias.asname and alias.name.split(".")[0] in ALIAS_FREE]
+        elif isinstance(node, ast.ImportFrom) and node.module and node.module.split(".")[0] in ALIAS_FREE:
+            found += [f"{node.module}.{alias.name}" for alias in node.names if alias.asname]
+    return found
+
+
+def dynamic(tree: ast.AST) -> list[str]:
+    """Each call of getattr, importlib.import_module or __import__, by its name or as an attribute."""
+    return [ast.unparse(node) for node in ast.walk(tree) if isinstance(node, ast.Call) and (
+        (isinstance(node.func, ast.Name) and node.func.id in DYNAMIC)
+        or (isinstance(node.func, ast.Attribute) and node.func.attr in DYNAMIC))]
+
+
 def misdeeds(path: Path, source: str | None = None) -> list[str]:
-    """Each import src/recorder/ may not make, each use of a frozen module beyond its two names, and, by the
-    publisher's guard, each setattr call and each assignment to an attribute of any name but self."""
+    """Each import src/recorder/ may not make, each use of a frozen module beyond its two names, each import of
+    timeline or model under another name, each lookup by text, and, by the publisher's guard, each setattr call and
+    each assignment to an attribute of any name but self."""
     text = source if source is not None else path.read_text(encoding="utf-8")
+    tree = ast.parse(text)
     bad = [found for found in publisher_misdeeds(path, text) if not found.startswith("imports ")]
     bad += [f"imports {name}" for name in imported(path, text)
             if name.split(".")[0] not in ALLOWED | sys.stdlib_module_names
             or any(name == banned or name.startswith(banned + ".") for banned in BANNED) or frozen_use(name)]
-    bad += [f"uses {chain}" for chain in chains(ast.parse(text)) if frozen_use(chain)]
+    bad += [f"uses {chain}" for chain in chains(tree) if frozen_use(chain)]
+    bad += [f"imports {name} under another name" for name in aliased(tree)]
+    bad += [f"looks up by text: {call}" for call in dynamic(tree)]
     return bad
 
 
@@ -745,6 +787,11 @@ def test_recorder_imports_and_patches_nothing_it_should_not():
     'setattr(record, "TAG", "x")', 'record.TAG = "x"', "import timeline.load", "from timeline.rates import x",
     "import model.build", "model.stage.MARKER", "from model.stage import MARKER", "import requests",
     "import http.client", "import yaml",
+    # an alias or a lookup by text hides the name the walk reads
+    "import timeline.record as tr\ntr.COUNTING_START", "from timeline import record as tr\ntr.run()",
+    'getattr(timeline.record, "COUNTING_START")', 'importlib.import_module("timeline.counting")',
+    "from timeline.record import main as run_it", "import model.stage as stage", "import timeline as t",
+    '__import__("timeline.counting")', 'from importlib import import_module\nimport_module("timeline.rates")',
 ])
 def test_the_guard_refuses_what_recorder_may_not_do(source):
     assert misdeeds(RECORDER / "x.py", source) != []
@@ -754,6 +801,7 @@ def test_the_guard_refuses_what_recorder_may_not_do(source):
     "from timeline.record import TAG, main", "import timeline.record", "timeline.record.main([])",
     "from model.stage import fingerprint", "from publisher import source", "record.TAG", "records.put_new(k, b)",
     "import boto3", "from nightly.handler import ping", "from . import notes", "import json", "self.name = name",
+    "import datetime as dt", "from publisher import source as reader",  # an alias outside timeline and model
 ])
 def test_the_guard_allows_the_rest(source):
     assert misdeeds(RECORDER / "x.py", source) == []
