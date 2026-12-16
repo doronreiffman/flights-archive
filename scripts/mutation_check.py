@@ -173,6 +173,22 @@ RECORDER_NOTES = ("src/recorder/notes.py", ["tests/test_recorder_notes.py"])
 # absolute folders, the work folder current and the old one restored, exits 0 and 1 the answers, SystemExit caught,
 # progress.json read as JSON, and a result written tonight the same bytes as tonight's progress.
 RECORDER_FROZEN = ("src/recorder/frozen.py", ["tests/test_recorder_frozen.py"])
+# The stored result's two checks, added after the build (src/recorder/frozen.py; docs/nightly-record.md, section 4,
+# "Two checks added after the build"), each removed and caught by the night it protects: the gate's marker with no
+# result (a result deleted for good after the gate's email), and the night's labels (a hand upload before the gate);
+# and the labels the gate night stores, given back by the in-memory bucket so that the next night passes.
+RECORDER_REMOVED = ("src/recorder/frozen.py", [
+    "tests/test_recorder_handler.py::test_a_result_removed_after_the_gate_stops_the_night_and_the_dry_run"])
+RECORDER_UNLABELLED = ("src/recorder/frozen.py", [
+    "tests/test_recorder_handler.py::test_a_hand_upload_before_the_gate_stops_the_night"])
+RECORDER_ROUND_TRIP = ("src/recorder/bucket.py", [
+    "tests/test_recorder_handler.py::test_the_gate_nights_result_passes_the_next_night"])
+# The gate's marker is listed, not read (the fix wave after the follow-up's review): a hand's plain delete on top of it
+# hides it from a read of the current object; a delete marker alone at its key is no marker.
+RECORDER_MARKER_HIDDEN = ("src/recorder/frozen.py", [
+    "tests/test_recorder_frozen.py::test_a_marker_deleted_by_hand_still_stops"])
+RECORDER_MARKER_GONE = ("src/recorder/frozen.py", [
+    "tests/test_recorder_frozen.py::test_a_marker_deleted_for_good_is_no_marker"])
 # The nightly record's night (src/recorder/handler.py, docs/nightly-record.md, "What one night does", steps 1 to 11):
 # the work folder emptied first, the extensions and the model's code checked, the stored result checked, the note
 # written once and locked, the first result stored once, locked, after it and only when none was, a raced or failed
@@ -1308,6 +1324,19 @@ COLLECTOR_MUTATIONS = {
     "recorder: progress not read as JSON": (RECORDER_FROZEN, '        json.loads(progress.decode("utf-8"))\n', '        progress.decode("utf-8")\n'),
     "recorder: tonight's result not compared with its progress": (RECORDER_FROZEN, "    if wrote and result != progress:\n", "    if False:\n"),
     "recorder: text read from result.json": (RECORDER_FROZEN, "        progress = (folder / PROGRESS).read_bytes()\n", "        progress = (folder / (RESULT if (folder / RESULT).exists() else PROGRESS)).read_bytes()\n"),
+    # the stored result's two checks, added after the build: each removed, then each loosened
+    "recorder: a removed result taken as none": (RECORDER_REMOVED, "        if records.versions(GATE_MARKER).versions:\n", "        if False:\n"),
+    "recorder: the gate's marker read as its current object": (RECORDER_MARKER_HIDDEN, "records.versions(GATE_MARKER).versions", "records.read_current(GATE_MARKER) is not None"),
+    "recorder: a delete marker taken as the gate's marker": (RECORDER_MARKER_GONE, "records.versions(GATE_MARKER).versions", "any(records.versions(GATE_MARKER))"),
+    "recorder: the night's labels not checked": (RECORDER_UNLABELLED, "    _check_labels(records, current)\n", ""),
+    "recorder: an empty label taken": (RECORDER_FROZEN, "isinstance(metadata.get(label), str) and metadata[label]", "isinstance(metadata.get(label), str)"),
+    "recorder: a label that is not text taken": (RECORDER_FROZEN, "isinstance(metadata.get(label), str) and metadata[label]", "metadata.get(label)"),
+    "recorder: a note the bucket does not hold taken": (RECORDER_FROZEN, "note.startswith(NIGHTS) and records.versions(note).versions", "note.startswith(NIGHTS)"),
+    "recorder: a note outside the nights taken": (RECORDER_FROZEN, "note.startswith(NIGHTS) and records.versions(note).versions", "records.versions(note).versions"),
+    "recorder: a note matched by prefix": (RECORDER_FROZEN, "note.startswith(NIGHTS) and records.versions(note).versions", "note.startswith(NIGHTS) and records.list(note)"),
+    "recorder: S3 metadata not read": (RECORDER_BUCKET, 'dict(obj.get("Metadata", {}))', "{}"),
+    "recorder: memory metadata not given back": (RECORDER_ROUND_TRIP, "Current(current.body, current.version_id, dict(current.metadata))", "Current(current.body, current.version_id, {})"),
+    "recorder: memory delete for good leaves a marker": (RECORDER_BUCKET, "        if kept:\n            self.history[key] = kept\n        else:\n            del self.history[key]\n", '        self.history[key] = kept + [Version(f"v{next(self._ids)}", None, None, {})]\n'),
     "recorder: no note": (RECORDER_HANDLER, "        records.put_locked(note, body, until)\n", ""),
     "recorder: note put unlocked": (RECORDER_HANDLER, "records.put_locked(note, body, until)", "records.put_new(note, body)"),
     "recorder: a taken note key swallowed": (RECORDER_HANDLER, "        records.put_locked(note, body, until)\n", "        try:\n            records.put_locked(note, body, until)\n        except Exception:\n            pass\n"),
@@ -1415,6 +1444,15 @@ COLLECTOR_MUTATIONS = {
     "record check: stored result's hash not checked": (RECORD_CHECK, '    if _sha256(body) != found["sha256"]:\n', "    if False:\n"),
     "record check: the text printed": (RECORD_CHECK, '    print(f"text SHA-256: lambda {_sha256(theirs)}, mac {_sha256(ran.progress)}")\n', '    print(ran.progress.decode("utf-8"))\n    print(f"text SHA-256: lambda {_sha256(theirs)}, mac {_sha256(ran.progress)}")\n'),
     "record check: the frozen code's lines printed": (RECORD_CHECK, "        with contextlib.redirect_stdout(log), contextlib.redirect_stderr(log):\n", "        with contextlib.nullcontext():\n"),
+    # the lines on each side's Python and zone data and on the stored result: each side's own, and never a judge
+    "record check: the Mac's Python printed as the function's": (RECORD_CHECK, "mac {platform.python_version()}", "mac {ran['python']}"),
+    "record check: the function's Python printed as the Mac's": (RECORD_CHECK, "python: lambda {ran['python']}", "python: lambda {platform.python_version()}"),
+    "record check: the Mac's tzdata printed as the function's": (RECORD_CHECK, "mac {_tzdata(tzdata_version())}", "mac {_tzdata(ran['tzdata'])}"),
+    "record check: the function's tzdata printed as the Mac's": (RECORD_CHECK, "tzdata: lambda {_tzdata(ran['tzdata'])}", "tzdata: lambda {_tzdata(tzdata_version())}"),
+    "record check: no tzdata printed as None": (RECORD_CHECK, '"not installed" if version is None else version', "str(version)"),
+    "record check: the Mac's zone path left out": (RECORD_CHECK, '        f"zone path: mac {json.dumps(list(zoneinfo.TZPATH))}, read before the tzdata package; the dry run\'s note holds "\n        "none (its summary\'s tzpath does)",\n', ""),
+    "record check: a stored result printed as none": (RECORD_CHECK, '        "stored result: none" if found is None else\n', '        "stored result: none" if True else\n'),
+    "record check: another Python a difference": (RECORD_CHECK, '    if doc["exit_code"] != ran.exit_code:\n', '    if doc["code"]["python"] != platform.python_version():\n        lines.append("python differs")\n    if doc["exit_code"] != ran.exit_code:\n'),
 }
 
 MUTATIONS = {name: (MODEL, old, new) for name, (old, new) in MODEL_MUTATIONS.items()} | COLLECTOR_MUTATIONS

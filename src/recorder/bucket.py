@@ -4,7 +4,7 @@ S3 bucket does, for the tests (docs/nightly-record.md, section 4).
 Every write is conditional: `put_new` is the model function's, `If-None-Match: *`; `put_locked` sends the same condition
 with the archive's lock. A lock does not stop a person's plain upload or delete from putting a new version or a delete
 marker on top, and either fools a read of the current object alone. So the night lists the versions at the result's
-exact key, and reads the current object with the version id S3 returns with it.
+exact key, and reads the current object with the version id and the metadata S3 returns with it.
 """
 from __future__ import annotations
 
@@ -28,11 +28,19 @@ class Versions(NamedTuple):
     delete_markers: tuple[str, ...]
 
 
+class Current(NamedTuple):
+    """The current object at a key, all from one read: its bytes, its version id, and its user metadata (S3 gives the
+    names in lower case; empty when it has none)."""
+    body: bytes
+    version_id: str
+    metadata: dict[str, str]
+
+
 class RecordBucket(Protocol):
     name: str
 
     def versions(self, key: str) -> Versions: ...
-    def read_current(self, key: str) -> tuple[bytes, str] | None: ...  # body and version id; None: none, or a marker
+    def read_current(self, key: str) -> Current | None: ...  # None: no current object, or a delete marker on top
     def put_new(self, key: str, body: bytes) -> None: ...  # write-once, unlocked: ConditionFailed when refused
     def put_locked(self, key: str, body: bytes, retain_until: datetime,
                    metadata: dict[str, str] | None = None) -> str: ...  # write-once and locked; the new version id
@@ -70,14 +78,15 @@ class S3RecordBucket(S3Bucket):
             args["VersionIdMarker"] = page["NextVersionIdMarker"]
         return Versions(tuple(versions), tuple(markers))
 
-    def read_current(self, key: str) -> tuple[bytes, str] | None:
+    def read_current(self, key: str) -> Current | None:
         try:
             obj = self.client.get_object(Bucket=self.name, Key=key, ChecksumMode="ENABLED")
         except ClientError as err:
             if _code(err) in MISSING_CODES:
                 return None
             raise
-        return obj["Body"].read(), obj["VersionId"]
+        # The metadata comes in the reply's x-amz-meta- headers (botocore's S3 model, GetObject's output, Metadata)
+        return Current(obj["Body"].read(), obj["VersionId"], dict(obj.get("Metadata", {})))
 
     def put_locked(self, key: str, body: bytes, retain_until: datetime,
                    metadata: dict[str, str] | None = None) -> str:
@@ -151,10 +160,10 @@ class MemoryRecordBucket:
         return Versions(tuple(v.version_id for v in newest_first if v.body is not None),
                         tuple(v.version_id for v in newest_first if v.body is None))
 
-    def read_current(self, key: str) -> tuple[bytes, str] | None:
+    def read_current(self, key: str) -> Current | None:
         self._call("read_current", key)
         current = self._current(key)
-        return None if current is None else (current.body, current.version_id)
+        return None if current is None else Current(current.body, current.version_id, dict(current.metadata))
 
     def put_new(self, key: str, body: bytes) -> None:
         self._put("put_new", key, body, None, None)
@@ -163,14 +172,29 @@ class MemoryRecordBucket:
                    metadata: dict[str, str] | None = None) -> str:
         return self._put("put_locked", key, body, (LOCK_MODE, retain_until), metadata)
 
-    def hand_put(self, key: str, body: bytes) -> None:
-        """A person's plain upload: a new version on top, with no condition and no lock. Not in `ops`."""
-        self._add(key, body)
+    def hand_put(self, key: str, body: bytes, metadata: dict[str, str] | None = None) -> None:
+        """A person's plain upload: a new version on top, with no condition and no lock, and the metadata given, as
+        `aws s3api put-object --metadata` sends it. Not in `ops`."""
+        self._add(key, body, None, metadata)
 
     def hand_delete(self, key: str) -> None:
         """A person's plain delete: a delete marker on top, on a key never written too ("If bucket versioning is
         enabled, the operation inserts a delete marker", botocore's S3 model, DeleteObject). Not in `ops`."""
         self._add(key, None)
+
+    def hand_delete_version(self, key: str, version_id: str) -> None:
+        """A person's delete of one version, or one delete marker, for good, as the console's delete sends it with the
+        governance bypass by default: it goes, lock or no lock, and no delete marker is added ("To permanently delete
+        an object in a versioned bucket, you must include the object's versionId", botocore's S3 model,
+        DeleteObject). A key left with nothing is gone. KeyError when the key has no such version. Not in `ops`."""
+        entries = self.history.get(key, [])
+        kept = [entry for entry in entries if entry.version_id != version_id]
+        if len(kept) == len(entries):
+            raise KeyError(f"{key} has no version {version_id}")
+        if kept:
+            self.history[key] = kept
+        else:
+            del self.history[key]
 
     def list(self, prefix: str) -> list[Item]:
         """The current objects under the prefix, in key order, as nightly.bucket.Bucket lists them."""

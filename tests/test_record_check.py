@@ -10,10 +10,13 @@ with its own counting start and gate, which the small model does not reach. Ever
 from __future__ import annotations
 
 import hashlib
+import importlib.metadata
 import importlib.util
 import inspect
 import json
+import platform
 import re
+import zoneinfo
 from datetime import timedelta
 from pathlib import Path
 
@@ -26,7 +29,7 @@ from nightly.bucket import MemoryBucket
 from recorder import notes
 from recorder.bucket import MemoryRecordBucket, retain_until
 from recorder.handler import run
-from recorder.notes import FROZEN_SHA256, RECORDER_SHA256, RESULT_KEY
+from recorder.notes import FROZEN_SHA256, RECORDER_SHA256, RESULT_KEY, tzdata_version
 from recorder_helpers import (BUILD, COMMIT, GATE_AT, MODEL_BUCKET, NOW, RECORD_BUCKET, RUNTIME, config,  # noqa: F401
                               fake_record, manifest, model_bucket, model_dir, result_text)
 from timeline.record import TAG
@@ -41,6 +44,9 @@ THREE = ("flights", "observations", "snapshots")  # the tables timeline.record r
 NIGHT = NOW - timedelta(days=1)  # the night that stored the first result, in the tests that have one
 STORED = result_text(GATE_AT, {"S1": True, "S4": True})  # a stored result that differs from any run on the small model
 TEXT = b'{\n  "made_up": true\n}\n'  # a stand-in's text
+# The lines on the two sides' Python and zone data, as this machine runs both sides in these tests
+ZONE_PATH = (f"zone path: mac {json.dumps(list(zoneinfo.TZPATH))}, read before the tzdata package; the dry run's note "
+             "holds none (its summary's tzpath does)")
 
 
 @pytest.fixture(scope="module")
@@ -53,10 +59,11 @@ def check():
 
 def function_side(models: MemoryBucket, root: Path, stored: bytes | None = None) -> MemoryRecordBucket:
     """A record bucket after one dry run of the function on `models` at NOW, with the real frozen code; with `stored`,
-    a first result stored before it as the function stores one: locked, its metadata naming a night's note. The calls
-    made on both buckets are cleared."""
+    a first result stored before it as the function stores one: its night's note first (v1), then the result (v2),
+    both locked, the result's metadata naming the note. The calls made on both buckets are cleared."""
     records = MemoryRecordBucket()
     if stored is not None:
+        records.put_locked(notes.note_key(NIGHT), b'{"made_up": "note"}', retain_until(NIGHT))
         records.put_locked(RESULT_KEY, stored, retain_until(NIGHT),
                            {"note": notes.note_key(NIGHT), "model-build-id": BUILD, "commit": COMMIT})
     summary = run(config(root), models, records, RUNTIME, lambda: NOW, lambda url, message: None,
@@ -120,6 +127,13 @@ def stand_in(calls: list):
     return fake_record(TEXT, calls=calls)
 
 
+def version_lines(stored: str = "stored result: none") -> list[str]:
+    """The lines on both sides' Python and zone data, and the stored result's, when this machine ran both sides."""
+    tzdata = tzdata_version() or "not installed"
+    return [f"python: lambda {platform.python_version()}, mac {platform.python_version()}",
+            f"tzdata: lambda {tzdata}, mac {tzdata}", ZONE_PATH, stored]
+
+
 def test_the_same_model_and_code_compare_identical(check, records, models, tmp_path, capsys):
     work = tmp_path / "work"
     code, out, err = run_main(check, capsys, records, models, work)
@@ -134,6 +148,7 @@ def test_the_same_model_and_code_compare_identical(check, records, models, tmp_p
         *[f"frozen file {path} SHA-256 {digest}: this checkout's equals the function's"
           for path, digest in FROZEN_SHA256.items()],
         f"model fingerprint {fingerprint()}: this checkout's equals the function's",
+        *version_lines(),
         f"text SHA-256: lambda {sha256(text)}, mac {sha256(text)}",
         "exit code: lambda 0, mac 0",
         check.IDENTICAL,
@@ -244,12 +259,13 @@ def test_a_stored_result_is_placed_before_the_run(check, records, models, tmp_pa
     records = function_side(models, tmp_path / "function", stored=text)
     doc = dry_run_doc(records)
     assert (doc["exit_code"], doc["progress"].encode(), doc["stored_result"]) == (
-        0, text, {"key": RESULT_KEY, "sha256": sha256(text), "version_id": "v1"})
+        0, text, {"key": RESULT_KEY, "sha256": sha256(text), "version_id": "v2"})
     work = tmp_path / "work"
     code, out, err = run_main(check, capsys, records, models, work)
     assert code == 0, out + err
-    assert out.splitlines()[-3:] == [f"text SHA-256: lambda {sha256(text)}, mac {sha256(text)}",
-                                     "exit code: lambda 0, mac 0", check.IDENTICAL]
+    assert out.splitlines()[-7:] == [
+        *version_lines(f"stored result: version v2, SHA-256 {sha256(text)}, placed on both sides before the run"),
+        f"text SHA-256: lambda {sha256(text)}, mac {sha256(text)}", "exit code: lambda 0, mac 0", check.IDENTICAL]
     assert (work / "mac" / TAG / "result.json").read_bytes() == text  # placed where the frozen code reads it
     assert records.ops == [("list", "dry-run/"), ("read", DRY_RUN), ("read", RESULT_KEY)]
 
@@ -259,8 +275,9 @@ def test_a_stored_result_is_placed_before_the_run(check, records, models, tmp_pa
     work = tmp_path / "differing"
     code, out, err = run_main(check, capsys, differing, models, work)
     assert code == 0, out + err
-    assert out.splitlines()[-3:] == [f"text SHA-256: lambda {sha256(text)}, mac {sha256(text)}",
-                                     "exit code: lambda 1, mac 1", check.IDENTICAL]
+    assert out.splitlines()[-4:] == [
+        f"stored result: version v2, SHA-256 {sha256(STORED)}, placed on both sides before the run",
+        f"text SHA-256: lambda {sha256(text)}, mac {sha256(text)}", "exit code: lambda 1, mac 1", check.IDENTICAL]
     assert (work / "mac" / TAG / "result.json").read_bytes() == STORED  # kept as it is
 
     # A plain upload over the stored result after the dry run: refused before the frozen code runs
@@ -282,6 +299,31 @@ def test_a_stored_result_is_placed_before_the_run(check, records, models, tmp_pa
                    "it changed after the dry run, so this machine cannot place what the function placed; nothing "
                    "was run\n")
     assert out == "" and calls == [] and not (work / "mac").exists()
+
+
+@pytest.mark.parametrize("stored", [None, STORED], ids=["no stored result", "a stored result"])
+def test_the_versions_are_printed_and_never_judged(check, models, tmp_path, capsys, monkeypatch, stored):
+    """Each side's Python and tzdata, the function's as its dry run's note records them, the Mac's as this machine
+    runs; the Mac's zone path; the stored result. Another Python or zone data on one side changes no exit code: the
+    text's comparison is the judge."""
+    records = function_side(models, tmp_path / "function", stored=stored)
+    doc = dry_run_doc(records)
+    doc["code"]["python"], doc["code"]["tzdata"] = "0.0.0", None  # made up: no real Python, and no tzdata package
+    set_dry_run(records, doc)
+    real = importlib.metadata.version
+
+    def version(name: str) -> str:
+        return "0000.0" if name == "tzdata" else real(name)  # made up: no real tzdata version
+
+    monkeypatch.setattr(importlib.metadata, "version", version)
+    code, out, err = run_main(check, capsys, records, models, tmp_path / "work")
+    assert code == 0, out + err
+    found = "none" if stored is None else (
+        f"version v2, SHA-256 {sha256(stored)}, placed on both sides before the run")
+    lines = out.splitlines()
+    assert lines[-7:-3] == [f"python: lambda 0.0.0, mac {platform.python_version()}",
+                            "tzdata: lambda not installed, mac 0000.0", ZONE_PATH, f"stored result: {found}"]
+    assert lines[-1] == check.IDENTICAL and err == ""
 
 
 def test_no_dry_run_is_refused(check, models, tmp_path, capsys):

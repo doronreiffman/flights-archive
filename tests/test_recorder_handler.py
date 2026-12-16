@@ -109,10 +109,12 @@ def note_at(n: int) -> str:
 
 
 def store(records: MemoryRecordBucket, text: bytes, *, told: bool = True) -> str:
-    """A stored first result as a night a day before NOW stores it: locked, its metadata naming that night's note; with
-    `told`, its gate marker too. The calls are cleared; returns the result's version id."""
+    """A stored first result as a night a day before NOW stores it: that night's note first, then the result, both
+    locked, the result's metadata naming the note; with `told`, its gate marker too. The calls are cleared; returns the
+    result's version id."""
     earlier = NOW - timedelta(days=1)
     note = notes.note_key(earlier)
+    records.put_locked(note, b'{"made_up": "an earlier note"}', retain_until(earlier))
     version = records.put_locked(RESULT_KEY, text, retain_until(earlier),
                                  {"note": note, "model-build-id": BUILD, "commit": COMMIT})
     if told:
@@ -210,7 +212,8 @@ def test_a_night_runs_the_real_frozen_code_and_keeps_its_text(world, direct):
     assert doc["model"] == notes.model_facts(json.loads(world.models.objects["latest.json"]))
     assert doc["code"] == notes.code_facts(COMMIT)
     assert doc["stored_result"] is None
-    assert world.records.ops == [("versions", RESULT_KEY), ("put_locked", NOTE)]  # no result, no marker
+    assert world.records.ops == [("versions", RESULT_KEY), ("versions", GATE_MARKER),  # no result, and no marker
+                                 ("put_locked", NOTE)]
     assert world.mails == []
     assert (summary["action"], summary["gate"], summary["result"]) == ("recorded", "not reached", "none")
     assert (summary["note"], summary["dry_run"], summary["email"], summary["exit_code"]) == (NOTE, "", "none", 0)
@@ -239,8 +242,9 @@ def test_a_later_night_compares_with_the_stored_result(world, direct):
     doc = note_doc(world.records)
     assert doc["exit_code"] == 1 and doc["progress"].encode("utf-8") == direct
     assert seen == [(*notes.differs_email(direct, version, NOTE, BUILD, COMMIT), False)]  # no marker at the send
-    assert world.records.ops == [("versions", RESULT_KEY), ("read_current", RESULT_KEY), ("put_locked", NOTE),
-                                 ("read_current", GATE_MARKER), ("read_current", marker), ("put_new", marker)]
+    assert world.records.ops == [("versions", RESULT_KEY), ("read_current", RESULT_KEY), ("versions", note_at(-1)),
+                                 ("put_locked", NOTE), ("read_current", GATE_MARKER), ("read_current", marker),
+                                 ("put_new", marker)]
     assert json.loads(world.records.history[marker][0].body) == {"format": 1, "told_at": "2026-12-17T02:20:31Z",
                                                                  "note": NOTE}
     assert [v.body for v in world.records.history[RESULT_KEY]] == [direct + b" "]  # kept as it is
@@ -264,8 +268,8 @@ def test_one_email_for_each_differing_text(world):
 
 def test_the_gate_night_stores_the_result_after_the_note_and_emails(world):
     summary = world.night(fake_record(GATE, result=GATE))
-    assert world.records.ops == [("versions", RESULT_KEY), ("put_locked", NOTE), ("put_locked", RESULT_KEY),
-                                 ("read_current", GATE_MARKER), ("put_new", GATE_MARKER)]
+    assert world.records.ops == [("versions", RESULT_KEY), ("versions", GATE_MARKER), ("put_locked", NOTE),
+                                 ("put_locked", RESULT_KEY), ("read_current", GATE_MARKER), ("put_new", GATE_MARKER)]
     assert world.records.history[RESULT_KEY] == [
         Version("v2", GATE, TEN_YEARS, {"note": NOTE, "model-build-id": BUILD, "commit": COMMIT})]
     assert world.mails == [notes.gate_email(GATE, world.records.name, "v2", NOTE, BUILD)]
@@ -304,7 +308,7 @@ def test_a_result_that_is_not_tonights_progress_stores_nothing(world):
     with pytest.raises(RecordError) as info:
         world.night(fake_record(GATE, result=LATER))
     failed_with(world, info.value)
-    assert world.records.ops == [("versions", RESULT_KEY)]
+    assert world.records.ops == [("versions", RESULT_KEY), ("versions", GATE_MARKER)]
     assert world.records.history == {} and world.mails == []
 
 
@@ -357,6 +361,61 @@ def test_a_failed_send_stores_everything_marks_nothing_and_fails(world, caplog):
     assert world.mails == [notes.gate_email(GATE, world.records.name, version, note_at(1), BUILD)]
     assert json.loads(world.records.history[GATE_MARKER][0].body)["note"] == note_at(1)
     assert (summary["result"], summary["email"]) == ("stored", "sent: gate")
+
+
+def test_the_gate_nights_result_passes_the_next_night(world):
+    """The labels the gate night stores the result with come back with the next night's read, and name its note,
+    which the bucket holds."""
+    world.night(fake_record(GATE, result=GATE))
+    world.records.ops.clear()
+    summary = world.night(fake_record(GATE), clock=days(1))
+    assert (summary["result"], summary["email"], summary["action"]) == ("stored", "none", "recorded")
+    assert world.records.ops[:3] == [("versions", RESULT_KEY), ("read_current", RESULT_KEY), ("versions", NOTE)]
+    assert world.pings[-1][0] == ADDRESS  # a good night
+
+
+@pytest.mark.parametrize("marker", ["as written", "under a hand's delete marker"])
+def test_a_result_removed_after_the_gate_stops_the_night_and_the_dry_run(world, marker):
+    """The gate night stores the result and its email's marker; then the result's one version is deleted for good, as
+    the console's delete does by default. The key lists nothing, as before the gate: without the marker's check the
+    next night would store a new "first" result with every check green, and send no email, the marker being there.
+    A plain delete of the marker first hides it from a read of the current object, not from the listing."""
+    world.night(fake_record(GATE, result=GATE))
+    [stored] = world.records.history[RESULT_KEY]
+    if marker == "under a hand's delete marker":
+        world.records.hand_delete(GATE_MARKER)
+    world.records.hand_delete_version(RESULT_KEY, stored.version_id)
+    before = {key: list(entries) for key, entries in world.records.history.items()}
+    assert sorted(before) == [NOTE, GATE_MARKER]
+    for mode, n in (("night", 1), ("dry_run", 2)):
+        world.pings.clear()
+        world.records.ops.clear()
+        calls = []
+        with pytest.raises(StoredResultError) as info:
+            world.night(fake_record(GATE, result=GATE, calls=calls), mode=mode, clock=days(n))
+        assert str(info.value).endswith("the key now holds none: it was removed; the night stops before the frozen "
+                                        "code runs")
+        failed_with(world, info.value)
+        assert world.pings[-1][1].startswith("StoredResultError: ")
+        assert calls == []  # the frozen code never ran
+        assert world.records.ops == [("versions", RESULT_KEY), ("versions", GATE_MARKER)]
+    assert world.records.history == before  # nothing stored: no note, no result, no marker, no dry run's file
+    assert world.mails == [notes.gate_email(GATE, world.records.name, stored.version_id, NOTE, BUILD)]  # the gate's
+
+
+def test_a_hand_upload_before_the_gate_stops_the_night(world):
+    """A plain upload before the gate makes one version, with none of the night's labels. Taken as the stored result,
+    its gate email would go out early and its marker would leave the real gate with none."""
+    world.records.hand_put(RESULT_KEY, GATE)
+    calls = []
+    with pytest.raises(StoredResultError) as info:
+        world.night(fake_record(GATE, calls=calls))
+    assert "version v1 has no note, model-build-id, commit in its metadata" in str(info.value)
+    failed_with(world, info.value)
+    assert world.pings[-1][1].startswith("StoredResultError: ")
+    assert calls == [] and world.mails == []
+    assert list(world.records.history) == [RESULT_KEY]  # no note, no marker
+    assert world.records.ops == [("versions", RESULT_KEY), ("read_current", RESULT_KEY)]
 
 
 @pytest.mark.parametrize("night", ["a gate night", "a plain night"])
@@ -465,7 +524,7 @@ def test_the_summary_says_where_the_gate_stands_and_carries_no_count(world, capl
 
 def test_a_dry_run_stores_no_note_no_result_and_sends_nothing(world):
     summary = world.night(fake_record(GATE, result=GATE), mode="dry_run", subscriptions=lambda: 0)
-    assert world.records.ops == [("versions", RESULT_KEY), ("put_new", DRY_RUN)]
+    assert world.records.ops == [("versions", RESULT_KEY), ("versions", GATE_MARKER), ("put_new", DRY_RUN)]
     [version] = world.records.history[DRY_RUN]
     assert version.lock is None
     doc = json.loads(version.body)
@@ -572,6 +631,21 @@ def two_versions(world: World) -> None:
     world.records.hand_put(RESULT_KEY, b"by hand")
 
 
+def hand_upload(world: World) -> None:
+    world.records.hand_put(RESULT_KEY, GATE)
+
+
+def unheld_note(world: World) -> None:
+    """A result with the night's labels, its note never written."""
+    world.records.put_locked(RESULT_KEY, GATE, retain_until(NOW),
+                             {"note": note_at(-1), "model-build-id": BUILD, "commit": COMMIT})
+
+
+def removed(world: World) -> None:
+    """A result stored and told, then deleted for good."""
+    world.records.hand_delete_version(RESULT_KEY, store(world.records, GATE))
+
+
 def taken_note(world: World) -> None:
     world.records.put_locked(NOTE, b"the first", retain_until(NOW))
 
@@ -591,25 +665,30 @@ def writes_nothing(argv: list[str]) -> int:
     (short_table, fake_record(TEXT), ModelError, "bytes, the manifest says"),
     (no_archive, fake_record(TEXT), ModelError, "the manifest has no archive"),
     (two_versions, fake_record(GATE), StoredResultError, "has 2 versions and 0 delete markers"),
+    (hand_upload, fake_record(GATE), StoredResultError, "has no note, model-build-id, commit in its metadata"),
+    (unheld_note, fake_record(GATE), StoredResultError, "which is no key under record-v1/nights/ that the bucket"),
+    (removed, fake_record(GATE, result=GATE), StoredResultError, "the key now holds none: it was removed"),
     (None, fake_record(TEXT, code=2), RecordError, "returned 2, not 0 or 1"),
     (None, system_exit, RecordError, "SystemExit(2)"),
     (None, writes_nothing, RecordError, "wrote no record-v1/progress.json"),
     (None, fake_record(TEXT, code=1), RecordError, "returned 1, which answers a stored result, and none was"),
     (taken_note, fake_record(TEXT), ConditionFailed, NOTE),
 ], ids=["no latest.json", "other model code", "table hash", "table one byte short", "no archive facts",
-        "two versions of the result", "exit 2", "SystemExit", "no progress.json", "exit 1 with nothing copied in",
+        "two versions of the result", "a result without the labels", "a note label the bucket does not hold",
+        "a result removed after the gate", "exit 2", "SystemExit", "no progress.json", "exit 1 with nothing copied in",
         "note key taken"])
 def test_each_failure_pings_fail_with_its_reason(world, setup, record, kind, words):
     if setup is not None:
         setup(world)
+    results = list(world.records.history.get(RESULT_KEY, []))
     with pytest.raises(kind) as info:
         world.night(record)
     assert words in str(info.value)
     failed_with(world, info.value)
     assert world.mails == []
-    if setup is not taken_note:  # every other failure comes before the note
-        assert not any(key.startswith(notes.NIGHTS) for key in world.records.history)
-    assert RESULT_KEY not in world.records.history or setup is two_versions
+    if setup is not taken_note:  # every other failure comes before tonight's note
+        assert NOTE not in world.records.history
+    assert world.records.history.get(RESULT_KEY, []) == results  # no result stored, none changed
 
 
 def test_no_healthcheck_url_means_empty_ping_urls(world):
