@@ -224,7 +224,9 @@ def test_outside_a_git_checkout_deploys_nothing(tmp_path):
 
 
 # The tag guard (docs/nightly-record.md, section 10): the four frozen timeline files must be as tag record-v1 holds
-# them, before any AWS call and again before the commit is read; a tag that cannot be read stops it too.
+# them, before any AWS call and again before the commit is read; a tag that cannot be read stops it too. The script's
+# own reason is asserted: git's "fatal: bad revision 'refs/tags/record-v1'" names the tag as well.
+TAG_REASON = "differ from tag record-v1, or the tag cannot be read here"
 
 @pytest.mark.parametrize("name", FROZEN)
 def test_a_frozen_file_that_differs_from_the_tag_deploys_nothing(tmp_path, name):
@@ -240,7 +242,7 @@ def test_without_the_tag_nothing_deploys(tmp_path):
     """A clone without tags cannot show the files are the tag's: refused, naming the tag."""
     script = checkout(tmp_path / "repo", tagged=False)
     done, calls = run_deploy(tmp_path, "DISABLED", script=script)
-    assert refused(done) and "record-v1" in done.stderr
+    assert refused(done) and TAG_REASON in done.stderr
     assert calls == []
 
 
@@ -249,7 +251,7 @@ def test_a_branch_named_like_the_tag_is_not_the_tag(tmp_path):
     script = checkout(tmp_path / "repo", tagged=False)
     git(script.parent.parent, "branch", "record-v1")
     done, calls = run_deploy(tmp_path, "DISABLED", script=script)
-    assert refused(done) and "record-v1" in done.stderr
+    assert refused(done) and TAG_REASON in done.stderr
     assert calls == []
 
 
@@ -263,8 +265,8 @@ def test_a_frozen_file_changed_while_the_prompts_wait_deploys_nothing(tmp_path):
                              on_identity=f"echo '# changed' >> '{root / 'src/timeline/rates.py'}'; {commit} >&2; ")
     assert refused(done) and "four frozen timeline files differ from tag record-v1" in done.stderr
     assert calls_only(calls) == CHECKS
-    assert subprocess.run([*GIT, "diff", "--quiet", "refs/tags/record-v1", "--", "src/timeline/rates.py"], cwd=root,
-                          env=clean_env()).returncode == 1  # the change was committed
+    assert subprocess.run([*GIT, "diff", "--quiet", "refs/tags/record-v1", "HEAD", "--", "src/timeline/rates.py"],
+                          cwd=root, env=clean_env()).returncode == 1  # the change was committed
 
 
 @pytest.mark.parametrize("name", ["src/timeline/build.py", "src/model/rules.py"])

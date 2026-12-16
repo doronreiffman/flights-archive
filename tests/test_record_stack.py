@@ -136,6 +136,9 @@ def starts_after_the_models_end(record_text, model_text):
 
 
 def test_only_the_five_expected_resources(template, resources):
+    # No Globals section, nor any other: one would merge settings into the function that its own properties never show
+    assert set(template) == {"AWSTemplateFormatVersion", "Transform", "Description", "Parameters", "Resources",
+                             "Outputs"}
     assert template["Transform"] == "AWS::Serverless-2016-10-31"
     assert "docs/nightly-record.md" in template["Description"]
     assert "separate" in template["Description"].lower()

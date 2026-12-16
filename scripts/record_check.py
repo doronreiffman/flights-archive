@@ -22,11 +22,11 @@ exit code. Run from the repository root:
         --model-bucket <ModelBucketName> --work DIR
 
 --record-bucket and --model-bucket are the record stack's RecordBucketName and the model stack's ModelBucketName
-outputs, both read as profile flights-sam, which must be arn:aws:iam::137953273942:user/doron-admin (the function can
-only write its dry runs; this reads them under the owner's own login). Nothing is written to either bucket. --work is
-a new or empty folder, checked before any AWS call: the tables go to model/, the frozen code's files to mac/, what it
-printed to record.log. Exit 0 when identical; 1 on any difference, or on an unexpected error, with its traceback; 2
-when it refuses to compare, or on a usage error (argparse's).
+outputs, both read as profile flights-sam, which must be arn:aws:iam::137953273942:user/doron-admin (the function's
+role may write dry-run/ but not read it; this script reads the dry runs under the owner's own login). Nothing is
+written to either bucket. --work is a new or empty folder, checked before any AWS call: the tables go to model/, the
+frozen code's files to mac/, what it printed to record.log. Exit 0 when identical; 1 on any difference, or on an
+unexpected error, with its traceback; 2 when it refuses to compare, or on a usage error (argparse's).
 """
 from __future__ import annotations
 
