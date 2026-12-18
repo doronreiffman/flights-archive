@@ -22,7 +22,7 @@ from publisher.site import CACHE_CONTROL, FRONT_PAGE, SiteFile
 
 BUCKET_PREFIX = "flights-archive-site-sitebucket-"  # as in scripts/publish.sh
 MAX_DELETIONS = 25  # the owner's number: a deploy that renames many files is published once by hand with publish.sh
-UPLOAD_WORKERS = 8  # a starting value, looked at again against the first publish's upload seconds
+UPLOAD_WORKERS = 8  # kept 2026-12-18: 6.3 to 7.2 s a night (docs/nightly-site.md, "Sizing")
 NAMED = 10  # keys named in a guard's or a listing's error
 
 

@@ -21,7 +21,7 @@ Since 2026-11-22 a function builds the data model in AWS every night ([nightly-m
 - **The terms page is read once a month, not before each upload**, and a reminder emails the owner when a month passes without a reading.
 - **Proof before the schedule goes on.** A dry run in AWS and a build on the Mac of the same model must match file for file.
 - **Cost.** About $0.37 a month at list price, $0.22 if Lambda's free allowance covers the run time. Run length is assumed.
-- **Not measured: a Lambda.** On the Mac the build takes about 10.5 s and 420 MB, and the wording check about 8 to 13 s. The first dry run in AWS settles the real figures.
+- **Not measured: a Lambda.** On the Mac the build takes about 10.5 s and 420 MB, and the wording check about 8 to 13 s. The real figures came from AWS's nights: the table under "Sizing".
 
 ## My calls (2026-12-10)
 
@@ -302,9 +302,9 @@ A true switch was considered and not taken (the designer's call): each night in 
 ### 6. Sizing
 
 - **Memory: 3,008 MB** (the designer's call), on arm64. The build needed about 420 MB on the Mac. By the pattern the model's function shows, AWS's own figure also counts the files on the temporary disk and about 100 MB more, so roughly 570 MB is expected. That is a guess until the dry run. 3,008 MB is far more than that, and it is the size the model's function runs at. The extra room costs about 5 cents a month against 2,048 MB: 960 MB more for 120 s on 30 nights, at $0.0000140001 a GB-second, is $0.047. The build's memory grows with the history.
-- **Timeout: 900 s.** Assumed run: about 120 s. The Mac needs about 18 to 24 s for the build and the wording check. On its first runs the model's function took 1.3 to 1.7 times as long as the Mac, after allowing for the archive's size: 95.1 and 71.2 s on 2,255 and 2,256 boards, against the Mac's 47.9 s on 1,932 boards, which scales to about 56 s ([nightly-model.md](nightly-model.md), "What was measured, and how" and "Deploy and prove"). By that ratio the build and the check would take about 23 to 41 s here. That is a rough guide, because the two builds do different work, and the upload of 1,321 files is not measured.
+- **Timeout: 900 s.** Assumed run: about 120 s. The Mac needs about 18 to 24 s for the build and the wording check. On its first runs the model's function took 1.3 to 1.7 times as long as the Mac, after allowing for the archive's size: 95.1 and 71.2 s on 2,255 and 2,256 boards, against the Mac's 47.9 s on 1,932 boards, which scales to about 56 s ([nightly-model.md](nightly-model.md), "What was measured, and how" and "Deploy and prove"). By that ratio the build and the check would take about 23 to 41 s here. That is a rough guide, because the two builds do different work, and the upload of 1,321 files was not measured then (the nights' table below has both).
 - **Temporary disk: the default 512 MB.** A night puts about 8 MB of tables and 39 MB of pages on it. AWS's reference for the setting: "The size of the function's `/tmp` directory in MB. The default value is 512, but can be any whole number between 512 and 10,240 MB."
-- **It will outgrow this, slowly, and the log will say when.** Each night logs its seconds by step, its peak memory, its peak disk use, its files and its bytes beside the limits. The rules for acting are set after the first week's nights, as the model's were.
+- **It will outgrow this, slowly, and the log will say when.** Each night logs its seconds by step, its peak memory, its peak disk use, its files and its bytes beside the limits. The rule for acting on the seconds is not set yet (2026-12-18).
 - **A memory rule, proposed and the owner's to set**: the model's own line, 2,400 MB on the function's own figure. For the model I fixed that reading: "That memory figure is the function's own, and stays so (my call, 2026-12-10)" ([nightly-model.md](nightly-model.md), "Sizing"). This function's own figure starts at about 400 to 420 MB, by the Mac's resident size and footprint. If it keeps growing by the rough 8 MB a day above, it reaches that line in about eight months. That is a guess: a straight line through two builds 23 days apart, of different code.
 - The loader holds every row in memory, and it is a frozen file. A night that no longer fits is a question for the owner, not a patch.
 
@@ -324,6 +324,7 @@ The first eight scheduled nights, read from the log group on 2026-12-18 (the pla
 - **Seconds.** A night takes 27 to 40 s of the 900 s allowed. Nearly the same work ran at two speeds: 27.4 to 30.0 s on three nights, 36.7 to 40.1 s on the other five. The fast nights also started faster (an "Init Duration" of 0.46 to 0.48 s against 0.58 to 0.60 s), which points to the machine AWS gave the night, not to the site. That is an inference.
 - **Memory.** The function's own peak grew from 480.4 to 539.0 MB in seven days, about 8.4 MB a day. On a straight line it reaches the 2,400 MB rule in late July 2027.
 - **Upload.** 6.3 to 7.2 s for about 1,350 files, 8 at once (`UPLOAD_WORKERS`). It stays at 8: more at once could save a few seconds at most, on a night that uses less than a twentieth of its time limit.
+- **Files.** 1,332 to 1,356 in seven days, about 3.4 a day, against the 9 a day the year-on column under "Cost" assumes. At this pace a year on is about 2,600 files, not 4,600, so that column errs high.
 
 ### 7. Alerts and the summary
 
@@ -559,7 +560,7 @@ New wording that speaks for the owner is proposed here for my approval.
 - **One email, then quiet.** healthchecks.io emails when a check goes down. Whether it repeats for every further failed night is not verified. A site stopped for a week may send one email.
 - **The quiet email path.** See "The email": it can rot between uses, so the drill tests it.
 - **The owner's look is no longer on every upload.** What catches a bad page now is the wording check, the sentence checks, the build's own stops and the proof that the function builds what the Mac builds. None of them reads a page the way a person does.
-- **The site keeps growing.** About 9 files a day and, roughly, 8 MB of memory a day. The summary carries both beside their limits.
+- **The site keeps growing.** About 3.4 files and 8.4 MB of memory a day over the first eight scheduled nights ("Sizing"; the design guessed 9 files and 8 MB). The summary carries both beside their limits.
 - **Search engines see nothing yet.** `noindex` stays through q23.
 
 ## Approved by me (2026-12-10)
@@ -614,8 +615,6 @@ Read or run on 2026-12-10.
 
 ## Unverified
 
-- **A Lambda's speed and memory for this build.** Nothing here ran in AWS. The 120 s run and the 570 MB are estimates.
-- **How long 1,321 uploads take from a Lambda.** The hand upload of 1,117 files took about 30 s from the Mac, by the files' times in the bucket.
 - **Whether the Python 3.13 Lambda image carries time-zone data.** The design does not depend on it.
 - **Whether DuckDB writes temporary files during the site's load.**
 - **healthchecks.io's free plan** (20 checks, as recorded on 2026-11-19) was not re-read, and whether the owner's account has room for two more checks is the owner's to see. Whether it repeats an email while a check stays down, and whether the email shows the failure's reason, were not read either.
