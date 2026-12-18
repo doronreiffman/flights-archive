@@ -42,6 +42,9 @@ SPOKEN_NAMES: dict[str, str] = {
     "KLJ": "KlasJet", "QF": "Qantas", "TG": "Thai Airways", "VN": "Vietnam Airlines",
     # approved by the owner, 2026-12-16; the first airline the nightly publish emailed about ("KENIA AIRWAYS")
     "KQ": "Kenya Airways",
+    # approved by the owner, 2026-12-18; the nightly publish's second email ("AMERICAN AIRLINES", "VUELING AIRLINES
+    # S.A."), each at 101 counted flights
+    "AA": "American Airlines", "VY": "Vueling",
 }
 
 

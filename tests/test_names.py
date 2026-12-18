@@ -56,6 +56,13 @@ def test_the_name_approved_on_2026_12_16():
     assert names.SPOKEN_NAMES["KQ"] == "Kenya Airways"
 
 
+def test_the_two_names_approved_on_2026_12_18():
+    """AA and VY, the nightly publish's second email (its 2026-12-18 night): the board's "AMERICAN AIRLINES" and
+    "VUELING AIRLINES S.A.", approved by the owner on 2026-12-18."""
+    assert names.SPOKEN_NAMES["AA"] == "American Airlines"
+    assert names.SPOKEN_NAMES["VY"] == "Vueling"
+
+
 def test_the_fallback_is_the_airports_name_title_cased():
     """docs/nightly-site.md, "A missing spoken name": runs of spaces closed up, each word given one capital."""
     assert names.fallback("FLYDUBAI") == "Flydubai"
@@ -90,6 +97,7 @@ def test_main_exit_codes(monkeypatch, capsys, tmp_path):
     assert "no model under" in capsys.readouterr().err
     (empty / "flights.parquet").write_bytes(b"")
     monkeypatch.setattr(names, "load", lambda folder: (archive()[1], [], board(LAST)))
+    monkeypatch.setattr(names, "SPOKEN_NAMES", {"LY": "El Al"})  # not the kept list, where AA is a real airline
     assert names.main(["--model", str(empty)]) == 1  # AA and DD have no spoken name
     out = capsys.readouterr().out
     # the header says what the count counts, and that it is not the pages' figure
