@@ -308,6 +308,23 @@ A true switch was considered and not taken (the designer's call): each night in 
 - **A memory rule, proposed and the owner's to set**: the model's own line, 2,400 MB on the function's own figure. For the model I fixed that reading: "That memory figure is the function's own, and stays so (my call, 2026-12-10)" ([nightly-model.md](nightly-model.md), "Sizing"). This function's own figure starts at about 400 to 420 MB, by the Mac's resident size and footprint. If it keeps growing by the rough 8 MB a day above, it reaches that line in about eight months. That is a guess: a straight line through two builds 23 days apart, of different code.
 - The loader holds every row in memory, and it is a frozen file. A night that no longer fits is a question for the owner, not a patch.
 
+The first eight scheduled nights, read from the log group on 2026-12-18 (the plan's checklist, step 11). Every one published, with no error line and nothing deleted. The function was redeployed on 2026-12-16 at 09:09 UTC, so the last two nights ran newer code.
+
+| night (UTC) | files | read | build | check | upload | total | function's memory peak | AWS's "Max Memory Used" | `/tmp` peak |
+|---|---|---|---|---|---|---|---|---|---|
+| 2026-12-11 | 1,332 | 0.4 s | 18.0 s | 11.0 s | 6.8 s | 36.7 s | 480.4 MB | 580 MB | 48.8 MB |
+| 2026-12-12 | 1,334 | 0.4 s | 18.3 s | 11.3 s | 6.4 s | 37.0 s | 486.8 MB | 583 MB | 50.2 MB |
+| 2026-12-13 | 1,338 | 0.4 s | 12.2 s | 7.9 s | 6.5 s | 27.4 s | 495.5 MB | 598 MB | 51.3 MB |
+| 2026-12-14 | 1,341 | 0.4 s | 12.7 s | 8.0 s | 6.3 s | 27.8 s | 505.7 MB | 608 MB | 52.0 MB |
+| 2026-12-15 | 1,344 | 0.4 s | 19.2 s | 11.8 s | 6.8 s | 38.6 s | 514.7 MB | 617 MB | 53.2 MB |
+| 2026-12-16 | 1,348 | 0.4 s | 19.8 s | 11.4 s | 6.7 s | 38.8 s | 521.5 MB | 631 MB | 53.6 MB |
+| 2026-12-17 | 1,349 | 0.4 s | 20.3 s | 11.8 s | 7.2 s | 40.1 s | 527.9 MB | 632 MB | 53.5 MB |
+| 2026-12-18 | 1,356 | 0.4 s | 13.9 s | 8.1 s | 7.0 s | 30.0 s | 539.0 MB | 643 MB | 54.6 MB |
+
+- **Seconds.** A night takes 27 to 40 s of the 900 s allowed. Nearly the same work ran at two speeds: 27.4 to 30.0 s on three nights, 36.7 to 40.1 s on the other five. The fast nights also started faster (an "Init Duration" of 0.46 to 0.48 s against 0.58 to 0.60 s), which points to the machine AWS gave the night, not to the site. That is an inference.
+- **Memory.** The function's own peak grew from 480.4 to 539.0 MB in seven days, about 8.4 MB a day. On a straight line it reaches the 2,400 MB rule in late July 2027.
+- **Upload.** 6.3 to 7.2 s for about 1,350 files, 8 at once (`UPLOAD_WORKERS`). It stays at 8: more at once could save a few seconds at most, on a night that uses less than a twentieth of its time limit.
+
 ### 7. Alerts and the summary
 
 **One healthchecks.io check of its own**, period 1 day, grace 1 hour, set on healthchecks.io's side, as the model's function has ([nightly-model.md](nightly-model.md), "Alerts"). Its address is a secret parameter typed at the deploy prompt.
