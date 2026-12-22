@@ -63,6 +63,13 @@ def test_the_two_names_approved_on_2026_12_18():
     assert names.SPOKEN_NAMES["VY"] == "Vueling"
 
 
+def test_the_two_names_approved_on_2026_12_22():
+    """EK and MU, near the 100 counted flights that would bring an email: the board's "EMIRATES" and "CHINA EASTERN
+    AIRLINES Co. Ltd", approved by the owner on 2026-12-22."""
+    assert names.SPOKEN_NAMES["EK"] == "Emirates"
+    assert names.SPOKEN_NAMES["MU"] == "China Eastern"
+
+
 def test_the_fallback_is_the_airports_name_title_cased():
     """docs/nightly-site.md, "A missing spoken name": runs of spaces closed up, each word given one capital."""
     assert names.fallback("FLYDUBAI") == "Flydubai"

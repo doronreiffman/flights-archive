@@ -45,6 +45,9 @@ SPOKEN_NAMES: dict[str, str] = {
     # approved by the owner, 2026-12-18; the nightly publish's second email ("AMERICAN AIRLINES", "VUELING AIRLINES
     # S.A."), each at 101 counted flights
     "AA": "American Airlines", "VY": "Vueling",
+    # approved by the owner, 2026-12-22, before any email about them ("CHINA EASTERN AIRLINES Co. Ltd", "EMIRATES"): 95
+    # and 90 counted flights on that night's model
+    "EK": "Emirates", "MU": "China Eastern",
 }
 
 
