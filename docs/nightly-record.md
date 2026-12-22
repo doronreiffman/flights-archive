@@ -2,7 +2,7 @@
 
 Grade: production-lean, as the two nightly functions were built ([nightly-model.md](nightly-model.md), [nightly-site.md](nightly-site.md)): tested code, a mutation check (the code is broken on purpose and a test must fail), a fresh review before anything ships. Cheap, boring infrastructure: one function, one schedule, one small private bucket, one email topic. The grade is assumed. It is mine to change.
 
-Status: approved by me on 2026-12-16, with every designer's call as written; built to [nightly-record-plan.md](nightly-record-plan.md); deployed on 2026-12-22 with the schedule off, and checked ("The first deploy, dry run, proof and first night"). Where the build goes further than this design (the function's logs permission, and a subscription count the night cannot read) is in that plan's Deviations 6 and 9. Designed 2026-12-16. The design and its measurements are an agent's (Fable 5.2). I skipped the question round, so every open point is a designer's call, listed at the end. Nothing here had run in AWS then. It was revised the same day after a fact check and a builder check of the first draft; what changed is marked in the list of designer's calls. File and line references are to commit 55a4616.
+Status: approved by me on 2026-12-16, with every designer's call as written; built to [nightly-record-plan.md](nightly-record-plan.md); live since 2026-12-22, its first scheduled night 2026-12-23 ("The first deploy, dry run, proof and first night"). Where the build goes further than this design (the function's logs permission, and a subscription count the night cannot read) is in that plan's Deviations 6 and 9. Designed 2026-12-16. The design and its measurements are an agent's (Fable 5.2). I skipped the question round, so every open point is a designer's call, listed at the end. Nothing here had run in AWS then. It was revised the same day after a fact check and a builder check of the first draft; what changed is marked in the list of designer's calls. File and line references are to commit 55a4616.
 
 Data: Israel Airports Authority, published on data.gov.il (dataset `flydata`). The counts here are of archived boards, not official figures.
 
@@ -425,6 +425,7 @@ To switch it off: `sh scripts/deploy_record.sh DISABLED`. What is stored stays. 
   Exit 0: the function in AWS and this Mac write the same record from the same model, byte for byte.
 - **Drill**, 11:40 UTC: the run failed on purpose with "alert drill of the nightly record: nothing was read or written; test email sent". Only this function's check went red, and the test email arrived. A dry run right after it succeeded.
 - **The first real night**, by hand, 11:41 UTC: `recorded` in 6.1 seconds. Read back: one note, `record-v1/nights/20261222T114151Z.json`, one version of it, in governance mode until 2036-12-19 11:41:51 UTC (3,650 days on); no `record-v1/result.json`, since the gate is not reached.
+- **Live**, schedule `ENABLED`, 11:45 UTC, from commit 27b8925: only the function and its schedule changed. The drill again at 11:46 UTC, and a dry run at 11:47 UTC, which succeeded.
 
 ## The Mac's role
 
@@ -455,7 +456,7 @@ Lambda's free allowance is 400,000 GB-seconds a month across the account (`docs/
 
 ## Changes to other documents
 
-After the deploy. New wording that speaks for the owner is proposed here for my approval.
+After the deploy. New wording that speaks for the owner is proposed here for my approval. I approved the four sentences as written on 2026-12-22, and the changes were made that day.
 
 **[flight-lookup.md](flight-lookup.md):**
 

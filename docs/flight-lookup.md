@@ -653,7 +653,7 @@ A sign may change what the site shows only when both hold (D3):
 
 What opens. The table's 24-hour row is split in two for that sign, "with" and "without", each a rate with its range, computed on counted flights only. Another row is split the same way when both halves clear the floor there. This is the same kind of statement as the table: what happened to past flights in the same position. Two signs that pass split the table separately; no combined figure is shown until a combined row clears the floor on its own. A flight's own page can say which half applies only when the site knows what the list shows now, which needs the scheduled rebuild (q23).
 
-Why 200, in the row. The test is scored on the 24-hour row, so the count is taken there. The outside review's figure of about 400 counted all cancelled flights; the row holds 32 of every 58 (A28), so 200 in the row is about 360 in all. At today's pace of 3.6 a day the row reaches 200 in about 56 days, so the 60 days are what binds (A28, A31).
+Why 200, in the row. The test is scored on the 24-hour row, so the count is taken there. The outside review's figure of about 400 counted all cancelled flights; the row holds 32 of every 58 (A28), so 200 in the row is about 360 in all. At today's pace of 3.6 a day the row reaches 200 in about 56 days, so the 60 days are what binds (A28, A31). Note, 2026-12-22: The gate's date is not known. Mid-January 2027 is the earliest: the 60 days end at 2027-01-14 22:00 UTC, which is 15 January in Israel.
 
 How often the tests would pass. D3's table is from a simulation (A31). Each simulated row is built from the real row's airline-and-week groups. Each group's rate is raised or lowered as a whole, by as much as makes the simulated rate's grouped error match the measured one. Each test then uses its own grouped error. On today's S2 and S3 the lift's grouped error is 1.25 to 1.62 times the textbook one (A25); in the simulation it is 1.4 to 1.6 times for the sign that follows its group and about 1 for the others. The floor's airline and day counts and the day grouping are not simulated.
 
@@ -686,7 +686,7 @@ Two lines of that reading asked for more than the first approval gave: "Updated"
 | After q27 | A chance for each flight from the blend, with what it was worked out from; the flight number's and its airline's counts; the table and the total as percentages; delays of an hour or more; on "How this works", the blend, the ranges, the counting method, the gate in full and the names of the four signs | A sign applied to a flight; any sign's counts on the site; the test's running counts, which stay in local files |
 | After the gate | The test's result either way (D6), with the lift and the scores; a split table for a sign that passed | A flight-page line for a sign, until the site is rebuilt on a schedule (the nightly publish meets that since 2026-12-10, and turns nothing on by itself) |
 
-The back-test's result is not published on the site; its numbers go in the plan's record in the repository (my decision, 2026-11-17).
+The back-test's result is not published on the site; its numbers go in the plan's record in the repository (my decision, 2026-11-17). Since the nightly record ([nightly-record.md](nightly-record.md)) the test's running counts are written each night to a private bucket, not to local files. They are still unpublished.
 
 ## The record
 
@@ -711,9 +711,9 @@ The first task of the plan is a test that cuts a synthetic archive at several mo
 
 What counts. The counting start is an Israel midnight written into the tagged commit, later than the moment the tag is pushed. Nothing about a counted flight was visible when the rule was fixed.
 
-When a later run differs. Each run reads the archive as it stands then, so a run after the gate can give a result other than the stored one: through the limits under condition 3, or through housekeeping under condition 2. The first stored result stands and is the one published. A later run that differs is shown beside it, with its cause, and never replaces it (my call, 2026-11-15). The code keeps the stored result as it is, prints both and fails (`main` in `src/timeline/record.py`).
+When a later run differs. Each run reads the archive as it stands then, so a run after the gate can give a result other than the stored one: through the limits under condition 3, or through housekeeping under condition 2. The first stored result stands and is the one published. A later run that differs is shown beside it, with its cause, and never replaces it (my call, 2026-11-15). The code keeps the stored result as it is, prints both and fails (`main` in `src/timeline/record.py`). The first result is stored once in a private bucket by the nightly record function, which emails me when a later run differs ([nightly-record.md](nightly-record.md)).
 
-What makes the freeze checkable. The tag is public, in the repository this site links to. The archive is private, so a reader cannot recompute the record either way; a daily file in a private bucket would be no more checkable than a tag. What a reader can check is that the rule existed before the flights it was scored on. CI runs on every push with no filter (`.github/workflows/ci.yml`), so pushing the tag starts a public run that the hosting service dates itself. The tag `record-v1` was pushed on 2026-11-15 at 06:31:08 UTC, and GitHub started CI run 43685805035 for it (created 06:31:09 UTC, conclusion success).
+What makes the freeze checkable. The tag is public, in the repository this site links to. The archive is private, so a reader cannot recompute the record either way; a daily file in a private bucket would be no more checkable than a tag. What a reader can check is that the rule existed before the flights it was scored on. CI runs on every push with no filter (`.github/workflows/ci.yml`), so pushing the tag starts a public run that the hosting service dates itself. The tag `record-v1` was pushed on 2026-11-15 at 06:31:08 UTC, and GitHub started CI run 43685805035 for it (created 06:31:09 UTC, conclusion success). The nightly record's files change nothing here: they are private, and they prove nothing a reader can check.
 
 What it does not replace. Telling a traveller which half of a split their flight is in needs a fresh build, because it depends on what the list shows now. That is the scheduled rebuild (q23), needed when a sign has passed and not before.
 
@@ -737,7 +737,7 @@ A site fresher than a nightly publish is outside version 1. Frequent uploads are
 - The range (C8) is one pure function: counts per group in, rate and two ends out. No random numbers, so the same model still gives the same bytes.
 - `words.py` gains the sentences and the rounding; `views.py` the table, the block and the tile's range; `check.py` the rules below.
 - `fromhere.js` is the second script on the site. It selects a prepared pair and nothing more.
-- The sign test is a separate entry point that reads the same module and writes a local report. The tag of D5 is the first commit in which it runs.
+- The sign test is a separate entry point that reads the same module and writes a local report; since 2026-12-22 a function in AWS also runs it every night and keeps what it writes ([nightly-record.md](nightly-record.md)). The tag of D5 is the first commit in which it runs.
 - Cost: no new AWS service, as at the top; an upload stays about half a cent.
 
 ### What q27 adds (built to `docs/will-it-fly-plan.md`)

@@ -31,7 +31,7 @@ Since 2026-11-22 a function builds the data model in AWS every night ([nightly-m
 4. **An airline with no spoken name**: the page falls back to the airport's own name, title-cased, and the site publishes. The eight names missing today are drafted for my approval as part of the build.
 5. **The front-page story**: the picker's choice is trusted. The night's summary names its flight.
 6. **How often**: nightly. A second run a day must stay a one-line schedule change.
-7. **The record** (the frozen test's progress and result files): not in q23. A separate piece of work moves it to AWS before the gate in mid-January 2027: nightly, to private write-once storage, never the site bucket. The running counts stay unpublished.
+7. **The record** (the frozen test's progress and result files): not in q23. A separate piece of work moves it to AWS before the gate in mid-January 2027 at the earliest: nightly, to private write-once storage, never the site bucket. The running counts stay unpublished. That work is q33, live since 2026-12-22 ([nightly-record.md](nightly-record.md)).
 8. **`noindex`**: it stays through q23. Dropping it is its own one-line change, on my go, after seven clean nightly publishes.
 9. **Email from the function**: only when something waits for me. Today that is an airline that needs a spoken name. An email still means "act".
 10. **A dated note for every publish**: on every good night the function also writes one small object to its private bucket. Its key carries the publish time, and it holds the time, the model build and the site code's fingerprint; what else it holds is the designer's call. It is written once and never overwritten, as the model's uploads are. My reason: after the gate, the re-test starts at the next Israel midnight after a sign's split is first uploaded ([flight-lookup.md](flight-lookup.md), "The re-test, and the accuracy record"; `retest_start` and `--first-upload` in `src/timeline/record.py`). With a publish every night, nobody watches that moment, and nothing else keeps it: the state file is overwritten every night, the logs last 30 days, and healthchecks.io keeps about fifty nights.
@@ -48,7 +48,7 @@ Goals:
 
 Non-goals, each a follow-on of its own:
 
-- **The record in AWS.** `timeline.record` keeps writing its files on the Mac for now. Before the gate it moves to AWS, as my call 7 says. Today the test's running counts "stay in local files" ([flight-lookup.md](flight-lookup.md), "What is honest now, and what is public").
+- **The record in AWS.** `timeline.record` keeps writing its files on the Mac for now. Before the gate it moves to AWS, as my call 7 says. Today the test's running counts "stay in local files" ([flight-lookup.md](flight-lookup.md), "What is honest now, and what is public"). It moved on 2026-12-22 ([nightly-record.md](nightly-record.md)).
 - **Dropping `noindex`.** One line, on the owner's go, after seven clean nights.
 - **A second run a day.** Designed for below ("Trigger"), not switched on.
 - A custom domain, live updates, and the tested model (q28).
@@ -385,7 +385,7 @@ Clause 2 of the terms lets the Office change them at any time ([terms.md](terms.
 
 Nothing under `src/model/` changes, nor `src/timeline/load.py`, `counting.py`, `rates.py` or `record.py`. The function calls `timeline.build.build()`, which calls them as it does on the Mac. The sentence checks and the names fallback are new code in files that are not frozen, and they read what the frozen functions return. The existing tests that hold the frozen files to the `record-v1` tag stay as they are.
 
-The function does not run `timeline.record` (my call 7). Until the follow-on, the record's files are written on the Mac, as today. The dated note (my call 10) keeps the time that `record.py`'s `--first-upload` will one day be given. q23 writes the note and changes nothing in `record.py`.
+The function does not run `timeline.record` (my call 7). Until the follow-on, the record's files are written on the Mac, as today; since 2026-12-22 a function of their own writes them ([nightly-record.md](nightly-record.md)). The dated note (my call 10) keeps the time that `record.py`'s `--first-upload` will one day be given. q23 writes the note and changes nothing in `record.py`.
 
 ## Words that change on the site
 
@@ -481,7 +481,7 @@ The Mac stops being the site's source. It keeps three jobs:
 - **The proof**, after any change to DuckDB, Python or the processor type, as the model's comparison is rerun.
 - **The fallback.** `scripts/publish.sh` stays as it is. What it uploads lasts until the next night's publish, so a wording change that should stay needs a deploy. It writes no dated note.
 
-The record's files are still written on the Mac until the follow-on.
+The record's files are still written on the Mac until the follow-on, live since 2026-12-22 ([nightly-record.md](nightly-record.md)).
 
 ## Cost
 

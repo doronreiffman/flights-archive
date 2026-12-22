@@ -502,7 +502,7 @@ What q2 gives q23:
 
 Open, and not q2's to decide:
 
-- **The record.** `timeline.record` writes `progress.json` on every run and `result.json` once, to a local folder, and "The first stored result stands and is the one published" ([flight-lookup.md](flight-lookup.md), "The record"). A Lambda has no folder that lasts. Whether a nightly job runs the record at all, where "written once" would live (S3 can refuse a second write to a key, as the collector's writes do), and whether the Mac or AWS writes the first result, are calls for q23 and the owner. q2 does not run the record.
+- **The record.** `timeline.record` writes `progress.json` on every run and `result.json` once, to a local folder, and "The first stored result stands and is the one published" ([flight-lookup.md](flight-lookup.md), "The record"). A Lambda has no folder that lasts. Whether a nightly job runs the record at all, where "written once" would live (S3 can refuse a second write to a key, as the collector's writes do), and whether the Mac or AWS writes the first result, are calls for q23 and the owner. q2 does not run the record. Settled since: a function of its own runs it, live since 2026-12-22 ([nightly-record.md](nightly-record.md)).
 - **The site build and upload in AWS**, its own checks, and the upload script's place in it.
 - **How often.** Section 8 gives the cost of each run.
 - **Whether the Mac keeps building.** Until q23, the site is still built from the Mac's model. q2 changes nothing on the Mac.

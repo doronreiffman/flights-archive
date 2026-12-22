@@ -752,7 +752,7 @@ Implementer: transcription (Sonnet). Every claim is checked against the code as 
 
 ## Deploy and prove: the owner's checklist
 
-Not agent tasks. Each step is on the owner's go, at the terminal, from the merged and pushed `main`. Every AWS command uses `--profile flights-sam --region il-central-1`, after `aws sts get-caller-identity --profile flights-sam` shows account 137953273942 and user doron-admin. The steps are the design's "Deploy and prove", 1 to 10, with the documents the deploy makes true added as step 10, so the design's step 10 is step 11 here.
+Not agent tasks. Each step is on the owner's go, at the terminal, from the merged and pushed `main`. Every AWS command uses `--profile flights-sam --region il-central-1`, after `aws sts get-caller-identity --profile flights-sam` shows account 137953273942 and user doron-admin. The steps are the design's "Deploy and prove", 1 to 10, with the documents the deploy makes true added as step 10, so the design's step 10 is step 11 here. Steps 1 to 10 were done on 2026-12-22 ([nightly-record.md](nightly-record.md), "The first deploy, dry run, proof and first night"), but for step 9's look the next morning.
 
 1. **Before any deploy:** the code is merged with its tests, its mutation entries and a fresh review (Tasks 8 and 10).
 2. **One healthchecks.io check**, period 1 day, grace 1 hour, its address in no file. First confirm that the free plan has room for one more check, and read the account's unreserved concurrency with `aws lambda get-account-settings`: a third reservation of one needs 100 left unreserved after it. Done 2026-12-22: the check is the fourth in the account, the free plan covers 20, and 398 are unreserved before this deploy.
