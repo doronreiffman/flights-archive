@@ -2,7 +2,7 @@
 
 Grade: production-lean, as the two nightly functions were built ([nightly-model.md](nightly-model.md), [nightly-site.md](nightly-site.md)): tested code, a mutation check (the code is broken on purpose and a test must fail), a fresh review before anything ships. Cheap, boring infrastructure: one function, one schedule, one small private bucket, one email topic. The grade is assumed. It is mine to change.
 
-Status: approved by me on 2026-12-16, with every designer's call as written; built to [nightly-record-plan.md](nightly-record-plan.md); live since 2026-12-22, its first scheduled night 2026-12-23 ("The first deploy, dry run, proof and first night"). Where the build goes further than this design (the function's logs permission, and a subscription count the night cannot read) is in that plan's Deviations 6 and 9. Designed 2026-12-16. The design and its measurements are an agent's (Fable 5.2). I skipped the question round, so every open point is a designer's call, listed at the end. Nothing here had run in AWS then. It was revised the same day after a fact check and a builder check of the first draft; what changed is marked in the list of designer's calls. File and line references are to commit 55a4616.
+Status: approved by me on 2026-12-16, with every designer's call as written; built to [nightly-record-plan.md](nightly-record-plan.md); live since 2026-12-22, its first scheduled night 2026-12-23 ("The first deploy, dry run, proof and first night"). Where the build goes further than this design (the function's logs permission, and a subscription count the night cannot read) is in that plan's Deviations 6 and 9. Designed 2026-12-16. The design and its measurements are an agent's (Fable 5.2). I skipped the question round, so every open point is a designer's call, listed at the end. Nothing here had run in AWS then. It was revised the same day after a fact check and a builder check of the first draft; what changed is marked in the list of designer's calls. File and line references were written at commit 55a4616 and brought up to date on 2026-12-22.
 
 Data: Israel Airports Authority, published on data.gov.il (dataset `flydata`). The counts here are of archived boards, not official figures.
 
@@ -21,7 +21,7 @@ The frozen test of the four signs is the program `timeline.record`. It writes `p
 - **The gate's date is unknown.** Mid-January 2027 is the earliest. The 60 days end at 2027-01-14 22:00 UTC, which is 15 January in Israel, and the first night that can show the gate is about 17 January.
 - **The re-test's start is left to a named follow-on.** That departs from the item as I queued it. What the dated publish notes will need is written down here.
 - **Cost.** About 3 cents a month at list price today, about 15 cents a year on. Run length is assumed.
-- **Not measured: a Lambda.** On the Mac the record takes about 4.7 s and 380 MB on today's model.
+- **Not measured: a Lambda.** On the Mac the record takes about 4.7 s and 380 MB on today's model. The first run in AWS took 6.4 s and 486.9 MB ("The first deploy, dry run, proof and first night").
 
 ## My calls that this design carries out
 
@@ -103,7 +103,7 @@ The command, with `M` a folder holding a model's tables and `O` a new scratch fo
 - **The frozen files.** `git diff record-v1 -- src/timeline/load.py src/timeline/counting.py src/timeline/rates.py src/timeline/record.py` printed nothing: the four frozen timeline files are the tag's, byte for byte.
 - **The 2026-12-16 build** holds 27,983 flight rows and 107,676 observation rows, by its manifest. Its three tables that the record reads are 9.3 MB.
 
-What a Lambda will need is a guess from the publisher's first dry run. Its build took 17.0 s in AWS against about 10.4 s on the Mac, and 472.8 MB by the function's own figure against about 420 MB on the Mac (`docs/nightly-site.md:104`, `:432`). By those ratios the record would take about 8 s and about 430 MB today.
+What a Lambda will need is a guess from the publisher's first dry run. Its build took 17.0 s in AWS against about 10.4 s on the Mac, and 472.8 MB by the function's own figure against about 420 MB on the Mac (`docs/nightly-site.md:104`, `:450`). By those ratios the record would take about 8 s and about 430 MB today.
 
 ## Where it runs
 
@@ -306,7 +306,7 @@ After the first result is stored, each night's run is compared with it by the fr
 
 - The function's code is `src/`, with a package of its own beside `publisher/`. It reuses the model function's bucket and ping helpers and the publisher's reader.
 - **The layer** holds DuckDB and `tzdata`, as the publisher's does (`publish-stack/layer/requirements.txt`). The frozen module needs zone data when it is imported (`src/timeline/record.py:37`), and the function reads it from the layer with `PYTHONTZPATH` empty, as the publisher does (`publish-stack/template.yaml:119-120`). DuckDB is pinned equal in all three layers and in `requirements-dev.txt`. `tzdata` is pinned equal in the two layers that carry it and in `requirements-dev.txt`: the model's layer pins only DuckDB (`model-stack/layer/requirements.txt:1`). The test that holds the pins equal gains this layer.
-- The deploy script passes `git rev-parse HEAD` to the stack, from a clean committed tree, as the publisher's does (`scripts/deploy_publish.sh:109-116`).
+- The deploy script passes `git rev-parse HEAD` to the stack, from a clean committed tree, as the publisher's does (`scripts/deploy_publish.sh:134-143`).
 - **The deploy script refuses a checkout whose four frozen timeline files differ from the tag** (designer's call, added at review). Before any AWS call it runs `git diff --quiet record-v1 -- src/timeline/load.py src/timeline/counting.py src/timeline/rates.py src/timeline/record.py`. It stops on a difference, and on a tag it cannot read. The script has no override. Under condition 2 of "The record" a change to one of those files is a new version or housekeeping (`docs/flight-lookup.md:699`). That is mine to rule on and a design change of its own, and that work is what changes this guard. The guard covers only these four files: `src/model/` already differs from the tag, after the lighter build's proven housekeeping (`docs/flight-lookup.md:701`). Not taken: recording the files' hashes only, where a drift shows after the fact; hashes carried in the function, one more place to update.
 
 ## The frozen record
@@ -336,7 +336,7 @@ What the dated publish notes need for the second:
 
 - **A field that says which signs' splits the published pages showed.** Today's note holds the publish time, the model build, the code's fingerprints and the commit, and nothing about signs (`src/publisher/notes.py:36-37`). Only the code that shows a split can fill the field, so it is built with that code. This is the room the note's format number was left for (`docs/nightly-site.md:298`).
 - **A format number of the note's own.** One constant numbers the note, the state file and the dry run's file today, and the state's reader refuses any other number (`src/publisher/notes.py:28`, `:110-111`). A new note format must not stop the publisher's next night.
-- **The split first goes public through the nightly function.** A hand upload writes no note (`docs/nightly-site.md:296`, `:539`).
+- **The split first goes public through the nightly function.** A hand upload writes no note (`docs/nightly-site.md:296`, `:557`).
 - **Nothing else.** The note's `published_at` is already in the form `--first-upload` takes (`src/publisher/notes.py:33`, `:149-154`). The notes are never expired, and their bucket outlives its stack.
 
 What this function then gains:
@@ -441,7 +441,7 @@ Prices are AWS's public price list for il-central-1 as [nightly-site.md](nightly
 - S3: $0.0055 per 1,000 PUT or LIST requests, $0.0044 per 10,000 GETs, $0.025 a GB-month.
 - The schedule, the emails and the topic's requests: inside their free allowances.
 - Logs: $0.50 a GB taken in; a night writes a few KB.
-- healthchecks.io: $0 on its free plan of 20 checks (`docs/nightly-model.md:335`). This is the fourth, beside the collector's, the model build's and the site publish's (my account, 2026-12-22).
+- healthchecks.io: $0 on its free plan of 20 checks (`docs/nightly-model.md:335`). This function's check is one more of them.
 
 | | Today | A year on (a guess) |
 |---|---|---|
@@ -480,8 +480,8 @@ After the deploy. New wording that speaks for the owner is proposed here for my 
 
 **Others**, plain corrections with no new decisions:
 
-- [nightly-site.md](nightly-site.md): call 7 and the non-goal (`:34`, `:51`), "The frozen record" (`:370`) and "The Mac's role" (`:466`) get a pointer here; "mid-January 2027" becomes "mid-January 2027 at the earliest".
-- [nightly-model.md](nightly-model.md): "The record" under what was left open (`:498`) gets a pointer here. Its size label "the gate, mid-January 2027" (`:17`, `:66`, `:176`) stays: it is a size, and `:66` already calls that the earliest day. Its lines `:370` and `:404` already give the row's count on two early dates, in a proof's output. Whether they stay is mine to decide.
+- [nightly-site.md](nightly-site.md): call 7 and the non-goal (`:34`, `:51`), "The frozen record" (`:388`) and "The Mac's role" (`:484`) get a pointer here; "mid-January 2027" becomes "mid-January 2027 at the earliest".
+- [nightly-model.md](nightly-model.md): "The record" under what was left open (`:505`) gets a pointer here. Its size label "the gate, mid-January 2027" (`:17`, `:66`, `:176`) stays: it is a size, and `:66` already calls that the earliest day. Its lines `:377` and `:411` already give the row's count on two early dates, in a proof's output. Whether they stay is mine to decide.
 - [operations.md](operations.md): a "Nightly record" section like the publisher's, and "The order of deploys" (`:162`) gains the third deploy.
 - `README.md` and `docs/README.md`: a line for the function and an index line for this document.
 
@@ -565,7 +565,7 @@ Read or run on 2026-12-16.
 - **Object Lock's price.** It is taken as none beyond the storage. The request class of a version listing is taken as a LIST.
 - **The prices** are the ones recorded on 2026-12-10, not read again.
 - **The account's concurrency.** 400, with 399 unreserved, was read on 2026-12-10, before the publisher reserved one (`docs/nightly-site.md:110`). A third reservation of one needs 100 left unreserved (`docs/nightly-model.md:317`).
-- **healthchecks.io's free plan**: 20 checks, read again on its pricing page on 2026-12-22. This function's check, the fourth in the account, was created that day.
+- **healthchecks.io's free plan**: 20 checks, read again on its pricing page on 2026-12-22. This function's check was created that day.
 - **That a version listing always shows the latest write.** Not read today. The read's version id is checked against the listing, which catches a write between the two.
 - **Whether DuckDB writes anything during the record's load in a Lambda.** The work folder is the current folder, as in the publisher, and the dry run shows it.
 - **That nothing else in the account writes to the record bucket.** The role's limits are in the template. A person's or a script's are not.

@@ -481,7 +481,7 @@ The Mac stops being the site's source. It keeps three jobs:
 - **The proof**, after any change to DuckDB, Python or the processor type, as the model's comparison is rerun.
 - **The fallback.** `scripts/publish.sh` stays as it is. What it uploads lasts until the next night's publish, so a wording change that should stay needs a deploy. It writes no dated note.
 
-The record's files are still written on the Mac until the follow-on, live since 2026-12-22 ([nightly-record.md](nightly-record.md)).
+The record's files were to be written on the Mac until the follow-on, which is live since 2026-12-22 ([nightly-record.md](nightly-record.md)).
 
 ## Cost
 
