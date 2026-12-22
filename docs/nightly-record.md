@@ -481,7 +481,7 @@ After the deploy. New wording that speaks for the owner is proposed here for my 
 **Others**, plain corrections with no new decisions:
 
 - [nightly-site.md](nightly-site.md): call 7 and the non-goal (`:34`, `:51`), "The frozen record" (`:388`) and "The Mac's role" (`:484`) get a pointer here; "mid-January 2027" becomes "mid-January 2027 at the earliest".
-- [nightly-model.md](nightly-model.md): "The record" under what was left open (`:505`) gets a pointer here. Its size label "the gate, mid-January 2027" (`:17`, `:66`, `:176`) stays: it is a size, and `:66` already calls that the earliest day. Its lines `:377` and `:411` already give the row's count on two early dates, in a proof's output. Whether they stay is mine to decide.
+- [nightly-model.md](nightly-model.md): "The record" under what was left open (`:505`) gets a pointer here. Its size label "the gate, mid-January 2027" (`:17`, `:66`, `:176`) stays: it is a size, and `:66` already calls that the earliest day. Its lines `:377` and `:411` already give the row's count on two early dates, in a proof's output. They stay (my call, 2026-12-22).
 - [operations.md](operations.md): a "Nightly record" section like the publisher's, and "The order of deploys" (`:162`) gains the third deploy.
 - `README.md` and `docs/README.md`: a line for the function and an index line for this document.
 
