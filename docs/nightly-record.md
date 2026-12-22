@@ -2,7 +2,7 @@
 
 Grade: production-lean, as the two nightly functions were built ([nightly-model.md](nightly-model.md), [nightly-site.md](nightly-site.md)): tested code, a mutation check (the code is broken on purpose and a test must fail), a fresh review before anything ships. Cheap, boring infrastructure: one function, one schedule, one small private bucket, one email topic. The grade is assumed. It is mine to change.
 
-Status: approved by me on 2026-12-16, with every designer's call as written; built to [nightly-record-plan.md](nightly-record-plan.md); not deployed. Where the build goes further than this design (the function's logs permission, and a subscription count the night cannot read) is in that plan's Deviations 6 and 9. Designed 2026-12-16. The design and its measurements are an agent's (Fable 5.2). I skipped the question round, so every open point is a designer's call, listed at the end. Nothing here ran in AWS. It was revised the same day after a fact check and a builder check of the first draft; what changed is marked in the list of designer's calls. File and line references are to commit 55a4616.
+Status: approved by me on 2026-12-16, with every designer's call as written; built to [nightly-record-plan.md](nightly-record-plan.md); deployed on 2026-12-22 with the schedule off, and checked ("The first deploy, dry run, proof and first night"). Where the build goes further than this design (the function's logs permission, and a subscription count the night cannot read) is in that plan's Deviations 6 and 9. Designed 2026-12-16. The design and its measurements are an agent's (Fable 5.2). I skipped the question round, so every open point is a designer's call, listed at the end. Nothing here had run in AWS then. It was revised the same day after a fact check and a builder check of the first draft; what changed is marked in the list of designer's calls. File and line references are to commit 55a4616.
 
 Data: Israel Airports Authority, published on data.gov.il (dataset `flydata`). The counts here are of archived boards, not official figures.
 
@@ -392,6 +392,39 @@ The owner runs `scripts/deploy_record.sh` at the terminal. It follows `scripts/d
 The lock is proved by reading, not by trying to delete (designer's call). An attempt in the console would succeed, because the console sends the bypass.
 
 To switch it off: `sh scripts/deploy_record.sh DISABLED`. What is stored stays. It cannot be removed before its date, short of a deliberate governance bypass.
+
+### The first deploy, dry run, proof and first night (2026-12-22)
+
+- **Deploy**, schedule `DISABLED`, from commit b03ef87: the stack `flights-archive-record` was created (11:32 UTC), its schedule `RecordFunctionNightly` is off, and the other four stacks' last-update times did not move (collector 2026-11-02 11:50, site 2026-10-30 09:32, model 2026-12-10 07:45, publish 2026-12-22 11:27 UTC, its own deploy minutes earlier). The bucket has Object Lock and versioning on and all four public-access blocks. The email subscription was confirmed within minutes.
+- **Dry run**, 11:35 UTC, the first measurement in a Lambda: model build 20261222T014015Z-6b6b29d4; 6.4 seconds (read 0.4, record 5.7), 893 seconds of the limit left; memory 486.9 MB by the function's own figure and 544 MB by AWS's "Max Memory Used", of 3,008; `/tmp` 9.9 MB; `subscriptions_confirmed` 1; `tzpath` `[]` (the time-zone data is the layer's); DuckDB 1.5.6, Python 3.13.18, tzdata 2026.5. The command was sent twice, nine seconds apart; the two files differ only in `ran_at`.
+- **Proof**, on the Mac right after:
+
+  ```
+  PYTHONPATH=src .venv/bin/python scripts/record_check.py --record-bucket <RecordBucketName> --model-bucket <ModelBucketName> --work <a new folder outside the checkout>
+  ```
+
+  ```
+  dry run dry-run/20261222T113538Z.json, read from <RecordBucketName>
+  model build 20261222T014015Z-6b6b29d4, read from models/20261222T014015Z-6b6b29d4/manifest.json in <ModelBucketName>
+  commit b03ef871dbd44138c3a30594d3b1ed10ee7974a9, the one the function was deployed from
+  recorder SHA-256 563fa06faab16780ccbfbbbbd441e1d3ad4f69b9bef69548265b1570c8d4c800: this checkout's equals the function's
+  frozen file src/timeline/load.py SHA-256 3d19c49cd4203f9fcaf9c63cf9b3c6741c5c0f4aa1baddb4707c74818f72fec7: this checkout's equals the function's
+  frozen file src/timeline/counting.py SHA-256 45a658a61f8e39b72ef64d1246e9f2086d7ce06030f2ba3d2904ea96164ca1b3: this checkout's equals the function's
+  frozen file src/timeline/rates.py SHA-256 4bb8696563e3ecc29a337655fa765bfaa86027508925675db79a563651579892: this checkout's equals the function's
+  frozen file src/timeline/record.py SHA-256 20bfbaaffffb4a0aa17f45bbb7114cf82ce2d5664fd314248d8215c5aacbe528: this checkout's equals the function's
+  model fingerprint 646e2ef55716bf7552aaed86fad754f244ef921737082ef0924e513457aaf7c0: this checkout's equals the function's
+  python: lambda 3.13.18, mac 3.13.18
+  tzdata: lambda 2026.5, mac 2026.5
+  zone path: mac ["/usr/share/zoneinfo", "/usr/lib/zoneinfo", "/usr/share/lib/zoneinfo", "/etc/zoneinfo"], read before the tzdata package; the dry run's note holds none (its summary's tzpath does)
+  stored result: none
+  text SHA-256: lambda c3546c676a6dfc510fda1a8ae651b4e2887fb9832a712a3b63ade245f13e4795, mac c3546c676a6dfc510fda1a8ae651b4e2887fb9832a712a3b63ade245f13e4795
+  exit code: lambda 0, mac 0
+  identical: the record's text, byte for byte, and its exit code
+  ```
+
+  Exit 0: the function in AWS and this Mac write the same record from the same model, byte for byte.
+- **Drill**, 11:40 UTC: the run failed on purpose with "alert drill of the nightly record: nothing was read or written; test email sent". Only this function's check went red, and the test email arrived. A dry run right after it succeeded.
+- **The first real night**, by hand, 11:41 UTC: `recorded` in 6.1 seconds. Read back: one note, `record-v1/nights/20261222T114151Z.json`, one version of it, in governance mode until 2036-12-19 11:41:51 UTC (3,650 days on); no `record-v1/result.json`, since the gate is not reached.
 
 ## The Mac's role
 
