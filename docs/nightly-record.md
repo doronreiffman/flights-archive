@@ -109,7 +109,7 @@ What a Lambda will need is a guess from the publisher's first dry run. Its build
 
 **1. A third nightly function in a stack of its own. Designer's call.** It reads the model bucket and writes a bucket of its own. It costs one more stack, layer and deploy script to keep. Its role is neither the archive's reader nor the site's writer. A deploy of it puts no change set on the live model or the live publisher.
 
-**2. Inside the model's function.** The model is already on its disk. Not picked. By AWS's count that function sat at 2,991 to 3,008 MB of its 3,008 MB on every night from 2026-12-11 to 2026-12-16, and it took 174 to 214 s of a 900 s limit that it is growing towards (`docs/nightly-model.md:229-239`, `:184`). Its role reads the raw archive. A fault in the record would have to be kept from failing a good model night.
+**2. Inside the model's function.** The model is already on its disk. Not picked. By AWS's count that function sat at 2,991 to 3,008 MB of its 3,008 MB on every night from 2026-12-11 to 2026-12-16, and it took 174 to 214 s of a 900 s limit that it is growing towards (`docs/nightly-model.md:229-245`, `:184`). Its role reads the raw archive. A fault in the record would have to be kept from failing a good model night.
 
 **3. Inside the publisher, or in its stack.** Not picked. I kept the record out of that work (call 1), and a test bars the import. The publisher's role writes the public bucket, so the running counts would sit one mistake away from it. A record deploy would put a change set on the live publisher. The lock is not a reason either way. AWS: "You can enable Object Lock for an existing S3 bucket by using the Amazon S3 console, the AWS CLI, AWS SDKs, or Amazon S3 REST API."
 
@@ -201,7 +201,7 @@ dry-run/20261217T101500Z.json            a dry run's file, for the proof
 - the stored result as the run found it: its SHA-256 and version id, or nothing;
 - a format number.
 
-The archive facts are copied in because the model bucket deletes a build after 30 days (`src/nightly/output.py:31`). With them, the boards behind any night can be laid out again from the archive: every key up to the newest one, checked against the listing's digest (`docs/nightly-model.md:278`). That is what makes a stored figure recomputable, and it is the only sense in which these files can be checked.
+The archive facts are copied in because the model bucket deletes a build after 30 days (`src/nightly/output.py:31`). With them, the boards behind any night can be laid out again from the archive: every key up to the newest one, checked against the listing's digest (`docs/nightly-model.md:285`). That is what makes a stored figure recomputable, and it is the only sense in which these files can be checked.
 
 **The first result** is stored as the file itself, byte for byte, so that copying it back in step 5 is a plain copy. Its S3 metadata names the night's note, the model build and the commit. The note is written first, so the result never names a note that is missing.
 
@@ -240,8 +240,8 @@ After the first result is stored, each night's run is compared with it by the fr
 - **When.** On the first night the frozen code writes a `result.json` (step 8).
 - **How.** One email through an SNS topic in this stack, the pattern of the collector's and the publisher's topics (`template.yaml:122-127`; `publish-stack/template.yaml:63-68`). It gives the gate's time and, for each sign, whether it passed. It gives the key and version id of the stored result and the command that reads it. It carries no count and no lift: those are read from the stored file. It says what waits: the result goes on "How this works" either way; a sign that passed opens the two follow-ons under "The re-test".
 - **Once.** `state/told-gate.json` is written only after AWS accepted the email. Every night that finds a stored result and no marker sends it. So a night that failed before sending is made up the next night.
-- **A send that fails, fails the night** (designer's call). This departs from my decision of 2026-12-10 for the publisher, where a failed notification is the one fault a good night tolerates (`docs/nightly-site.md:343`; `docs/operations.md:205`). There the site was the night's work and the email a side matter. Here telling the owner is half the job. The files are stored first. Then the night goes red with the reason, and the owner hears through the other channel.
-- **A topic with no confirmed subscription fails the night** (designer's call). An email subscription can be ended from any SNS email in two clicks, and this topic may send nothing for months, so the path can rot unseen (`docs/nightly-site.md:344`). `GetTopicAttributes` returns `SubscriptionsConfirmed`, "The number of confirmed subscriptions for the topic." The function reads it each night. At zero it sends nothing, marks nothing as told, stores the night's files, and fails.
+- **A send that fails, fails the night** (designer's call). This departs from my decision of 2026-12-10 for the publisher, where a failed notification is the one fault a good night tolerates (`docs/nightly-site.md:361`; `docs/operations.md:205`). There the site was the night's work and the email a side matter. Here telling the owner is half the job. The files are stored first. Then the night goes red with the reason, and the owner hears through the other channel.
+- **A topic with no confirmed subscription fails the night** (designer's call). An email subscription can be ended from any SNS email in two clicks, and this topic may send nothing for months, so the path can rot unseen (`docs/nightly-site.md:362`). `GetTopicAttributes` returns `SubscriptionsConfirmed`, "The number of confirmed subscriptions for the topic." The function reads it each night. At zero it sends nothing, marks nothing as told, stores the night's files, and fails.
 - **Every night's summary says whether the gate is reached**, and nothing countable ("Alerts and the summary"). The row's count is in the night's note and in the function's log, both inside the account.
 - **No night before about 17 January 2027 can show the gate.** The 60 days end at 2027-01-14 22:00 UTC (`src/timeline/record.py:39-40`). The gate is then declared only when every counted flight before it has closed, which is 48 hours after its scheduled time (`src/timeline/record.py:184-196`; `src/timeline/counting.py:23`).
 
@@ -401,13 +401,13 @@ To switch it off: `sh scripts/deploy_record.sh DISABLED`. What is stored stays. 
 
 ## Cost
 
-Prices are AWS's public price list for il-central-1 as [nightly-site.md](nightly-site.md) recorded them on 2026-12-10 (`docs/nightly-site.md:470-477`). They were not read again.
+Prices are AWS's public price list for il-central-1 as [nightly-site.md](nightly-site.md) recorded them on 2026-12-10 (`docs/nightly-site.md:488-495`). They were not read again.
 
 - Lambda on arm64: $0.0000140001 a GB-second. At 3,008 MB that is $0.0000411 a second.
 - S3: $0.0055 per 1,000 PUT or LIST requests, $0.0044 per 10,000 GETs, $0.025 a GB-month.
 - The schedule, the emails and the topic's requests: inside their free allowances.
 - Logs: $0.50 a GB taken in; a night writes a few KB.
-- healthchecks.io: $0 on its free plan of 20 checks (`docs/nightly-model.md:328`). This is the fifth by this repository's records.
+- healthchecks.io: $0 on its free plan of 20 checks (`docs/nightly-model.md:335`). This is the fourth, beside the collector's, the model build's and the site publish's (my account, 2026-12-22).
 
 | | Today | A year on (a guess) |
 |---|---|---|
@@ -418,7 +418,7 @@ Prices are AWS's public price list for il-central-1 as [nightly-site.md](nightly
 | **A month, list price** | **about $0.03** | **about $0.15** |
 | **A month, if the free allowance covers Lambda's memory time** | **under $0.01** | **under $0.01** |
 
-Lambda's free allowance is 400,000 GB-seconds a month across the account (`docs/nightly-site.md:493`). This function would use about 1,800 of them today.
+Lambda's free allowance is 400,000 GB-seconds a month across the account (`docs/nightly-site.md:511`). This function would use about 1,800 of them today.
 
 ## Changes to other documents
 
@@ -530,8 +530,8 @@ Read or run on 2026-12-16.
 - **Whether the owner's AWS login holds `s3:BypassGovernanceRetention`.** Its permissions were not read.
 - **Object Lock's price.** It is taken as none beyond the storage. The request class of a version listing is taken as a LIST.
 - **The prices** are the ones recorded on 2026-12-10, not read again.
-- **The account's concurrency.** 400, with 399 unreserved, was read on 2026-12-10, before the publisher reserved one (`docs/nightly-site.md:110`). A third reservation of one needs 100 left unreserved (`docs/nightly-model.md:310`).
-- **healthchecks.io's free plan**: 20 checks as recorded on 2026-11-19, not read again. Room for a fifth is the owner's to see.
+- **The account's concurrency.** 400, with 399 unreserved, was read on 2026-12-10, before the publisher reserved one (`docs/nightly-site.md:110`). A third reservation of one needs 100 left unreserved (`docs/nightly-model.md:317`).
+- **healthchecks.io's free plan**: 20 checks, read again on its pricing page on 2026-12-22. This function's check, the fourth in the account, was created that day.
 - **That a version listing always shows the latest write.** Not read today. The read's version id is checked against the listing, which catches a write between the two.
 - **Whether DuckDB writes anything during the record's load in a Lambda.** The work folder is the current folder, as in the publisher, and the dry run shows it.
 - **That nothing else in the account writes to the record bucket.** The role's limits are in the template. A person's or a script's are not.

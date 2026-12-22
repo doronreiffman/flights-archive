@@ -182,7 +182,7 @@ Where the plan departs from or adds to the design, and what in it proved ambiguo
 13. **Not confirmed here:**
     - settled at the pre-flight scan: botocore's model gives `GetTopicAttributes`'s `Attributes` as a map of text to text, so `SubscriptionsConfirmed` arrives as digits (`"1"`); `confirmed()` takes a whole number or its digits, and the dry run's summary shows the value;
     - the account's unreserved concurrency for a third reservation of one (the design's "Unverified"); checklist step 2;
-    - room on healthchecks.io's free plan for a fifth check; checklist step 2.
+    - room on healthchecks.io's free plan for one more check; checklist step 2.
 
 ---
 
@@ -755,7 +755,7 @@ Implementer: transcription (Sonnet). Every claim is checked against the code as 
 Not agent tasks. Each step is on the owner's go, at the terminal, from the merged and pushed `main`. Every AWS command uses `--profile flights-sam --region il-central-1`, after `aws sts get-caller-identity --profile flights-sam` shows account 137953273942 and user doron-admin. The steps are the design's "Deploy and prove", 1 to 10, with the documents the deploy makes true added as step 10, so the design's step 10 is step 11 here.
 
 1. **Before any deploy:** the code is merged with its tests, its mutation entries and a fresh review (Tasks 8 and 10).
-2. **One healthchecks.io check**, period 1 day, grace 1 hour, its address in no file. First confirm that the free plan has room for a fifth check, and read the account's unreserved concurrency with `aws lambda get-account-settings`: a third reservation of one needs 100 left unreserved after it.
+2. **One healthchecks.io check**, period 1 day, grace 1 hour, its address in no file. First confirm that the free plan has room for one more check, and read the account's unreserved concurrency with `aws lambda get-account-settings`: a third reservation of one needs 100 left unreserved after it. Done 2026-12-22: the check is the fourth in the account, the free plan covers 20, and 398 are unreserved before this deploy.
 3. **The first deploy.**
    - `git status --porcelain` prints nothing. Note `aws cloudformation describe-stacks --stack-name <name> --query 'Stacks[0].LastUpdatedTime'` for `flights-archive`, `flights-archive-site`, `flights-archive-model` and `flights-archive-publish`.
    - In a terminal window: `sh scripts/deploy_record.sh DISABLED`. Paste the record check's address and type the email address.
