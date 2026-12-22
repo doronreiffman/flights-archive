@@ -9,8 +9,8 @@
 # each night's note carries it (section 4). It reads the model's bucket name from that stack's outputs, read only, and
 # checks its prefix, so no bucket name is written here. It asks for two addresses and prints neither: the record
 # check's own healthchecks.io ping address, read with echo off, and the address the record's emails go to, read with
-# echo on. sam deploy then asks for confirmation before it applies the change set. Nothing is deployed unless every
-# check passes.
+# echo on; once the stack has them, Enter keeps either. sam deploy then asks for confirmation before it applies the
+# change set. Nothing is deployed unless every check passes.
 #
 # It also deploys only when the four frozen timeline files, load.py, counting.py, rates.py and record.py in
 # src/timeline/, are as tag record-v1 holds them (section 10, "Packaging"). The function's package is src/, those four
@@ -89,6 +89,19 @@ case "$model" in
   *) echo "stack output ModelBucketName is '$model', not a flights-archive-model-modelbucket-* bucket; nothing deployed" >&2; exit 1 ;;
 esac
 
+# Enter at a prompt keeps the address the deployed stack has: it is left out of sam deploy's overrides, and sam then has
+# CloudFormation use the previous value. Both addresses are secrets, so the stack is asked only whether it has the key,
+# never for the value. No stack yet, or a call that fails, is nothing to keep; aws's error is not shown, since a first
+# deploy always meets one.
+has_parameter() {
+  key=$(aws cloudformation describe-stacks --stack-name "$STACK" --profile "$PROFILE" --region "$REGION" \
+    --query "Stacks[0].Parameters[?ParameterKey=='$1'].ParameterKey" --output text 2>/dev/null) && [ "$key" = "$1" ]
+}
+keep_url=
+keep_email=
+if has_parameter HealthcheckUrl; then keep_url=' (Enter keeps the current one)'; fi
+if has_parameter AlertEmail; then keep_email=' (Enter keeps the current one)'; fi
+
 # The ping address is the stack's secret parameter (NoEcho in record-stack/template.yaml), and it must be the record
 # check's own: the collector's, the model's and the site publish's checks have addresses of the same form. At a
 # terminal, echo goes off before the prompt and comes back on after the line is read, before the email address is
@@ -98,35 +111,49 @@ if [ -t 0 ]; then
   trap 'exit 1' HUP INT TERM  # dash skips the EXIT trap when a signal ends it; bash, macOS's sh, runs it
   stty -echo
 fi
-printf 'healthchecks.io ping address for the record check: ' >&2
-read -r url || true
+printf 'healthchecks.io ping address for the record check%s: ' "$keep_url" >&2
+read -r url || url=${url:-none}  # input that ends with nothing typed (Ctrl-D) is not Enter: refused below
 if [ -t 0 ]; then
   stty echo
   echo >&2
 fi
 # read drops spaces around the line, not inside it: one inside is refused, as in the email address below.
-case "$url" in
-  *[[:space:]]*) echo "the ping address has a space in it; nothing deployed" >&2; exit 1 ;;
-  https://hc-ping.com/?*) ;;
-  *) echo "the address is not an https address on hc-ping.com with a path; nothing deployed" >&2; exit 1 ;;
-esac
+if [ -n "$keep_url" ] && [ -z "$url" ]; then
+  echo "keeping the current ping address" >&2
+else
+  case "$url" in
+    "") echo "no ping address typed, and there is no saved one to keep: this is the first deploy, or AWS could not be asked" \
+      "(then run this again); nothing deployed" >&2; exit 1 ;;
+    *[[:space:]]*) echo "the ping address has a space in it; nothing deployed" >&2; exit 1 ;;
+    https://hc-ping.com/?*) ;;
+    *) echo "the address is not an https address on hc-ping.com with a path; nothing deployed" >&2; exit 1 ;;
+  esac
+fi
 
 # The email topic's one subscriber (NoEcho in the template too, whose AllowedPattern is stricter: a single @). Read
 # with echo on, so a slip shows as it is typed; read drops spaces around the line, not inside it.
-printf "email address for the record's emails: " >&2
-read -r email || true
-case "$email" in
-  *[[:space:]]*) echo "the email address has a space in it; nothing deployed" >&2; exit 1 ;;
-  ?*@?*.?*) ;;
-  *) echo "the email address is not of the form name@domain.tld; nothing deployed" >&2; exit 1 ;;
-esac
+printf "email address for the record's emails%s: " "$keep_email" >&2
+read -r email || email=${email:-none}  # as for the ping address: Ctrl-D is not Enter
+if [ -n "$keep_email" ] && [ -z "$email" ]; then
+  echo "keeping the current email address" >&2
+else
+  case "$email" in
+    "") echo "no email address typed, and there is no saved one to keep: this is the first deploy, or AWS could not be asked" \
+      "(then run this again); nothing deployed" >&2; exit 1 ;;
+    *[[:space:]]*) echo "the email address has a space in it; nothing deployed" >&2; exit 1 ;;
+    ?*@?*.?*) ;;
+    *) echo "the email address is not of the form name@domain.tld; nothing deployed" >&2; exit 1 ;;
+  esac
+fi
 
 clean_tree  # again: the tree may have changed while the prompts waited
 frozen_as_tagged  # again: a commit made meanwhile leaves the tree clean, so only this sees a change to the four
 commit=$(git -C "$ROOT" rev-parse HEAD)
 cd "$FOLDER"
 sam build --template-file template.yaml --build-dir .aws-sam/build
+set -- "ModelBucketName=$model"
+if [ -n "$url" ]; then set -- "$@" "HealthcheckUrl=$url"; fi  # empty: kept, so left out, never passed empty
+if [ -n "$email" ]; then set -- "$@" "AlertEmail=$email"; fi
 sam deploy --template-file .aws-sam/build/template.yaml --stack-name "$STACK" --profile "$PROFILE" --region "$REGION" \
   --capabilities CAPABILITY_IAM --resolve-s3 --confirm-changeset \
-  --parameter-overrides "ModelBucketName=$model" "HealthcheckUrl=$url" "AlertEmail=$email" "Commit=$commit" \
-  "ScheduleState=$state"
+  --parameter-overrides "$@" "Commit=$commit" "ScheduleState=$state"

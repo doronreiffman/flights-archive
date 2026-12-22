@@ -1,9 +1,9 @@
 """scripts/deploy_record.sh, run against a fake `aws` and a fake `sam` that record their calls instead of touching AWS
 (docs/nightly-record.md, "Deploy and prove" and section 10, "Packaging"). The fakes and their log are
 tests/test_deploy_publish.py's: each fake appends its name, the folder it ran in and its arguments, tab-separated, to
-a log, and the fake `aws` answers the identity check, and each stack's output by the stack's name. Each test runs the
-script from a committed copy that holds the four frozen timeline files as they are here, tagged record-v1 as the
-record is, so the tag guard reads the copy's own tag."""
+a log, and the fake `aws` answers the identity check, each stack's output by the stack's name, and which secret
+parameters the script's own stack has. Each test runs the script from a committed copy that holds the four frozen
+timeline files as they are here, tagged record-v1 as the record is, so the tag guard reads the copy's own tag."""
 import os
 import shlex
 import shutil
@@ -13,7 +13,8 @@ from pathlib import Path
 
 import pytest
 
-from test_deploy_nightly import GIT, clean_env, drained, echo_on, wait_for
+from test_deploy_nightly import (AWS_ERROR, GIT, NO_STACK, NOTHING_TO_KEEP, clean_env, drained, echo_on, offered,
+                                 parameter, stack_with, wait_for)
 from test_deploy_publish import calls_only, fakes, head, output, read_calls, refused
 
 ROOT = Path(__file__).parent.parent
@@ -31,16 +32,20 @@ PING_PROMPT = "healthchecks.io ping address for the record check:"
 EMAIL_PROMPT = "email address for the record's emails:"
 IDENTITY = ["aws", "sts", "get-caller-identity", "--profile", "flights-sam", "--query", "Arn", "--output", "text"]
 MODEL = output("flights-archive-model", "ModelBucketName")
-CHECKS = [IDENTITY, MODEL]
+BUCKET_READ = [IDENTITY, MODEL]
+CHECKS = [*BUCKET_READ, parameter("flights-archive-record", "HealthcheckUrl"),
+          parameter("flights-archive-record", "AlertEmail")]
 BUILD = ["sam", "build", "--template-file", "template.yaml", "--build-dir", ".aws-sam/build"]
 
 
-def deploy(state, commit):
+def deploy(state, commit, kept=()):
+    """The whole `sam deploy` call; a parameter in `kept` is left out of it, not passed empty."""
+    overrides = [f"ModelBucketName={MODEL_BUCKET}", f"HealthcheckUrl={ADDRESS}", f"AlertEmail={EMAIL}",
+                 f"Commit={commit}", f"ScheduleState={state}"]
     return ["sam", "deploy", "--template-file", ".aws-sam/build/template.yaml", "--stack-name",
             "flights-archive-record", "--profile", "flights-sam", "--region", "il-central-1", "--capabilities",
             "CAPABILITY_IAM", "--resolve-s3", "--confirm-changeset", "--parameter-overrides",
-            f"ModelBucketName={MODEL_BUCKET}", f"HealthcheckUrl={ADDRESS}", f"AlertEmail={EMAIL}",
-            f"Commit={commit}", f"ScheduleState={state}"]
+            *[override for override in overrides if override.split("=")[0] not in kept]]
 
 
 def git(root, *step):
@@ -83,11 +88,12 @@ def commit_change(root, name):
 
 
 def run_deploy(tmp_path, *arguments, arn=OURS, model=MODEL_BUCKET, typed=TYPED, cwd=None, script=None,
-               on_identity=""):
+               on_identity="", deployed=NO_STACK):
     """The script as the owner runs it, from a committed, tagged copy's root unless told otherwise, both addresses on
-    stdin. `on_identity` is shell the fake `aws` runs at the identity check, before the prompts."""
+    stdin. `on_identity` is shell the fake `aws` runs at the identity check, before the prompts; `deployed` is what it
+    says of the stack's own parameters: by default there is no stack yet."""
     script = script or checkout(tmp_path / "repo")
-    env, log = fakes(tmp_path, arn, model, SITE_BUCKET, on_identity)
+    env, log = fakes(tmp_path, arn, model, SITE_BUCKET, on_identity, deployed)
     done = subprocess.run(["sh", str(script), *arguments], env=env, input=typed, capture_output=True, text=True,
                           cwd=cwd or script.parent.parent, timeout=60)
     return done, read_calls(log)
@@ -285,7 +291,7 @@ def test_a_change_outside_the_four_files_deploys(tmp_path, name):
 def test_a_model_bucket_output_outside_its_prefix_deploys_nothing(tmp_path, bucket):
     done, calls = run_deploy(tmp_path, "DISABLED", model=bucket)
     assert refused(done) and "ModelBucketName" in done.stderr
-    assert calls_only(calls) == CHECKS
+    assert calls_only(calls) == BUCKET_READ
     assert PING_PROMPT not in done.stderr
 
 
@@ -333,28 +339,124 @@ def test_it_runs_from_anywhere(tmp_path):
         (folder, ["sam", "build"]), (folder, ["sam", "deploy"])]
 
 
+# Enter at a prompt keeps the address the deployed stack has: the parameter is left out of the deploy, and sam then has
+# CloudFormation use the stack's previous value. An address the stack does not have cannot be kept.
+
+KEEPING = {"HealthcheckUrl": "keeping the current ping address", "AlertEmail": "keeping the current email address"}
+
+
+@pytest.mark.parametrize("typed, kept", [
+    ("\n\n", ["HealthcheckUrl", "AlertEmail"]), ("  \n \n", ["HealthcheckUrl", "AlertEmail"]),
+    (f"\n{EMAIL}\n", ["HealthcheckUrl"]), (f"{ADDRESS}\n\n", ["AlertEmail"])],
+    ids=["both", "both, only spaces typed", "the ping address", "the email address"])
+def test_enter_keeps_an_address_the_stack_has(tmp_path, typed, kept):
+    done, calls = run_deploy(tmp_path, "ENABLED", typed=typed, deployed=stack_with("HealthcheckUrl", "AlertEmail"))
+    assert done.returncode == 0, done.stderr
+    assert calls_only(calls) == [*CHECKS, BUILD, deploy("ENABLED", head(tmp_path / "repo"), kept)]
+    assert offered(PING_PROMPT) in done.stderr and offered(EMAIL_PROMPT) in done.stderr
+    assert [key for key, line in KEEPING.items() if line in done.stderr] == kept
+    assert not [argument for _, call in calls for argument in call if "ParameterValue" in argument]
+
+
+@pytest.mark.parametrize("typed", [TYPED, TYPED.rstrip("\n")], ids=["two lines", "a last line without a newline"])
+@pytest.mark.parametrize("deployed", [stack_with("HealthcheckUrl", "AlertEmail"), NO_STACK],
+                         ids=["both to keep", "no stack yet"])
+def test_typed_addresses_are_the_ones_deployed(tmp_path, typed, deployed):
+    done, calls = run_deploy(tmp_path, "ENABLED", typed=typed, deployed=deployed)
+    assert done.returncode == 0, done.stderr
+    assert calls_only(calls) == [*CHECKS, BUILD, deploy("ENABLED", head(tmp_path / "repo"))]
+    assert "keeping" not in done.stderr
+    assert "hc-ping.com/abc" not in done.stdout + done.stderr and EMAIL not in done.stdout + done.stderr
+
+
+@pytest.mark.parametrize("wrong, typed", [("https://hc-ping.com/", "https://hc-ping.com/\n\n"),
+                                          ("owner.example.invalid", "\nowner.example.invalid\n")],
+                         ids=["the ping address", "the email address"])
+def test_a_wrong_address_is_refused_with_one_to_keep_too(tmp_path, wrong, typed):
+    done, calls = run_deploy(tmp_path, "DISABLED", typed=typed, deployed=stack_with("HealthcheckUrl", "AlertEmail"))
+    assert refused(done)
+    assert calls_only(calls) == CHECKS
+    assert wrong not in done.stdout + done.stderr
+
+
+@NOTHING_TO_KEEP
+@pytest.mark.parametrize("typed", ["\n", f"{ADDRESS}\n\n"], ids=["the ping address", "the email address"])
+def test_enter_with_nothing_to_keep_deploys_nothing(tmp_path, typed, deployed):
+    done, calls = run_deploy(tmp_path, "DISABLED", typed=typed, deployed=deployed)
+    assert refused(done)
+    assert calls_only(calls) == CHECKS
+    assert PING_PROMPT in done.stderr and "Enter keeps" not in done.stderr
+    assert (EMAIL_PROMPT in done.stderr) == (typed != "\n")
+    assert f"no {'ping' if typed == '\n' else 'email'} address typed" in done.stderr
+
+
+@NOTHING_TO_KEEP
+def test_typed_addresses_deploy_when_there_is_nothing_to_keep(tmp_path, deployed):
+    """The questions about the stack never end the script, and aws's error for a stack not there yet is not shown."""
+    done, calls = run_deploy(tmp_path, "DISABLED", deployed=deployed)
+    assert done.returncode == 0, done.stderr
+    assert calls_only(calls) == [*CHECKS, BUILD, deploy("DISABLED", head(tmp_path / "repo"))]
+    assert AWS_ERROR not in done.stdout + done.stderr
+
+
+@pytest.mark.parametrize("has, typed, prompts", [
+    ("HealthcheckUrl", "\n\n", [offered(PING_PROMPT), EMAIL_PROMPT]),
+    ("AlertEmail", f"{ADDRESS}\n\n", [PING_PROMPT, offered(EMAIL_PROMPT)])])
+def test_each_address_is_kept_on_its_own_account(tmp_path, has, typed, prompts):
+    """A stack that has one of the two parameters offers Enter at that prompt only."""
+    done, calls = run_deploy(tmp_path, "DISABLED", typed=typed, deployed=stack_with(has))
+    assert all(prompt in done.stderr for prompt in prompts)
+    if has == "HealthcheckUrl":
+        assert refused(done)
+        assert calls_only(calls) == CHECKS
+    else:
+        assert done.returncode == 0, done.stderr
+        assert calls_only(calls) == [*CHECKS, BUILD, deploy("DISABLED", head(tmp_path / "repo"), [has])]
+
+
+@pytest.mark.parametrize("typed", ["", "  ", "\n", "\n  "],
+                         ids=["at the ping address", "at the ping address, after spaces", "at the email address",
+                              "at the email address, after spaces"])
+def test_the_end_of_input_is_not_enter(tmp_path, typed):
+    """Input that ends before a line is entered, as at Ctrl-D, keeps nothing even when there is an address to keep."""
+    done, calls = run_deploy(tmp_path, "DISABLED", typed=typed, deployed=stack_with("HealthcheckUrl", "AlertEmail"))
+    assert refused(done)
+    assert calls_only(calls) == CHECKS
+    assert (offered(EMAIL_PROMPT) in done.stderr) == ("\n" in typed)
+    assert KEEPING["AlertEmail"] not in done.stderr
+
+
+def test_a_ping_address_without_a_newline_is_taken(tmp_path):
+    """Input that ends right after the ping address: that address counts, and the email address is the one missing."""
+    done, calls = run_deploy(tmp_path, "DISABLED", typed=ADDRESS)
+    assert refused(done) and "the email address is not of the form" in done.stderr
+    assert calls_only(calls) == CHECKS
+
+
 # At a terminal. The tests above give the addresses on a pipe, where nothing is ever echoed; at the owner's terminal
 # the echo is the one place the ping address could show. These run the script with a pseudo-terminal as its standard
 # input, with test_deploy_nightly's helpers.
 
-def run_at_a_terminal(tmp_path, interrupt=False):
-    """The script at a pseudo-terminal: each address typed once its prompt shows, or an interrupt sent at the first
-    prompt instead."""
+def run_at_a_terminal(tmp_path, interrupt=False, typed=(ADDRESS + "\n", EMAIL + "\n"), to_keep=False):
+    """The script at a pseudo-terminal: each of `typed` sent once its prompt shows, or an interrupt sent at the first
+    prompt instead. With `to_keep`, the deployed stack has both addresses and the prompts offer Enter."""
+    prompts = [offered(prompt) if to_keep else prompt for prompt in (PING_PROMPT, EMAIL_PROMPT)]
+    deployed = stack_with("HealthcheckUrl", "AlertEmail") if to_keep else NO_STACK
     script = checkout(tmp_path / "repo")
-    env, log = fakes(tmp_path, OURS, MODEL_BUCKET, SITE_BUCKET)
+    env, log = fakes(tmp_path, OURS, MODEL_BUCKET, SITE_BUCKET, deployed=deployed)
     terminal, script_end = os.openpty()
     try:
         assert echo_on(script_end)  # a new terminal echoes: without the script's stty, the address would show
         with subprocess.Popen(["sh", str(script), "DISABLED"], stdin=script_end, stdout=subprocess.PIPE,
                               stderr=subprocess.PIPE, env=env, cwd=script.parent.parent) as process:
             try:
-                wait_for(process.stderr, PING_PROMPT)
                 if interrupt:
+                    wait_for(process.stderr, prompts[0])
                     process.send_signal(signal.SIGINT)
                 else:
-                    os.write(terminal, (ADDRESS + "\n").encode())
-                    wait_for(process.stderr, EMAIL_PROMPT)
-                    os.write(terminal, (EMAIL + "\n").encode())
+                    for prompt, keys in zip(prompts, typed):
+                        wait_for(process.stderr, prompt)
+                        os.write(terminal, keys.encode())
                 process.wait(timeout=30)
                 echoed = drained(terminal)
                 restored = echo_on(script_end)
@@ -381,5 +483,21 @@ def test_at_a_terminal_the_ping_address_is_not_echoed_and_echo_comes_back(tmp_pa
 def test_an_interrupt_at_the_prompt_turns_echo_back_on_and_deploys_nothing(tmp_path):
     code, _, restored, calls, _ = run_at_a_terminal(tmp_path, interrupt=True)
     assert code != 0
+    assert restored
+    assert calls_only(calls) == CHECKS
+
+
+def test_at_a_terminal_enter_keeps_both_addresses_and_echo_comes_back(tmp_path):
+    code, _, restored, calls, commit = run_at_a_terminal(tmp_path, typed=("\n", "\n"), to_keep=True)
+    assert code == 0
+    assert restored
+    assert calls_only(calls) == [*CHECKS, BUILD, deploy("DISABLED", commit, ["HealthcheckUrl", "AlertEmail"])]
+    assert (tmp_path / "echo.log").read_text().split() == ["on", "on"]
+
+
+@pytest.mark.parametrize("typed", [("\x04",), ("\n", "\x04")], ids=["the ping address", "the email address"])
+def test_at_a_terminal_ctrl_d_is_not_enter(tmp_path, typed):
+    code, _, restored, calls, _ = run_at_a_terminal(tmp_path, typed=typed, to_keep=True)
+    assert code == 1
     assert restored
     assert calls_only(calls) == CHECKS

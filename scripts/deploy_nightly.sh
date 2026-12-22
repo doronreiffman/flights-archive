@@ -5,9 +5,9 @@
 # The state is always given: with a default, a redeploy that left it out would switch a live schedule off unasked.
 # This writes to AWS: run it only on the owner's go, in a terminal window of its own, since it needs a real terminal
 # to turn echo off and to ask for confirmation. It deploys only from a clean tree: no changed, staged or new file
-# (what git ignores does not count). It asks for
-# the healthchecks.io ping address, reads it with echo off and never prints it; sam deploy then asks for
-# confirmation before it applies the change set. Nothing is deployed unless every check passes.
+# (what git ignores does not count). It asks for the healthchecks.io ping address, reads it with echo off and never
+# prints it; once the stack has one, Enter keeps it. sam deploy then asks for confirmation before it applies the
+# change set. Nothing is deployed unless every check passes.
 #
 # The collector's stack is two bare commands away: the root samconfig.toml names flights-archive, and the root
 # .aws-sam/build is the collector's build folder. So this script works in model-stack/ only, names the template and
@@ -53,6 +53,17 @@ if [ "$who" != "$EXPECTED" ]; then
   exit 1
 fi
 
+# Enter at the prompt keeps the address the deployed stack has: it is left out of sam deploy's overrides, and sam then
+# has CloudFormation use the previous value. It is a secret, so the stack is asked only whether it has the key, never
+# for the value. No stack yet, or a call that fails, is nothing to keep; aws's error is not shown, since a first deploy
+# always meets one.
+has_parameter() {
+  key=$(aws cloudformation describe-stacks --stack-name "$STACK" --profile "$PROFILE" --region "$REGION" \
+    --query "Stacks[0].Parameters[?ParameterKey=='$1'].ParameterKey" --output text 2>/dev/null) && [ "$key" = "$1" ]
+}
+keep_url=
+if has_parameter HealthcheckUrl; then keep_url=' (Enter keeps the current one)'; fi
+
 # The address is the stack's secret parameter (NoEcho in model-stack/template.yaml). At a terminal, echo goes off
 # before the prompt and comes back on after the line is read, before sam deploy asks for confirmation, or at any exit
 # before that.
@@ -61,20 +72,28 @@ if [ -t 0 ]; then
   trap 'exit 1' HUP INT TERM  # dash skips the EXIT trap when a signal ends it; bash, macOS's sh, runs it
   stty -echo
 fi
-printf 'healthchecks.io ping address for the model check: ' >&2
-read -r url || true
+printf 'healthchecks.io ping address for the model check%s: ' "$keep_url" >&2
+read -r url || url=${url:-none}  # input that ends with nothing typed (Ctrl-D) is not Enter: refused below
 if [ -t 0 ]; then
   stty echo
   echo >&2
 fi
-case "$url" in
-  https://hc-ping.com/?*) ;;
-  *) echo "the address is not an https address on hc-ping.com with a path; nothing deployed" >&2; exit 1 ;;
-esac
+if [ -n "$keep_url" ] && [ -z "$url" ]; then
+  echo "keeping the current ping address" >&2
+else
+  case "$url" in
+    "") echo "no ping address typed, and there is no saved one to keep: this is the first deploy, or AWS could not be asked" \
+      "(then run this again); nothing deployed" >&2; exit 1 ;;
+    https://hc-ping.com/?*) ;;
+    *) echo "the address is not an https address on hc-ping.com with a path; nothing deployed" >&2; exit 1 ;;
+  esac
+fi
 
 clean_tree  # again: the tree may have changed while the prompt waited
 cd "$FOLDER"
 sam build --template-file template.yaml --build-dir .aws-sam/build
+set -- "ArchiveBucketName=$ARCHIVE_BUCKET"
+if [ -n "$url" ]; then set -- "$@" "HealthcheckUrl=$url"; fi  # empty: kept, so left out, never passed empty
 sam deploy --template-file .aws-sam/build/template.yaml --stack-name "$STACK" --profile "$PROFILE" --region "$REGION" \
   --capabilities CAPABILITY_IAM --resolve-s3 --confirm-changeset \
-  --parameter-overrides "ArchiveBucketName=$ARCHIVE_BUCKET" "HealthcheckUrl=$url" "ScheduleState=$state"
+  --parameter-overrides "$@" "ScheduleState=$state"
