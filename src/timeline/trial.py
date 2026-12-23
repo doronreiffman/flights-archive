@@ -224,7 +224,8 @@ def take(half: str, scored_: Sequence[Scored], close: datetime, start: datetime,
     side each is; the average error must be lower than the blend's; and the riskiest tenth, rounded up, must hold at
     least as many delayed (cancelled) flights as the blend's. Equal never counts as nearer or as lower. The lead is
     the blend's error less the model's, a flight, with two standard errors either side: luck while that range takes
-    in zero.
+    in zero. The two standard errors are cut as one figure, the range's reach, and the range's ends are the stored
+    mean less it and plus it. So a range that touches zero touches it as stored, and the ends give the same answer.
 
     The order of the flights changes nothing: every sum is of whole numbers, or rounded once from the exact sum
     (math.fsum)."""
@@ -256,11 +257,12 @@ def take(half: str, scored_: Sequence[Scored], close: datetime, start: datetime,
     tenth = (_riskiest(read, ours, size), _riskiest(read, theirs, size))
     holds = tenth[0] >= tenth[1]
 
-    # the luck
+    # the luck: by the stored mean and the range's reach, cut as one figure; the stored ends give the same answer
     gains = [(s.y - b) * (s.y - b) - (s.y - p) * (s.y - p) for s, p, b in zip(read, ours, theirs)]
     mean, wander = math.fsum(gains) / n, _se(read, gains)
-    lead = (_cut(mean), None, None) if wander is None else (
-        _cut(mean), _cut(mean - ERRORS * wander), _cut(mean + ERRORS * wander))
+    middle = _cut(mean)
+    reach = None if wander is None else _cut(ERRORS * wander)
+    lead = (middle, None, None) if reach is None else (middle, _cut(middle - reach), _cut(middle + reach))
 
     return Verdict(
         version=TAG, half=half, start=start, close=close, board_time=board_time, flights=n,
@@ -268,7 +270,7 @@ def take(half: str, scored_: Sequence[Scored], close: datetime, start: datetime,
         errors=errors, error_lower=lower, tenth=tenth, tenth_holds=holds,
         passed=total != "neither" and lower and holds, tenth_size=size, lead=lead,
         ahead="model" if lower else "blend" if errors[0] > errors[1] else "level",
-        luck=lead[1] is None or lead[1] <= 0 <= lead[2])
+        luck=reach is None or abs(middle) <= reach)
 
 
 # --- the verdict's file ------------------------------------------------------------------------------

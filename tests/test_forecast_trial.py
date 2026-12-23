@@ -272,9 +272,9 @@ def test_each_half_is_scored_on_its_own_flights_and_chances():
 
 def test_a_flight_is_read_by_its_lead_number():
     """LO 155 and LY 9255 are one flight, under LO (C8: the smaller number), whatever the order of their flight_ids.
-    The delay is any of its numbers'."""
-    ly = flight("a-ly", flight_no="9255")
-    lo = flight("b-lo", airline="LO", flight_no="155", late=60.0)
+    The delay is any of its numbers': here its partner's, LY 9255's, while the chances are LO 155's."""
+    ly = flight("a-ly", flight_no="9255", late=60.0)
+    lo = flight("b-lo", airline="LO", flight_no="155")
     found = read_from(nights((NIGHT, {"a-ly": OTHER, "b-lo": GIVEN})), ly, lo)
     assert found == [Scored(("D", "ATH", NOON, "a-ly"), "LO", date(2027, 2, 10), NOON, 1, *GIVEN)]
 
@@ -357,6 +357,11 @@ def test_the_waiting_list_is_every_open_flight_since_the_start(any_machine):  # 
         flight("at-the-start", soon, (soon - 5 * HOUR, {"sched_utc": soon + 6 * HOUR}), first=START, outcome="open",
                last_seen_at=LAST),
         flight("flew-yesterday", soon - DAY, first=START + SECOND, flight_no="2"),
+        # LO 155 and LY 9255 are one flight. Until 20 hours before, LY 9255 showed a time two hours later, so it
+        # passed its own 24-hour point two hours after LO 155 did. The flight waits once, at the earlier of the two
+        flight("lot", soon - 3 * HOUR, first=START, airline="LO", flight_no="155", outcome="open", last_seen_at=LAST),
+        flight("partner", soon - HOUR, (soon - 23 * HOUR, {"sched_utc": soon - 3 * HOUR}), first=START,
+               flight_no="9255", outcome="open", last_seen_at=LAST),
         # and these do not wait: listed a second before the start; closed; not yet at its 24-hour point; and listed as
         # cancelled by then
         flight("before-the-start", soon + HOUR, first=START - SECOND, flight_no="3", outcome="open",
@@ -365,9 +370,9 @@ def test_the_waiting_list_is_every_open_flight_since_the_start(any_machine):  # 
         flight("two-days-ahead", LAST + 25 * HOUR, flight_no="5", outcome="open", last_seen_at=LAST),
         flight("cancelled-by-then", soon + 2 * HOUR, (soon - 30 * HOUR, {"status": "CANCELED"}), first=START,
                flight_no="6", outcome="canceled", last_seen_at=LAST)]
-    assert waiting(*archive(*cases), START) == [soon - DAY, soon]
-    assert waiting(*archive(*cases[::-1]), START) == [soon - DAY, soon]
-    assert waiting(*archive(*cases), START - SECOND) == [soon - DAY, soon, soon + HOUR]
+    assert waiting(*archive(*cases), START) == [soon - DAY, soon - 3 * HOUR, soon]
+    assert waiting(*archive(*cases[::-1]), START) == [soon - DAY, soon - 3 * HOUR, soon]
+    assert waiting(*archive(*cases), START - SECOND) == [soon - DAY, soon - 3 * HOUR, soon, soon + HOUR]
     assert waiting(*archive(*cases), START + SECOND) == [soon - DAY]
 
 
@@ -590,11 +595,16 @@ def test_the_weather_goes_first():
     # the three parts are the model's with it: its gaps add up to 1, where without it they add up to 0
     assert (kept.gaps, kept.errors, kept.tenth) == ((1.0, 0.0), (0.0390625, 0.25), (2, 1))
     assert kept.passed
+    # and so is the luck: the blend's error less the model's is 0.1875 a flight for the delayed and 0.234375 for the
+    # others, 0.2109375 on average, with a standard error of 0.0234375
+    assert kept.lead == (0.2109375, 0.1640625, 0.2578125) and not kept.luck
     # the other way round: higher with it, so the parts are the model's without it
     dropped = verdict((8, "LY", 9, 1, 0.5, 0.5, 0.75), (8, "LO", 10, 0, 0.5, 0.5, 0.125))
     assert dropped.weather == (0.25, 0.0390625) and not dropped.weather_kept
     assert (dropped.gaps, dropped.errors, dropped.tenth) == ((1.0, 0.0), (0.0390625, 0.25), (2, 1))
     assert dropped.passed
+    # the luck too: read from the model with its weather number, which gives what the blend gives, it would be 0
+    assert dropped.lead == (0.2109375, 0.1640625, 0.2578125) and not dropped.luck
     # a number that was 1 for every flight: equal, so it stays off
     calm = verdict((8, "LY", 9, 1, 0.75, 0.5), (8, "LO", 10, 0, 0.125, 0.5))
     assert calm.weather == (0.0390625, 0.0390625) and not calm.weather_kept
@@ -622,6 +632,32 @@ def test_the_lead_could_be_luck_when_its_range_takes_in_zero():
     # zero inside the range
     inside = verdict((4, "LY", 9, 1, 0.5, 0.0), (4, "LO", 10, 0, 0.5, 0.0))
     assert inside.lead == (0.25, -0.75, 1.25) and inside.luck
+
+
+def test_a_range_that_touches_zero_is_luck_in_the_figures_as_stored():
+    """Tenths, which a computer does not hold exactly. None of the eight flights was delayed. To El Al's four the
+    blend gave 0.3 and the model no chance: 0.09 a flight. To LOT's four the blend gave 0.2 and the model 0.1: 0.03. So
+    the lead is 0.06 on average with a standard error of 0.03, and the range starts at zero. Worked out to the
+    computer's last bits it would start a hair above zero; with the blend ahead, it would end a hair below."""
+    ahead = verdict((4, "LY", 9, 0, 0.0, 0.3), (4, "LO", 10, 0, 0.1, 0.2))
+    assert ahead.lead == (0.06, 0.0, 0.12) and ahead.luck and ahead.ahead == "model"
+    behind = verdict((4, "LY", 9, 0, 0.3, 0.0), (4, "LO", 10, 0, 0.2, 0.1))
+    assert behind.lead == (-0.06, -0.12, 0.0) and behind.luck and behind.ahead == "blend"
+    # sixths, which 12 digits do not hold exactly. One of El Al's three flights gains 0.75 and one of LOT's three
+    # 0.25; the other four gain nothing. The mean is 1/6 and twice its standard error is 1/6: both are stored as
+    # 0.166666666667, where the standard error cut by itself and then doubled would come to 0.1666666666666
+    sixth = verdict((1, "LY", 9, 1, 0.5, 0.0), (2, "LY", 9, 1, 1.0, 1.0),
+                    (1, "LO", 10, 0, 0.0, 0.5), (2, "LO", 10, 0, 0.0, 0.0))
+    assert sixth.lead == (0.166666666667, 0.0, 0.333333333334) and sixth.luck
+    other_way = verdict((1, "LY", 9, 1, 0.0, 0.5), (2, "LY", 9, 1, 1.0, 1.0),
+                        (1, "LO", 10, 0, 0.5, 0.0), (2, "LO", 10, 0, 0.0, 0.0))
+    assert other_way.lead == (-0.166666666667, -0.333333333334, 0.0) and other_way.luck
+    # a hair in the stored figures still counts: 0.201 from the blend for LOT's four and the range clears zero
+    clear = verdict((4, "LY", 9, 0, 0.0, 0.3), (4, "LO", 10, 0, 0.1, 0.201))
+    assert clear.lead[1] > 0 and not clear.luck
+    # and the answer is the one the stored range gives
+    for v in (ahead, behind, sixth, other_way, clear):
+        assert v.luck == (v.lead[1] <= 0 <= v.lead[2])
 
 
 # --- the accuracy table ----------------------------------------------------------------------------
