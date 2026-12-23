@@ -229,6 +229,7 @@ FREE_DISPLAY = ("src/timeline/display.py", FREE_RULES)
 FREE_FLIGHTS = ("src/timeline/flights.py", FREE_RULES)
 FREE_VIEWS = ("src/timeline/views.py", FREE_RULES)
 FREE_WORDS = ("src/timeline/words.py", FREE_RULES)
+WEATHER = ("src/timeline/weather.py", ["tests/test_forecast_weather.py"])
 
 # name -> (file, text as it stands, the broken replacement) ; model entries use MODEL below
 MODEL_MUTATIONS = {
@@ -1540,6 +1541,19 @@ COLLECTOR_MUTATIONS = {
     "forecast: a day at the last sighting still ahead": (FREE_WORDS, "return UPCOMING if sched_utc_final > last_fetch else NO_NEWS_YET", "return UPCOMING if sched_utc_final >= last_fetch else NO_NEWS_YET"),
     "forecast: a dropped flight reads cancelled": (FREE_DISPLAY, '    if "canceled" in outcomes:\n', '    if outcomes & {"canceled", "dropped"}:\n'),
     "forecast: a day off the list not ahead": (FREE_VIEWS, "ahead = [r for r in by_time if r.sched_utc_final > updated]", "ahead = [r for r in by_time if r.sched_utc_final > updated and r.label != words.UNKNOWN]"),
+    "forecast: gusts over 60 only": (WEATHER, "value >= limits.gust_kmh", "value > limits.gust_kmh"),
+    "forecast: visibility of 1000 bad": (WEATHER, "value < limits.visibility_m", "value <= limits.visibility_m"),
+    "forecast: snow by the hour, not the three": (WEATHER, "round(math.fsum(snow), 6) >= limits.snow_cm", "any(value >= limits.snow_cm for value in snow)"),
+    "forecast: snow not rounded": (WEATHER, "round(math.fsum(snow), 6)", "math.fsum(snow)"),
+    "forecast: a null hour reads calm": (WEATHER, "return None if any(None in reading for reading in _three(hours, due)) else False", "return False"),
+    "forecast: only the due hour read": (WEATHER, "for n in (-1, 0, 1)]", "for n in (0,)]"),
+    "forecast: an arrival's flight time added": (WEATHER, "else sched_utc - flown", "else sched_utc + flown"),
+    "forecast: no half hour": (WEATHER, "timedelta(hours=km / KMH, minutes=30)", "timedelta(hours=km / KMH)"),
+    "forecast: one airport calm is no": (WEATHER, '"unknown" if None in readings.values() else "no"', '"no" if False in readings.values() else "unknown"'),
+    "forecast: tonight's own 12:00 run": (WEATHER, "return datetime.combine(night, time(12)) - timedelta(days=1)", "return datetime.combine(night, time(12))"),
+    "forecast: the night from 01:30": (WEATHER, "moment.time() >= WRITTEN", "moment.time() >= BOARD"),
+    "forecast: any units accepted": (WEATHER, 'if any(reply["hourly_units"][name] != unit for name, unit in UNITS.items()):', "if False:"),
+    "forecast: an offset accepted": (WEATHER, 'if reply["utc_offset_seconds"] != 0:', "if False:"),
 }
 
 MUTATIONS = {name: (MODEL, old, new) for name, (old, new) in MODEL_MUTATIONS.items()} | COLLECTOR_MUTATIONS
