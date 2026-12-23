@@ -1,6 +1,7 @@
 """The trial (docs/forecast-model.md, "The test" and "The public accuracy record"): which flights a half of the forecast
 model is scored on and from which stored chance file, when its test closes, the verdict (the weather's own test, the
-three parts of the bar and the luck) with the file that keeps it, and the accuracy table.
+three parts of the bar and the luck) with the file that keeps it, the accuracy table, and a night's whole reading of a
+half (`decide`), which is all the build asks for.
 
 Part of the recipe, and the part that cannot be mended once the public test has started: a change here is a new
 version. A scored flight's chances come from the stored chance files and nowhere else; only what happened comes from a
@@ -24,7 +25,7 @@ from fractions import Fraction
 from typing import NamedTuple, Protocol
 
 from . import blend, counting, rates
-from .chances import A_DAY_AHEAD, NO_CHANCE, InputError, Stored, Three
+from .chances import A_DAY_AHEAD, NO_CHANCE, InputError, Moment, Stored, Three
 from .pooled import CANCELLATIONS, DELAYS, ROW
 from .recipe import TAG
 
@@ -55,6 +56,12 @@ class ChanceFiles(Protocol):
     def chance_times(self) -> list[datetime]: ...  # when each was written, by its name
 
     def chance_file(self, written: datetime) -> Stored: ...
+
+
+class NightFiles(ChanceFiles, Protocol):
+    """The same, with the verdicts stored so far."""
+
+    def verdict(self, half: str) -> bytes | None: ...  # this version's of the half; None while none is stored
 
 
 def _need(half: str) -> tuple[int, int]:
@@ -378,6 +385,19 @@ def read_verdict(body: bytes) -> Verdict:
         raise InputError("a verdict that is not in the form it was stored in") from None
 
 
+def stored_verdict(half: str, stored: bytes) -> Verdict:
+    """The verdict stored under this version's key for `half`. InputError, naming the two, when it cannot be read or
+    says it is another version's or another half's: followed, it would move the wrong chance."""
+    where = f"the stored verdict of {TAG} on {half}"
+    try:
+        found = read_verdict(stored)
+    except InputError as err:
+        raise InputError(f"{where}: {err}") from None
+    if (found.version, found.half) != (TAG, half):
+        raise InputError(f"{where} says it is of another version or another half")
+    return found
+
+
 # --- the accuracy table ------------------------------------------------------------------------------
 
 @dataclass(frozen=True)
@@ -399,3 +419,32 @@ def table(scored_: Sequence[Scored], weather_kept: bool) -> Table:
             band[first] += 1
             band[first + 1] += s.y
     return Table(tuple((a, b, c, d) for a, b, c, d in bands), len(scored_))
+
+
+# --- a half's test on one night's model --------------------------------------------------------------
+
+@dataclass(frozen=True)
+class Decided:
+    """A half whose test has closed, on one night."""
+    verdict: Verdict
+    taken: bool  # tonight's own, not stored yet
+    table: Table  # over every flight scored by now, by the model the verdict kept
+
+
+def decide(half: str, now: Moment, folder: NightFiles, start: datetime) -> Decided | None:
+    """All that the night of the model `now` may say of the half's test. None while it is undecided, and then nothing
+    more: not how many flights are scored nor how near the close is, to anyone.
+
+    A stored verdict stands: it is followed as it is, whatever this model or the chance files would give. Without one,
+    the test's close and the flights that still wait for it are read from the same model as the scored flights, and the
+    verdict is the one its own file gives back, so that this night and every later one follow the same."""
+    found = scored(half, now.table, now.obs, now.snaps, now.flights, folder, start)
+    stored = folder.verdict(half)
+    if stored is not None:
+        verdict = stored_verdict(half, stored)
+    else:
+        close = closes_at(half, found, waiting(now.table, now.obs, now.snaps, now.flights, start), start)
+        if close is None:
+            return None
+        verdict = read_verdict(body(take(half, found, close, start, now.last)))
+    return Decided(verdict, taken=stored is None, table=table(found, verdict.weather_kept))

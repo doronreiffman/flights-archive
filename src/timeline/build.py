@@ -7,8 +7,9 @@ checks' readings. A sentence on "How this works" that no longer holds stops the 
 docs/nightly-site.md, "The sentence checks").
 
 Every chance is worked out once a build (forecast.py), and handed back too, for the night to store. With the forecast's
-recipe on, the build also reads the folder of stored weather and chance files: --inputs (docs/forecast-model.md, "Where
-it runs").
+recipe on, the build also reads the folder of stored weather, chance and verdict files: --inputs
+(docs/forecast-model.md, "Where it runs"). On the first night a half's test has closed, its verdict comes back with the
+chances, and the pages of that build already follow it.
 """
 from __future__ import annotations
 
@@ -227,13 +228,14 @@ def build(model_dir: Path, out_dir: Path, inputs_dir: Path | None = None, *, rec
           check_sentences: bool = True) -> Built:
     """The site of the model in `model_dir`, written whole to `out_dir`; its counts, its facts and its chances. A stop
     in `render`, a sentence check's among them, leaves `out_dir` as it was. `inputs_dir` is the folder of stored
-    weather and chance files, which a `recipe` that is on cannot do without. `check_sentences` as for `render`."""
+    weather, chance and verdict files, which a `recipe` that is on cannot do without. `check_sentences` as for
+    `render`."""
     refuse_foreign(out_dir)  # before doing any work
     if recipe.on and inputs_dir is None:
-        raise ValueError("the forecast's recipe is on, so the build needs the folder of stored weather and chance "
-                         "files: --inputs")
+        raise ValueError("the forecast's recipe is on, so the build needs the folder of stored weather, "
+                         "chance and verdict files: --inputs")
     if inputs_dir is not None and not inputs_dir.is_dir():
-        raise ValueError(f"{inputs_dir} is not a folder, so it holds no stored weather or chance files")
+        raise ValueError(f"{inputs_dir} is not a folder, so it holds no stored weather, chance or verdict files")
     table, obs, snaps = load(model_dir)
     files, facts, worked_out = render(table, obs, snaps, inputs=Folder(inputs_dir), recipe=recipe,
                                       check_sentences=check_sentences)
@@ -246,7 +248,7 @@ def build(model_dir: Path, out_dir: Path, inputs_dir: Path | None = None, *, rec
 def main(argv: list[str] | None = None, *, recipe: Recipe = LIVE) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--model", type=Path, default=Path("data/model"))
-    parser.add_argument("--inputs", type=Path, help="the folder of stored weather and chance files")
+    parser.add_argument("--inputs", type=Path, help="the folder of stored weather, chance and verdict files")
     parser.add_argument("--out", type=Path, default=Path("site"))
     args = parser.parse_args(argv)
     if not (args.model / "flights.parquet").exists():

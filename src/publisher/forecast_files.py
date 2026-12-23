@@ -1,6 +1,7 @@
-"""The forecast model's stored files, in the private state bucket (docs/forecast-model.md, "Where it runs"): the night's
-weather run fetched and stored once, the stored files downloaded for the build, and how many nights in a row the
-weather has failed.
+"""The forecast model's stored files, in the private state bucket (docs/forecast-model.md, "Where it runs" and "Decision
+night"): the night's weather run fetched and stored once, the stored files downloaded for the build, how many nights in
+a row the weather has failed, and once the test has started this version's verdicts, each with the marker that its email
+was accepted.
 
 A fault of the weather service never stops a night: what did not arrive is missing from the file, and reads unknown. A
 stored file that cannot be read stops it, and so does a call the bucket refuses, before the site is touched. Every file
@@ -21,16 +22,18 @@ from typing import NamedTuple
 
 from nightly.bucket import Bucket, ConditionFailed
 from publisher.open_meteo import FAULTS, Fetched
-from timeline import counting, inputs, weather
+from timeline import counting, inputs, trial, weather
 from timeline.chances import STAMP, InputError
 from timeline.inputs import Folder
 from timeline.load import load
-from timeline.recipe import Recipe
+from timeline.recipe import HALVES, TAG, Recipe
+from timeline.trial import Verdict
 
 log = logging.getLogger()
 
 WORKERS = 8  # downloads at once
 BAD_NIGHTS = 3  # failed weather nights in a row that fail the night's check
+MARKER = 1  # the format of a verdict's marker
 
 Fetch = Callable[[datetime, Sequence[tuple[str, tuple[float, float]]]], Fetched]  # open_meteo.fetch
 
@@ -50,13 +53,16 @@ class WeatherFailed(Exception):
 # --- tonight's weather ---------------------------------------------------------------------------------------------
 
 def weather_step(state: Bucket, model_dir: Path, positions: Mapping[str, tuple[float, float]], fetch: Fetch,
-                 publish: bool) -> dict:
+                 publish: bool, over: bool = False) -> dict:
     """The run of the model's newest list, fetched and stored unless its file is there; without `publish`, as on a dry
     run, neither. Returns the summary's weather part. The airports asked for are those inputs.asked names, Ben Gurion
-    first, less any with no position, which `no_position` names.
+    first, less any with no position, which `no_position` names. Once the fetch is `over` (forecast.fetch_over), nothing
+    is asked, read or stored.
 
     It loads the model with the frozen loader, so it runs with the work folder as the current folder, as the build does.
     InputError when the stored file cannot be read; ConditionFailed when S3 refuses the file though none is there."""
+    if over:
+        return {"run": None, "source": "ended", "asked": 0, "arrived": 0, "refused": None, "no_position": []}
     table, obs, snaps = load(model_dir)
     last = counting.last_sighting(snaps)
     run, codes = weather.tonights_run(last), inputs.asked(table, obs, last)
@@ -116,6 +122,32 @@ def fetch_inputs(state: Bucket, dest: Path, recipe: Recipe) -> list[Item]:
 
     with ThreadPoolExecutor(max_workers=WORKERS) as pool:
         return list(pool.map(download, inputs.needed(stored, recipe)))
+
+
+# --- the verdicts, and who has been told ---------------------------------------------------------------------------
+
+def told_key(half: str) -> str:
+    """The marker that the email of this version's verdict on `half` was accepted."""
+    return f"state/told-{TAG}-{half}.json"
+
+
+def stored_verdicts(state: Bucket, recipe: Recipe) -> dict[str, Verdict]:
+    """This version's stored verdicts, by half; no key is read while the recipe has no start. InputError for one that
+    cannot be read (trial.stored_verdict)."""
+    if recipe.start is None:
+        return {}
+    bodies = {half: _stored(state, inputs.verdict_key(half)) for half in HALVES}
+    return {half: trial.stored_verdict(half, body) for half, body in bodies.items() if body is not None}
+
+
+def untold(state: Bucket, verdicts: Mapping[str, Verdict]) -> list[Verdict]:
+    """Of the stored `verdicts`, those with no marker: their email was never accepted, or its marker never written."""
+    return [verdict for half, verdict in verdicts.items() if state.read(told_key(half)) is None]
+
+
+def mark_told(state: Bucket, half: str) -> None:
+    """The marker, written once, after the email was accepted."""
+    state.put_new(told_key(half), json.dumps({"format": MARKER, "verdict": inputs.verdict_key(half)}).encode())
 
 
 # --- nights without weather ----------------------------------------------------------------------------------------

@@ -25,8 +25,8 @@ from timeline import chances, counting, trial
 from timeline.chances import NO_CHANCE, DayAhead, InputError, Three
 from timeline.inputs import Folder, chances_key
 from timeline.recipe import LIMITS, Recipe
-from timeline.trial import (EDGES, NEED, SHARE_FLOOR, Scored, Table, Verdict, body, closes_at, read_verdict, scored,
-                            table, take, waiting)
+from timeline.trial import (EDGES, NEED, SHARE_FLOOR, Decided, Scored, Table, Verdict, body, closes_at, decide,
+                            read_verdict, scored, stored_verdict, table, take, waiting)
 from timeline.weather import Flag
 
 SECOND, MINUTE, HOUR, DAY = (timedelta(seconds=1), timedelta(minutes=1), timedelta(hours=1), timedelta(days=1))
@@ -78,10 +78,11 @@ def chance_file(written: datetime, delays: dict[str, Three] | None = None,
 
 
 class Files:
-    """A night's folder of chance files, by the time in each one's name. `opened` lists the files read, in order."""
+    """A night's folder of chance files, by the time in each one's name, and of stored verdicts, by half. `opened` lists
+    the chance files read, in order."""
 
-    def __init__(self, files: dict[datetime, bytes]):
-        self.files, self.opened = files, []
+    def __init__(self, files: dict[datetime, bytes], verdicts: dict[str, bytes] | None = None):
+        self.files, self.verdicts, self.opened = files, verdicts or {}, []
 
     def chance_times(self) -> list[datetime]:
         return list(self.files)  # in the order they were put in: the trial sorts them itself
@@ -89,6 +90,9 @@ class Files:
     def chance_file(self, written: datetime) -> chances.Stored:
         self.opened.append(written)
         return chances.read(self.files[written])
+
+    def verdict(self, half: str) -> bytes | None:
+        return self.verdicts.get(half)
 
 
 def nights(*files: tuple[datetime, dict[str, Three]]) -> Files:
@@ -451,6 +455,97 @@ def test_a_small_trial_from_the_model_to_the_verdict(monkeypatch):
     v = take("delays", found, close, START, LAST)
     assert (v.flights, v.happened, v.close, v.start, v.board_time) == (2, 2, NOON + DAY, START, LAST)
     assert table(found, v.weather_kept).flights == 3  # the table goes on past the close
+
+
+# --- a half's test on one night's model ------------------------------------------------------------
+
+GOOD, BAD = Three(blend=0.5, model=0.75, plain=0.625), Three(blend=0.5, model=0.125, plain=0.25)
+
+
+def night_of(*cases: Case, last: datetime = LAST) -> chances.Moment:
+    """The night whose newest list is from `last`, as the build and the trial both read a model."""
+    return chances.moment(*archive(*cases, last=last)[:3])
+
+
+def two_late_and_two_not() -> list[Case]:
+    """LY 1 and LY 2 of the 10th an hour late, LO 3 of the 11th and LO 4 of the 12th on time."""
+    return [flight("a", late=60.0), flight("b", NOON + HOUR, flight_no="2", late=60.0),
+            flight("c", NOON + DAY, airline="LO", flight_no="3"),
+            flight("d", NOON + 2 * DAY, airline="LO", flight_no="4")]
+
+
+def files_for(late: Three, not_late: Three, **verdicts: bytes) -> Files:
+    """One file, of the night before the 10th, with those delay chances for `two_late_and_two_not`."""
+    return Files({NIGHT: chance_file(NIGHT, {"a": late, "b": late, "c": not_late, "d": not_late})}, verdicts)
+
+
+def test_a_half_is_undecided_until_its_test_has_closed(monkeypatch):
+    """With a bar of two delayed flights and no days. The night's own list closes the test, and nothing of a half that
+    is undecided comes back."""
+    monkeypatch.setitem(trial.NEED, "delays", (0, 2))
+    cases, files = two_late_and_two_not(), files_for(GOOD, BAD)
+    assert decide("delays", night_of(cases[0], *cases[2:]), files, START) is None  # one
+    decided = decide("delays", night_of(*cases), files, START)
+    found = scored("delays", *archive(*cases), files, START)
+    assert decided == Decided(verdict=take("delays", found, NOON + HOUR, START, LAST), taken=True,
+                              table=table(found, True))
+    assert (decided.verdict.flights, decided.table.flights) == (2, 4)  # the table goes on past the close
+    assert decided.verdict.passed and decided.verdict.weather_kept
+    # a flight not yet closed whose time was at the close: the night waits for it, and one a day later does not
+    for at, waits in ((NOON + HOUR, True), (NOON + DAY, False)):
+        still_open = flight("e", at, (at - 5 * HOUR, {"sched_utc": LAST - HOUR}), flight_no="5", outcome="open",
+                            last_seen_at=LAST)
+        assert (decide("delays", night_of(*cases, still_open), files, START) is None) == waits
+    # the other half has no chance in these files, and its own bar: neither half's answer hangs on the other's
+    assert decide("cancellations", night_of(*cases), files, START) is None
+    monkeypatch.setitem(trial.NEED, "cancellations", (0, 1))
+    assert decide("cancellations", night_of(*cases), files, START) is None
+
+
+def test_the_nights_own_verdict_is_the_one_it_stores(monkeypatch):
+    """The pages of the night a verdict is taken and of every later one are built from the same reading of the same
+    bytes."""
+    monkeypatch.setitem(trial.NEED, "delays", (0, 2))
+    now, files = night_of(*two_late_and_two_not()), files_for(GOOD, BAD)
+    tonight = decide("delays", now, files, START)
+    later = decide("delays", now, Files(files.files, {"delays": body(tonight.verdict)}), START)
+    assert (tonight.taken, later.taken) == (True, False)
+    assert later == replace(tonight, taken=False) and body(later.verdict) == body(tonight.verdict)
+    # and it is of the types a stored one is read back in, whatever `take` gives
+    exact = take("delays", scored("delays", *archive(*two_late_and_two_not()), files, START), NOON + HOUR, START, LAST)
+    monkeypatch.setattr(trial, "take", lambda *args: replace(exact, se=1 / 3))
+    assert decide("delays", now, files, START).verdict == replace(exact, se=0.333333333333)
+
+
+def test_a_stored_verdict_stands(monkeypatch):
+    """It is not taken again: not when the chance files would now give the other answer, and not when the test would no
+    longer have closed. The table goes on by the model it kept."""
+    monkeypatch.setitem(trial.NEED, "delays", (0, 2))
+    cases = two_late_and_two_not()
+    failed = decide("delays", night_of(*cases), files_for(BAD, GOOD), START).verdict
+    assert not failed.passed and not failed.weather_kept
+    assert decide("delays", night_of(*cases), files_for(GOOD, BAD), START).verdict.passed
+    for now in (night_of(*cases), night_of(cases[0], *cases[2:])):
+        files = files_for(GOOD, BAD, delays=body(failed))
+        found = scored("delays", now.table, now.obs, now.snaps, now.flights, files, START)
+        assert decide("delays", now, files, START) == Decided(failed, taken=False, table=table(found, False))
+    # a flight still open does not hold back what is decided
+    still_open = flight("e", NOON, (NOON - 5 * HOUR, {"sched_utc": LAST - HOUR}), flight_no="5", outcome="open",
+                        last_seen_at=LAST)
+    assert decide("delays", night_of(*cases, still_open), files_for(GOOD, BAD, delays=body(failed)), START) is not None
+
+
+def test_a_stored_verdict_of_another_version_or_half_is_refused():
+    """Its key names the version and the half; followed under another's name it would switch the wrong chance."""
+    v = rich()
+    assert stored_verdict("delays", body(v)) == v
+    for half, stored in (("cancellations", body(v)), ("delays", body(replace(v, half="cancellations"))),
+                         ("delays", body(replace(v, version="forecast-v2"))),
+                         ("delays", body(replace(v, version="rehearsal"))), ("delays", b"61 of 217")):
+        for read in (stored_verdict, lambda half, stored: decide(half, night_of(), Files({}, {half: stored}), START)):
+            with pytest.raises(InputError, match=f"the stored verdict of forecast-v1 on {half}") as stop:
+                read(half, stored)
+            assert "217" not in str(stop.value)
 
 
 def test_the_three_parts_on_cancelled_flights(monkeypatch):

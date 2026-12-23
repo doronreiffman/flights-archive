@@ -1,17 +1,19 @@
-"""What the night keeps in its private state bucket, and the email it sends (docs/nightly-site.md, section 5, the state
-file and "The dated note"; section 8, "The email"; "My calls", 9 and 10).
+"""What the night keeps in its private state bucket, and the emails it sends (docs/nightly-site.md, section 5, the state
+file and "The dated note"; section 8, "The email"; "My calls", 9 and 10; docs/forecast-model.md, "Decision night").
 
-- `state/published.json`, written last on a good night: the build published, the site code's fingerprint, the board
-  time, the file count, the airlines waiting for a spoken name and those already emailed about. The first is written
-  with `put_new`, every later one replaced only while it is the object just read (If-Match). A state this code did not
-  write (not JSON, not an object, another format, a field missing, or one of another type than `state_body` writes)
-  is a StateError, before anything is uploaded.
+- `state/published.json`, written last on a good night but for a verdict's marker: the build published, the site
+  code's fingerprint, the board time, the file count, the airlines waiting for a spoken name and those already emailed
+  about. The first is written with `put_new`, every later one replaced only while it is the object just read
+  (If-Match). A state this code did not write (not JSON, not an object, another format, a field missing, or one of
+  another type than `state_body` writes) is a StateError, before anything is uploaded.
 - `published/<UTC time>.json`, the dated note of each publish: written once with `put_new` (If-None-Match), never
   overwritten, never deleted. Its times are in the form timeline.record's --first-upload takes.
 - `dry-run/<UTC time>.json`: a dry run's every file with its size, SHA-256 and content type, for the proof script; and,
   with the forecast's recipe on, each stored weather or chance file it was built from.
-- The email, sent only when the waiting list gains a code; a code is recorded as emailed only after its email was
-  accepted, and one that leaves the list and comes back emails again.
+- Two kinds of email, beside the drill's. One when the waiting list gains a code; a code is recorded as emailed only
+  after its email was accepted, and one that leaves the list and comes back emails again. The other once for each half's
+  verdict on the forecast's new version, which asks nothing; what remembers that it went is a marker file
+  (publisher.forecast_files), not the state.
 
 Every time written here is timezone-aware UTC, to the second. The model's times are naive UTC: the caller marks them
 with `.replace(tzinfo=timezone.utc)` before they reach this module, which refuses a naive time rather than guess its
@@ -21,10 +23,13 @@ from __future__ import annotations
 
 import json
 from datetime import datetime, timedelta, timezone
-from typing import Iterable, Sequence
+from typing import TYPE_CHECKING, Iterable, Sequence
 
 from nightly.bucket import Bucket
-from timeline import names
+from timeline import names, words
+
+if TYPE_CHECKING:  # the nightly record's function imports this module too, and needs none of the trial
+    from timeline.trial import Verdict
 
 FORMAT = 1  # of the state file, the dated note and the dry run's file; a later format adds fields
 STATE_KEY = "state/published.json"
@@ -230,6 +235,56 @@ def email(new: Sequence[tuple[str, str, int, str]], waiting: Sequence[tuple[str,
         f'Board time {utc_z(board_time)}, model build {model_build_id}. docs/nightly-site.md, "The email".',
     ])
     return subject, body
+
+
+# Each half as the verdict's email names it: "the new delay chance", "the chance of a delay".
+HALF = {"delays": ("delay", "a delay"), "cancellations": ("cancellation", "being cancelled")}
+
+
+def verdict_email(v: Verdict, other: Verdict | None, key: str, build_id: str, commit: str) -> tuple[str, str]:
+    """The subject and body of the email on a half's stored verdict; `other` is the other half's, None while it is
+    undecided. `key` is the verdict's file; `build_id` and `commit` are the sending night's. The words are the owner's
+    (docs/forecast-model-words.md, "W-email"). They hold no count and no score, and never say "tonight", since a later
+    night sends the email when the first send failed."""
+    [beside] = HALF.keys() - {v.half}
+    (name, event), (other_name, _) = HALF[v.half], HALF[beside]
+    result = "passed" if v.passed else "did not pass"
+
+    def part(passed: bool) -> str:
+        return "passed" if passed else "not passed"
+
+    total = "passed, by being nearer than the first version's" if v.total == "nearer" else part(v.total == "fits")
+    results = (f"The total: {total}. The average error: {part(v.error_lower)}. The highest chances: "
+               f"{part(v.tenth_holds)}. The weather: {'stayed in' if v.weather_kept else 'left out'}.")
+    if v.ahead == "level":
+        results += " The two were level on average error."
+    elif v.luck:
+        leader = "new" if v.ahead == "model" else "first"
+        results += f" The {leader} version's lead in average error could still be luck."
+
+    if other is None:
+        beside_it = f"The {other_name} chance is not decided yet."
+    else:
+        beside_it = f"The new {other_name} chance {'has passed' if other.passed else 'did not pass'} its test."
+    if v.passed:
+        changed = f"the chance of {event} on every flight page now comes from the new version. {beside_it}"
+    else:
+        changed = (f'"How this works" gives the result. The chance of {event} on the flight pages still comes from the '
+                   f"first version. {beside_it} This version is finished. A new one needs a new tag, a new start and "
+                   'the same bar (docs/forecast-model.md, "Trying again without fishing").')
+
+    night = words.il_time(v.board_time)
+    subject = (f"Will It Fly?: the new {name} chance {result} its test"
+               + (", by the nearer total" if v.passed and v.total == "nearer" else ""))
+    return subject, "\n\n".join([
+        f"The test of the new {name} chance is decided: it {result}. The verdict is from the night of "
+        f"{night.day} {night:%B %Y}. It is stored once and does not change.",
+        results,
+        f"What changed: {changed}",
+        'Nothing waits for you. The figures and the table are on "How this works", under "The test of the new '
+        'version".',
+        f'Verdict file {key}, model build {build_id}, commit {commit}. docs/forecast-model.md, "Decision night".',
+    ])
 
 
 def drill_email(now: datetime) -> tuple[str, str]:

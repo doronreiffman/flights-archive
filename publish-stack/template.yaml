@@ -25,7 +25,7 @@ Parameters:
     Type: String
     NoEcho: true
     AllowedPattern: '^[^@\s]+@[^@\s]+\.[^@\s]+$'
-    Description: Gets an email when an airline starts to need a spoken name. Typed at the prompt, never in a file.
+    Description: Gets two kinds of email, when an airline starts to need a spoken name, and once for each half's verdict on the new version. Typed at the prompt, never in a file.
   Commit:
     Type: String
     AllowedPattern: '^[0-9a-f]{40}$'
@@ -60,7 +60,9 @@ Resources:
           - ServerSideEncryptionByDefault:
               SSEAlgorithm: AES256
 
-  # The email when an airline starts to need a spoken name (section 8), the pattern of the collector's AlertTopic.
+  # The function's two kinds of email of its own: when an airline starts to need a spoken name (section 8), and once for
+  # each half's verdict on the forecast's new version (docs/forecast-model.md, "Decision night"). The pattern of the
+  # collector's AlertTopic.
   # AWS sends one confirmation email first; the subscription receives nothing until it is confirmed.
   PublishTopic:
     Type: AWS::SNS::Topic

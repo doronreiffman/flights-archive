@@ -1,5 +1,6 @@
-"""The state between nights, the dated note of each publish, the dry run's file list and the email
-(docs/nightly-site.md, section 5, the state file and "The dated note"; section 8, "The email"; "My calls", 9 and 10).
+"""The state between nights, the dated note of each publish, the dry run's file list and the emails
+(docs/nightly-site.md, section 5, the state file and "The dated note"; section 8, "The email"; "My calls", 9 and 10; and
+for a verdict's, docs/forecast-model-words.md, "W-email").
 
 Every time written is UTC in the form timeline.record's --first-upload takes ("2026-12-11T02:03:12Z"); a note is written
 once and never overwritten; the state is replaced only while it is the object just read; an email goes out only when
@@ -8,6 +9,7 @@ the waiting list gains a code.
 from __future__ import annotations
 
 import json
+import re
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -16,6 +18,7 @@ from nightly.bucket import ConditionFailed, MemoryBucket
 from publisher import notes
 from publisher.forecast_files import Item
 from publisher.site import SiteFile
+from test_forecast_free_rules import verdict
 from test_timeline_words import israeli_machine  # noqa: F401  (a fixture: run as on the owner's Mac)
 
 UTC = timezone.utc
@@ -295,3 +298,124 @@ def test_the_drill_email_asks_nothing():
                     "address still gets the function's emails: nothing waits for you. docs/nightly-site.md, "
                     "\"The email\".")
     assert "What to do" not in text and "names.py" not in text
+
+
+# --- the email on a verdict ----------------------------------------------------------------------------------------
+
+KEYS = {half: f"chances/verdicts/forecast-v1-{half}.json" for half in ("delays", "cancellations")}
+
+
+def on(half: str, other=None, **changes) -> tuple[str, list[str]]:
+    """The email on a made-up verdict, all of it passed and with the weather unless `changes` say otherwise: the subject
+    and the body's five paragraphs."""
+    subject, text = notes.verdict_email(verdict(half, **changes), other, KEYS[half], BUILD, COMMIT)
+    parts = text.split("\n\n")
+    assert len(parts) == 5 and "\n" not in "".join(parts)
+    # what SNS takes for a subject (its Publish call): under 100 characters, with no line break
+    assert len(subject) < 100 and "\n" not in subject
+    return subject, parts
+
+
+FAILED = dict(passed=False, error_lower=False, tenth_holds=False, total="neither", weather_kept=False, ahead="blend")
+
+
+def test_the_email_on_a_pass():
+    subject, text = notes.verdict_email(verdict("delays"), None, KEYS["delays"], BUILD, COMMIT)
+    assert subject == "Will It Fly?: the new delay chance passed its test"
+    assert text == (
+        "The test of the new delay chance is decided: it passed. The verdict is from the night of 27 March 2027. It is "
+        "stored once and does not change.\n"
+        "\n"
+        "The total: passed. The average error: passed. The highest chances: passed. The weather: stayed in.\n"
+        "\n"
+        "What changed: the chance of a delay on every flight page now comes from the new version. The cancellation "
+        "chance is not decided yet.\n"
+        "\n"
+        "Nothing waits for you. The figures and the table are on \"How this works\", under \"The test of the new "
+        "version\".\n"
+        "\n"
+        "Verdict file chances/verdicts/forecast-v1-delays.json, model build 20261210T074913Z-6beddde9, commit "
+        "cccccccccccccccccccccccccccccccccccccccc. docs/forecast-model.md, \"Decision night\".")
+
+
+def test_the_email_on_a_pass_by_the_nearer_total():
+    subject, parts = on("cancellations", verdict("delays", **FAILED), total="nearer")
+    assert subject == "Will It Fly?: the new cancellation chance passed its test, by the nearer total"
+    assert parts == [
+        "The test of the new cancellation chance is decided: it passed. The verdict is from the night of 27 March 2027. "
+        "It is stored once and does not change.",
+        "The total: passed, by being nearer than the first version's. The average error: passed. The highest chances: "
+        "passed. The weather: stayed in.",
+        "What changed: the chance of being cancelled on every flight page now comes from the new version. The new delay "
+        "chance did not pass its test.",
+        "Nothing waits for you. The figures and the table are on \"How this works\", under \"The test of the new "
+        "version\".",
+        f"Verdict file chances/verdicts/forecast-v1-cancellations.json, model build {BUILD}, commit {COMMIT}. "
+        "docs/forecast-model.md, \"Decision night\"."]
+
+
+def test_the_email_on_a_fail():
+    subject, parts = on("delays", verdict("cancellations"), **FAILED)
+    assert subject == "Will It Fly?: the new delay chance did not pass its test"
+    assert parts == [
+        "The test of the new delay chance is decided: it did not pass. The verdict is from the night of 27 March 2027. "
+        "It is stored once and does not change.",
+        "The total: not passed. The average error: not passed. The highest chances: not passed. The weather: left out.",
+        "What changed: \"How this works\" gives the result. The chance of a delay on the flight pages still comes from "
+        "the first version. The new cancellation chance has passed its test. This version is finished. A new one needs "
+        "a new tag, a new start and the same bar (docs/forecast-model.md, \"Trying again without fishing\").",
+        "Nothing waits for you. The figures and the table are on \"How this works\", under \"The test of the new "
+        "version\".",
+        f"Verdict file chances/verdicts/forecast-v1-delays.json, model build {BUILD}, commit {COMMIT}. "
+        "docs/forecast-model.md, \"Decision night\"."]
+    # a fail by one part alone, though its total was the nearer one: the subject says only that it did not pass
+    subject, parts = on("cancellations", passed=False, total="nearer", tenth_holds=False)
+    assert subject == "Will It Fly?: the new cancellation chance did not pass its test"
+    assert parts[1] == ("The total: passed, by being nearer than the first version's. The average error: passed. The "
+                        "highest chances: not passed. The weather: stayed in.")
+    assert parts[2].startswith("What changed: \"How this works\" gives the result. The chance of being cancelled on the "
+                               "flight pages still comes from the first version. The delay chance is not decided yet. "
+                               "This version is finished.")
+
+
+@pytest.mark.parametrize("half, name", [("delays", "delay"), ("cancellations", "cancellation")])
+@pytest.mark.parametrize("passed", [True, False])
+def test_the_email_says_how_the_other_half_is_doing(half, name, passed):
+    [other_half] = KEYS.keys() - {half}
+    other_name = {"delays": "delay", "cancellations": "cancellation"}[other_half]
+    for other, words in ((None, f" The {other_name} chance is not decided yet."),
+                         (verdict(other_half), f" The new {other_name} chance has passed its test."),
+                         (verdict(other_half, passed=False), f" The new {other_name} chance did not pass its test.")):
+        parts = on(half, other, passed=passed)[1]
+        assert parts[2].count(words) == 1 and sum(part.count(other_name + " chance") for part in parts) == 1
+
+
+@pytest.mark.parametrize("ahead, luck, said", [
+    ("model", True, " The new version's lead in average error could still be luck."),
+    ("blend", True, " The first version's lead in average error could still be luck."),
+    ("level", True, " The two were level on average error."),
+    ("level", False, " The two were level on average error."),  # level by the errors, whatever the range says
+    ("model", False, ""), ("blend", False, "")])
+def test_the_email_says_when_the_lead_could_be_luck(ahead, luck, said):
+    results = on("delays", ahead=ahead, luck=luck)[1][1]
+    assert results == ("The total: passed. The average error: passed. The highest chances: passed. The weather: stayed "
+                       "in." + said)
+
+
+def test_the_verdicts_night_is_israels(israeli_machine):
+    """The night's newest list is from 01:30 UTC: the same day in Israel. One from after 22:00 UTC is of the next."""
+    assert "the night of 27 March 2027." in on("delays")[1][0]
+    assert "the night of 1 April 2027." in on("delays", board_time=datetime(2027, 3, 31, 21, 30))[1][0]
+
+
+@pytest.mark.parametrize("half", KEYS)
+def test_the_verdict_email_holds_no_count_and_no_score(half):
+    """The only digits are those of the day, the version, the build and the commit."""
+    [other_half] = KEYS.keys() - {half}
+    for changes in ({}, FAILED, {"total": "nearer", "luck": True}, FAILED | {"luck": True}):
+        for other in (None, verdict(other_half), verdict(other_half, **FAILED)):
+            subject, parts = on(half, other, **changes)
+            text = " ".join([subject, *parts])
+            for allowed in ("27 March 2027", KEYS[half], BUILD, COMMIT):
+                text = text.replace(allowed, "")
+            assert not re.search(r"\d", text) and "tonight" not in text.lower()

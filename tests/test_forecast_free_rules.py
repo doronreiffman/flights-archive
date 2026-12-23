@@ -1,22 +1,26 @@
 """The free rules the forecast model's recipe uses, held by what they return on a small made-up model
 (docs/forecast-model.md, "The freeze"): a flight's label in lists, the hour rule, a number's own label, a page's
-rows, the flight whose airline a page takes, the days ahead the chances are worked out for, and which stored files a
-night downloads and so its test can see. The files they live in may change; these results may not while the version is
-scored or shown. Expected values by hand; a label by its name in words.py, whose wording may change.
+rows, the flight whose airline a page takes, the days ahead the chances are worked out for, which stored files a night
+downloads and so its test can see, and which chance a page shows once a verdict stands. The files they live in may
+change; these results may not while the version is scored or shown. Expected values by hand; a label by its name in
+words.py, whose wording may change.
 
 The last sighting is LAST. Two numbers of one flight (counting rule C1) share their time, direction, airport, terminal,
 desks and expected time here. All times are naive UTC, two hours behind Israel's.
 """
 from datetime import datetime, timedelta
+from fractions import Fraction
+from types import SimpleNamespace
 
 import pytest
 
 from counting_helpers import T, number
 from test_timeline_words import israeli_machine  # noqa: F401  (a fixture: run as on the owner's Mac)
-from timeline import build, counting, display, flights, views, words
+from timeline import build, counting, display, flights, forecast, views, words
 from timeline.chances import DayAhead, InputError
 from timeline.inputs import needed
 from timeline.recipe import LIMITS, Recipe, Weights
+from timeline.trial import Verdict
 from timeline.words import CANCELLED, DEPARTED, LANDED, NO_NEWS_YET, UNKNOWN, UPCOMING
 
 LAST = T(10, 12)  # the last sighting
@@ -218,3 +222,29 @@ def test_the_stored_files_a_night_downloads(israeli_machine):
         for recipe in (started, Recipe(weights, LIMITS, None)):
             with pytest.raises(InputError, match=stray):
                 needed([*keys, stray], recipe)
+
+
+def verdict(half: str, **changes) -> Verdict:
+    """A made-up verdict: a pass that kept the weather, unless `changes` say otherwise."""
+    return Verdict(**{
+        "version": "forecast-v1", "half": half, "start": datetime(2027, 1, 31, 22), "close": datetime(2027, 3, 24, 9),
+        "board_time": datetime(2027, 3, 27, 1, 30), "flights": 21700, "happened": 1217, "weather": (0.0517, 0.0561),
+        "weather_kept": True, "total": "fits", "gaps": (61.5, 217.25), "se": 70.75, "errors": (0.0517, 0.0617),
+        "error_lower": True, "tenth": (Fraction(615, 2), Fraction(217)), "tenth_holds": True, "passed": True,
+        "tenth_size": 2170, "lead": (0.01, 0.0025, 0.0175), "ahead": "model", "luck": False} | changes)
+
+
+def test_the_chance_a_page_shows_after_a_verdict():
+    """The blend's until its half's test is decided and after a fail; after a pass the model's, or the model without
+    its weather number when the verdict left the weather out. The other half's never moves it."""
+    outcomes = {"undecided": {}, "failed": {"passed": False}, "passed": {"passed": True},
+                "failed without": {"passed": False, "weather_kept": False},
+                "passed without": {"passed": True, "weather_kept": False}}
+    shown = {"undecided": "blend", "failed": "blend", "failed without": "blend", "passed": "model",
+             "passed without": "plain"}
+    for half, other in (("delays", "cancellations"), ("cancellations", "delays")):
+        for name, changes in outcomes.items():
+            for beside, others in outcomes.items():
+                verdicts = ({} if name == "undecided" else {half: verdict(half, **changes)}) | (
+                    {} if beside == "undecided" else {other: verdict(other, **others)})
+                assert forecast.slot(SimpleNamespace(verdicts=verdicts), half) == shown[name], (half, name, beside)
