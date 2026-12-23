@@ -263,10 +263,9 @@ def _chances(day: Day, slots: Mapping[str, str], top: bool) -> str:
     delay = getattr(day.delay, slots[DELAYS])
     out = ['<div class="chances">']
     for i, (after, upto, h) in enumerate(s for s in blend.STRETCHES if s[2] in day.cancel):
-        headline = words.headline(getattr(day.cancel[h], slots[CANCELLATIONS]), delay or 0.0, True)
-        figures = headline[:1] if delay is None else headline
-        body = _figs(figures) if top else [
-            f'<p class="one">{SEP.join(_figure(*chance) for chance in figures)}</p>']
+        headline = words.headline(getattr(day.cancel[h], slots[CANCELLATIONS]), delay, True)
+        body = _figs(headline) if top else [
+            f'<p class="one">{SEP.join(_figure(*chance) for chance in headline)}</p>']
         out += [f'<div class="pair" data-after="{after}" data-upto="{upto}"{" hidden" if i else ""}>', *body, "</div>"]
     return "\n".join([*out, "</div>"])
 

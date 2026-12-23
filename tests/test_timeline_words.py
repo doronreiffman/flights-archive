@@ -619,6 +619,7 @@ def test_the_late_and_left_out_lines():
 def test_the_headline():
     assert words.headline(0.004, 0.012, True) == (("Chance it's cancelled:", "under 1%"),
                                                  ("Chance it's delayed an hour or more:", "about 1%"))
+    assert words.headline(0.004, None, True) == (("Chance it's cancelled:", "under 1%"),)  # no delay chance to give
     assert words.headline(0.154306, 0.03, False) == (
         ("Chance its next flight is cancelled:", "about 15%"),
         ("Chance its next flight is delayed an hour or more:", "about 3%"))

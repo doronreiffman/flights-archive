@@ -106,8 +106,9 @@ def render(table: list[dict], obs: list[dict], snaps: list[dict], *, inputs: Fol
            recipe: Recipe = LIVE, check_sentences: bool = True) -> Site:
     """Every file of the site, by path, from the model's flights table, observations and snapshots as `load`
     returns them: the pages, scripts and style sheet as text, the fonts and their licence as bytes; the build's facts;
-    and its chances, by `recipe` and the stored files in `inputs`. Pure: the same rows and files give the same site,
-    facts and chances. SentenceError when a guarded sentence on "How this works" no longer holds (sentences.check)."""
+    and its chances, by `recipe` and the stored files in `inputs`, none of which is opened while the recipe is off.
+    Pure: the same rows and files give the same site, facts and chances. SentenceError when a guarded sentence on "How
+    this works" no longer holds (sentences.check)."""
     undated = [f"{f['airline']} {f['flight_no']}" for f in table if f["sched_local_final"] is None]
     if undated:
         raise ValueError(f"{len(undated)} flights have no final scheduled time ({undated[:10]}); "
@@ -163,7 +164,8 @@ def render(table: list[dict], obs: list[dict], snaps: list[dict], *, inputs: Fol
                        for airline in [views.page_flight(page_rows, last_check, page_flights[page]).airline]
                        if airline != page_rows[0].airline and names.spoken(airline) is None})
     worked_out = forecast.work_out(table, obs, snaps, c1_flights, records,
-                                   days_ahead(by_page, page_flights, last_check), inputs, recipe)
+                                   days_ahead(by_page, page_flights, last_check),
+                                   inputs if recipe.on else Folder(None), recipe)
     for page, page_rows in sorted(by_page.items()):
         airline = views.page_flight(page_rows, last_check, page_flights[page]).airline
         files[page] = views.flight_page(page_rows, partners, others, last_check, records, page_flights[page], by_id,
@@ -235,7 +237,7 @@ def build(model_dir: Path, out_dir: Path, inputs_dir: Path | None = None, *, rec
     table, obs, snaps = load(model_dir)
     files, facts, worked_out = render(table, obs, snaps, inputs=Folder(inputs_dir), recipe=recipe,
                                       check_sentences=check_sentences)
-    write_site(files, out_dir, "none" if inputs_dir is None else f"{_stored(inputs_dir)} files")
+    write_site(files, out_dir, f"{_stored(inputs_dir)} files" if recipe.on else "none")
     return Built({"days": sum(p.startswith("day/") for p in files),
                   "flight_pages": sum(p.startswith("flight/") for p in files), "flights": len(table)}, facts,
                  worked_out)

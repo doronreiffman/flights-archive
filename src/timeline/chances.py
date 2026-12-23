@@ -1,6 +1,6 @@
 """A night's chances and the file that keeps them (docs/forecast-model.md, "As it stood then"): the chances of each day
-ahead, the past flights the level and the weather numbers are read from, the chance of a page with no flight ahead, and
-the chance file, written and read back.
+ahead, the past flights the level and the weather numbers are read from, the two put together for the night, the chance
+of a page with no flight ahead, and the chance file, written and read back.
 
 Part of the recipe: what decides a stored chance is here or in the files this one calls, never in the free files that
 feed it. A test is scored from the chance files alone, and each is the only copy of what its night said, so a figure
@@ -138,6 +138,28 @@ def past_flights(table: list[dict], obs: list[dict], snaps: list[dict], flights_
             if f.result == "operated":
                 past[DELAYS].append(flight._replace(y=int(blend.delayed(f, by_id))))
     return past
+
+
+class Night(NamedTuple):
+    """A night's chances and what they were worked out from, all of one moment."""
+    days: tuple[Day, ...]  # in the order given
+    figures: dict[str, Figures]  # by half; empty while the recipe is off
+    pooled_: pooled.Records | None  # None while the recipe is off
+    last: datetime  # the moment: the last sighting
+
+
+def night(table: list[dict], obs: list[dict], snaps: list[dict], flights_: list[counting.Flight],
+          blended: blend.Records, ahead: Sequence[DayAhead], hours: Readings, recipe: Recipe) -> Night:
+    """The chances of every day in `ahead`, on the model `load` returns, as of its last sighting: `flights_`, `blended`
+    and `ahead` are of that moment too. Each half's level and weather numbers come from its own past flights, by its
+    own weights. While the recipe is off no past flight is read."""
+    last = counting.last_sighting(snaps)
+    pooled_, figures = None, {}
+    if recipe.on:
+        pooled_ = pooled.records(table, flights_, blended, last)
+        past = past_flights(table, obs, snaps, flights_, hours, recipe)
+        figures = {half: pooled.figures(half, pooled_, past[half], recipe.weights[half]) for half in HALVES}
+    return Night(work_out(ahead, last, blended, pooled_, figures, hours, recipe), figures, pooled_, last)
 
 
 # --- the chance file ---------------------------------------------------------------------------------

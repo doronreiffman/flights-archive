@@ -466,10 +466,12 @@ def description() -> str:
 
 # --- the flight page: the headline, "Worked out from", the lines in smaller type ---------------------------------
 
-def headline(cancel: float, delay: float, ahead: bool) -> tuple[tuple[str, str], tuple[str, str]]:
-    """(label, figure) for the cancellation and the delay; without a flight ahead both say "its next flight"."""
+def headline(cancel: float, delay: float | None, ahead: bool) -> tuple[tuple[str, str], ...]:
+    """(label, figure) for the cancellation and then the delay, left out when there is no chance of one to give
+    (`delay` None); without a flight ahead both say "its next flight"."""
     it = "it's" if ahead else "its next flight is"
-    return ((f"Chance {it} cancelled:", about(cancel)), (f"Chance {it} delayed an hour or more:", about(delay)))
+    cancelled = (f"Chance {it} cancelled:", about(cancel))
+    return (cancelled,) if delay is None else (cancelled, (f"Chance {it} delayed an hour or more:", about(delay)))
 
 
 @dataclass(frozen=True)

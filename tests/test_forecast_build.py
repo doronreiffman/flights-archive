@@ -287,6 +287,19 @@ def test_each_weather_file_is_read_once(models, stored):
     assert read == [*RUNS[:8], RUN]  # each past night's for its flights, oldest first, then tonight's
 
 
+def test_with_the_recipe_off_no_stored_file_is_opened(models, closing, tmp_path):
+    """Not even one that could not be read."""
+    folder = store(tmp_path / "inputs", *RUNS)
+    for name in (weather_key(RUN), weather_key(datetime(2026, 10, 28, 12)), "weather/notes.txt"):
+        (folder / name).write_bytes(b"not a weather file")
+    with pytest.raises(chances.InputError):
+        render(models["busy"], folder)
+    site = render(models["busy"], folder, OFF)
+    assert site.files == render(models["busy"], recipe=OFF).files and site.forecast.run is None
+    build.build(closing, tmp_path / "site", folder, recipe=OFF, check_sentences=False)
+    assert (tmp_path / "site" / build.MARKER).read_text(encoding="utf-8").endswith("\ninputs: none\n")
+
+
 def test_an_airport_with_no_position_is_named_once(models, monkeypatch):
     table, obs, snaps = models["busy"]
     again = flight("nowhere again", LAST + 52 * HOUR, airline="AC", flight_no="101", airport="ZZZ", outcome="open")

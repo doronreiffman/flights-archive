@@ -522,6 +522,44 @@ def test_the_past_flights_of_a_larger_model_are_the_frozen_tables_row(model):  #
             assert number_.n and airline.n and number_.k >= p.y and airline.k >= p.y
 
 
+# --- the night, put together -----------------------------------------------------------------------
+
+def test_a_night_is_put_together_as_of_the_last_sighting(places):
+    """The last list was stored at 19:30 and seen again until LAST, by when a cancelled flight of 49 hours before is
+    closed. Each half has its own past flights, set against its own weights."""
+    noon = datetime(2026, 12, 7, 12)
+
+    def cancelled(fid: str, sched: datetime, **kw):
+        return listed(fid, sched, (sched - 10 * HOUR, {"status": "CANCELED"}), outcome="canceled", **kw)
+
+    lo = dict(airline="LO", flight_no="2")
+    table, obs, _ = made_model(
+        listed("late", noon, late=60.0), listed("b", noon - 24 * HOUR), listed("c", noon - 48 * HOUR),
+        cancelled("just closed", LAST - 49 * HOUR), listed("e", noon + HOUR, **lo),
+        cancelled("f", noon - 23 * HOUR, **lo), cancelled("g", noon - 47 * HOUR, **lo))
+    snaps, days = board((LAST - 6 * HOUR, LAST)), [ahead("soon", 4), ahead("stormy", 30, delayed=True)]
+    flights_, blended = counting.flights(table, LAST), blend.records(table, obs, snaps)
+    storm = forecast(noon, LAST + 30 * HOUR)
+
+    def put_together(recipe: Recipe):
+        return chances.night(table, obs, snaps, flights_, blended, days, lambda run: storm, recipe)
+
+    records = pooled.records(table, flights_, blended, LAST)
+    past = past_flights(table, obs, snaps, flights_, lambda run: storm, RECIPE)
+    figures = {"delays": pooled.figures("delays", records, past["delays"], Weights(airline=100, number=14)),
+               "cancellations": pooled.figures("cancellations", records, past["cancellations"],
+                                               Weights(airline=50, number=20))}
+    found = put_together(RECIPE)
+    assert found == chances.Night(work_out(days, LAST, blended, records, figures, lambda run: storm, RECIPE), figures,
+                                  records, LAST)
+    assert records.numbers["cancellations"][LY1] == Count(1, 4) and records.numbers["delays"][LY1] == Count(1, 3)
+    assert figures["delays"].level != 1 != figures["cancellations"].level
+    assert [list(day.cancel) for day in found.days] == [[6, 3], [48, 24, 12, 6, 3]]  # by the hours left at LAST
+    # with the recipe off, the blend's chances alone
+    assert put_together(OFF) == chances.Night(work_out(days, LAST, blended, None, {}, lambda run: storm, OFF), {}, None,
+                                              LAST)
+
+
 # --- a page with no flight ahead -------------------------------------------------------------------
 
 def test_the_next_chance():
