@@ -1,7 +1,8 @@
 """The free rules the forecast model's recipe uses, held by what they return on a small made-up model
-(docs/forecast-model.md, "The freeze"): a flight's label in lists, the hour rule, a number's own label, a page's rows
-and the flight whose airline a page takes. The files they live in may change; these results may not while the version
-is scored or shown. Expected values by hand; a label by its name in words.py, whose wording may change.
+(docs/forecast-model.md, "The freeze"): a flight's label in lists, the hour rule, a number's own label, a page's
+rows, the flight whose airline a page takes and the days ahead the chances are worked out for. The files they live in
+may change; these results may not while the version is scored or shown. Expected values by hand; a label by its name in
+words.py, whose wording may change.
 
 The last sighting is LAST. Two numbers of one flight (counting rule C1) share their time, direction, airport, terminal,
 desks and expected time here. All times are naive UTC, two hours behind Israel's.
@@ -10,7 +11,8 @@ from datetime import datetime, timedelta
 
 from counting_helpers import T, number
 from test_timeline_words import israeli_machine  # noqa: F401  (a fixture: run as on the owner's Mac)
-from timeline import counting, display, flights, views, words
+from timeline import build, counting, display, flights, views, words
+from timeline.chances import DayAhead
 from timeline.words import CANCELLED, DEPARTED, LANDED, NO_NEWS_YET, UNKNOWN, UPCOMING
 
 LAST = T(10, 12)  # the last sighting
@@ -155,3 +157,28 @@ def test_page_flight_on_the_made_up_model(israeli_machine):
     assert of("LY", "9257") == ("LO", ("lo157 9th", "ly9257 9th"))  # none ahead: the newest
     assert of("LY", "11") == ("LY", ("upcoming",))  # sold alone: its own; the nearest day ahead, though delayed
     assert of("LY", "13") == ("LY", ("early",))  # ahead by its scheduled time, though expected before the last sighting
+
+
+def test_the_days_ahead_on_the_made_up_model(israeli_machine):
+    by_page: dict[str, list[flights.Row]] = {}
+    for r in shown():
+        by_page.setdefault(r.page, []).append(r)
+    of = counting.flight_of(counting.flights(TABLE, LAST))
+    page_flights = {page: [of[r.flight_id] for r in page_rows] for page, page_rows in by_page.items()}
+    assert build.days_ahead(by_page, page_flights, LAST) == [
+        # its own number is cancelled, though its flight goes on as the next one
+        DayAhead("e1", ("LH", "0691A", "D"), "LH", "FRA", T(11, 12), upcoming=False, delayed=False),
+        DayAhead("e2", ("LH", "695", "D"), "LH", "FRA", T(11, 12), upcoming=True, delayed=False),
+        DayAhead("lo155 11th", ("LO", "155", "D"), "LO", "WAW", T(11, 7), upcoming=False, delayed=False),
+        DayAhead("lo159 11th", ("LO", "159", "D"), "LO", "WAW", T(11, 8), upcoming=False, delayed=False),
+        DayAhead("upcoming", ("LY", "11", "D"), "LY", "ATH", T(11, 6), upcoming=True, delayed=True),
+        DayAhead("upcoming 12th", ("LY", "11", "D"), "LY", "ATH", T(12, 6), upcoming=True, delayed=False),
+        DayAhead("early", ("LY", "13", "D"), "LY", "ATH", T(10, 13), upcoming=True, delayed=False),
+        DayAhead("cancelled ahead", ("LY", "13", "D"), "LY", "ATH", T(11, 9), upcoming=False, delayed=False),
+        DayAhead("landed early", ("LY", "6", "A"), "LY", "ATH", T(10, 12, 10), upcoming=False, delayed=False),
+        DayAhead("dropped ahead", ("LY", "7", "D"), "LY", "ATH", T(10, 12, 30), upcoming=False, delayed=False),
+        # under LO, whose flight the nearest day is, on the later day too
+        DayAhead("ly9255 11th", ("LY", "9255", "D"), "LO", "WAW", T(11, 7), upcoming=False, delayed=False),
+        DayAhead("ly9255 12th", ("LY", "9255", "D"), "LO", "WAW", T(12, 7), upcoming=True, delayed=False),
+        DayAhead("ly9259 11th", ("LY", "9259", "D"), "LO", "WAW", T(11, 8), upcoming=False, delayed=False),
+        DayAhead("ly9259 12th", ("LY", "9259", "D"), "LO", "WAW", T(12, 8), upcoming=True, delayed=False)]

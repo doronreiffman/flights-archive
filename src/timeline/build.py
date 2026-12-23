@@ -5,6 +5,10 @@ checks"): the board time, the story, the airlines waiting for a spoken name and 
 fallback, the airport's own name title-cased (docs/nightly-site.md, "A missing spoken name"); and the four sentence
 checks' readings. A sentence on "How this works" that no longer holds stops the build (sentences.py;
 docs/nightly-site.md, "The sentence checks").
+
+Every chance is worked out once a build (forecast.py), and handed back too, for the night to store. With the forecast's
+recipe on, the build also reads the folder of stored weather and chance files: --inputs (docs/forecast-model.md, "Where
+it runs").
 """
 from __future__ import annotations
 
@@ -19,8 +23,10 @@ from typing import NamedTuple
 from model.report import ATTRIBUTION
 from model.rules import GAP_HOURS
 
-from . import blend, counting, display, flights, names, record, sentences, views, words
+from . import blend, chances, counting, display, flights, forecast, names, record, sentences, views, words
+from .inputs import Folder
 from .load import load
+from .recipe import LIVE, Recipe
 
 STATIC = Path(__file__).parent / "static"
 MARKER = ".timeline-site"
@@ -49,11 +55,13 @@ class Facts:
 class Site(NamedTuple):
     files: dict[str, str | bytes]  # every file of the site, by path
     facts: Facts
+    forecast: forecast.Result  # the chances its pages show
 
 
 class Built(NamedTuple):
     counts: dict[str, int]  # "days", "flight_pages" and "flights" (flight numbers)
     facts: Facts
+    forecast: forecast.Result
 
 
 def _utc(day: date) -> datetime:
@@ -73,13 +81,33 @@ def _partial_days(days: set[date], first_check: datetime, last_check: datetime) 
     return out
 
 
+def key(r: flights.Row) -> blend.Key:
+    """The flight number and direction a row's page is for."""
+    return r.airline, r.flight_no, r.direction
+
+
+def days_ahead(by_page: dict[str, list[flights.Row]], page_flights: dict[str, list[counting.Flight]],
+               last: datetime) -> list[chances.DayAhead]:
+    """Every page's days ahead of `last`, the last sighting, as the chances are worked out for them: page by page, each
+    page's in time order. `page_flights` are the flights (C1) of each page's rows. A free rule the forecast's recipe
+    uses, held by what it returns (tests/test_forecast_free_rules.py)."""
+    days = []
+    for page, page_rows in sorted(by_page.items()):
+        airline = views.page_flight(page_rows, last, page_flights[page]).airline
+        days += [chances.DayAhead(flight_id=r.flight_id, key=key(r), airline=airline, airport=r.airport,
+                                  sched_utc=r.sched_utc_final, upcoming=r.label == words.UPCOMING, delayed=r.delayed)
+                 for r in views._days(page_rows, last)[1]]
+    return days
+
+
 # check_sentences is for tests only, since a made-up model never clears sentence 5's floor; every other caller leaves it
 # on (main passes nothing).
-def render(table: list[dict], obs: list[dict], snaps: list[dict], *, check_sentences: bool = True) -> Site:
+def render(table: list[dict], obs: list[dict], snaps: list[dict], *, inputs: Folder = Folder(None),
+           recipe: Recipe = LIVE, check_sentences: bool = True) -> Site:
     """Every file of the site, by path, from the model's flights table, observations and snapshots as `load`
-    returns them: the pages, scripts and style sheet as text, the fonts and their licence as bytes; and the build's
-    facts. Pure: the same rows give the same files and facts. SentenceError when a guarded sentence on "How this
-    works" no longer holds (sentences.check)."""
+    returns them: the pages, scripts and style sheet as text, the fonts and their licence as bytes; the build's facts;
+    and its chances, by `recipe` and the stored files in `inputs`. Pure: the same rows and files give the same site,
+    facts and chances. SentenceError when a guarded sentence on "How this works" no longer holds (sentences.check)."""
     undated = [f"{f['airline']} {f['flight_no']}" for f in table if f["sched_local_final"] is None]
     if undated:
         raise ValueError(f"{len(undated)} flights have no final scheduled time ({undated[:10]}); "
@@ -134,8 +162,12 @@ def render(table: list[dict], obs: list[dict], snaps: list[dict], *, check_sente
     fallback = sorted({airline for page, page_rows in by_page.items()
                        for airline in [views.page_flight(page_rows, last_check, page_flights[page]).airline]
                        if airline != page_rows[0].airline and names.spoken(airline) is None})
+    worked_out = forecast.work_out(table, obs, snaps, c1_flights, records,
+                                   days_ahead(by_page, page_flights, last_check), inputs, recipe)
     for page, page_rows in sorted(by_page.items()):
-        files[page] = views.flight_page(page_rows, partners, others, last_check, records, page_flights[page], by_id)
+        airline = views.page_flight(page_rows, last_check, page_flights[page]).airline
+        files[page] = views.flight_page(page_rows, partners, others, last_check, records, page_flights[page], by_id,
+                                        forecast.page(worked_out, key(page_rows[0]), airline))
     for name in ("search.js", "fromhere.js", "style.css"):
         files[name] = (STATIC / name).read_text(encoding="utf-8")
     for name in FONT_FILES:
@@ -143,7 +175,7 @@ def render(table: list[dict], obs: list[dict], snaps: list[dict], *, check_sente
     return Site(files, Facts(board_time=last_check,
                              story=None if told is None else f"{told[1]}, {story.day.day} {story.day:%B}",
                              names_waiting=tuple(names.waiting(records, table, c1_flights)), readings=readings,
-                             names_fallback=tuple(fallback)))
+                             names_fallback=tuple(fallback)), worked_out)
 
 
 def _siblings(out_dir: Path) -> tuple[Path, Path]:
@@ -158,17 +190,18 @@ def refuse_foreign(out_dir: Path) -> None:
             raise SystemExit(f"{folder} exists and was not made by timeline.build (no {MARKER}); refusing to replace it")
 
 
-def write_site(files: dict[str, str | bytes], out_dir: Path) -> None:
+def write_site(files: dict[str, str | bytes], out_dir: Path, inputs: str = "none") -> None:
     """Build beside out_dir, then swap: the old site moves aside, then the new one moves in. A crash leaves the
     old site, the new one, or (only between the two renames) neither; every leftover carries the marker, and
-    the next build clears it."""
+    the next build clears it. The marker's second line says which stored files the site was built with: `inputs`."""
     refuse_foreign(out_dir)
     tmp, old = _siblings(out_dir)
     for leftover in (tmp, old):
         if leftover.exists():
             shutil.rmtree(leftover)
     tmp.mkdir(parents=True)
-    (tmp / MARKER).write_text("Made by timeline.build; replaced whole on every build.\n", encoding="utf-8")
+    (tmp / MARKER).write_text(f"Made by timeline.build; replaced whole on every build.\ninputs: {inputs}\n",
+                              encoding="utf-8")
     for rel, content in files.items():
         path = tmp / rel
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -183,26 +216,41 @@ def write_site(files: dict[str, str | bytes], out_dir: Path) -> None:
         shutil.rmtree(old)
 
 
-def build(model_dir: Path, out_dir: Path, *, check_sentences: bool = True) -> Built:
-    """The site of the model in `model_dir`, written whole to `out_dir`; its counts and its facts. A stop in
-    `render`, a sentence check's among them, leaves `out_dir` as it was. `check_sentences` as for `render`."""
+def _stored(inputs_dir: Path) -> int:
+    """How many files the folder holds, but for those inputs.Folder passes over: a name that starts with a dot."""
+    return sum(p.is_file() and not p.name.startswith(".") for p in inputs_dir.rglob("*"))
+
+
+def build(model_dir: Path, out_dir: Path, inputs_dir: Path | None = None, *, recipe: Recipe = LIVE,
+          check_sentences: bool = True) -> Built:
+    """The site of the model in `model_dir`, written whole to `out_dir`; its counts, its facts and its chances. A stop
+    in `render`, a sentence check's among them, leaves `out_dir` as it was. `inputs_dir` is the folder of stored
+    weather and chance files, which a `recipe` that is on cannot do without. `check_sentences` as for `render`."""
     refuse_foreign(out_dir)  # before doing any work
+    if recipe.on and inputs_dir is None:
+        raise ValueError("the forecast's recipe is on, so the build needs the folder of stored weather and chance "
+                         "files: --inputs")
+    if inputs_dir is not None and not inputs_dir.is_dir():
+        raise ValueError(f"{inputs_dir} is not a folder, so it holds no stored weather or chance files")
     table, obs, snaps = load(model_dir)
-    files, facts = render(table, obs, snaps, check_sentences=check_sentences)
-    write_site(files, out_dir)
+    files, facts, worked_out = render(table, obs, snaps, inputs=Folder(inputs_dir), recipe=recipe,
+                                      check_sentences=check_sentences)
+    write_site(files, out_dir, "none" if inputs_dir is None else f"{_stored(inputs_dir)} files")
     return Built({"days": sum(p.startswith("day/") for p in files),
-                  "flight_pages": sum(p.startswith("flight/") for p in files), "flights": len(table)}, facts)
+                  "flight_pages": sum(p.startswith("flight/") for p in files), "flights": len(table)}, facts,
+                 worked_out)
 
 
-def main(argv: list[str] | None = None) -> int:
+def main(argv: list[str] | None = None, *, recipe: Recipe = LIVE) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--model", type=Path, default=Path("data/model"))
+    parser.add_argument("--inputs", type=Path, help="the folder of stored weather and chance files")
     parser.add_argument("--out", type=Path, default=Path("site"))
     args = parser.parse_args(argv)
     if not (args.model / "flights.parquet").exists():
         print(f"no model under {args.model}; run model.build first", file=sys.stderr)
         return 2
-    counts = build(args.model, args.out).counts
+    counts = build(args.model, args.out, args.inputs, recipe=recipe).counts
     print(f"{counts['days']} day pages, {counts['flight_pages']} flight pages, {counts['flights']} flight numbers "
           f"-> {args.out}/index.html")
     return 0

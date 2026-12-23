@@ -14,13 +14,15 @@ import pytest
 
 from counting_helpers import board
 from model.report import ATTRIBUTION
+from publisher_helpers import OFF
 from test_blend import AP, made
 from test_timeline_flights import CLEAN, LAST_FETCH, RESUMES, ey_ly, first, flight, lh, local, os_pair, then, utc
 from test_timeline_words import TO3459_OBS
 from test_timeline_words import israeli_machine  # noqa: F401  (a fixture: run as on the owner's Mac)
-from timeline import blend, check, counting, display, flights, names, views, words
+from timeline import blend, build, check, counting, display, flights, forecast, names, views, words
 from timeline.blend import Tally
 from timeline.flights import DayInfo
+from timeline.inputs import Folder
 from timeline.rates import Rate
 
 TO = dict(airline="TO", flight_no="3459", airline_name="TRANSAVIA FRANCE", airport="ORY", city_en="PARIS",
@@ -58,14 +60,18 @@ def records_of(fs, updated=LAST_FETCH, airport=AP, **airlines) -> blend.Records:
 def page_of(*fs, obs=None, only=None, updated=LAST_FETCH, records=None):
     """The flight page of these numbers' rows, or of the rows with flight_id `only` (one, or a set) among them, at the
     last sighting `updated`. Their flights (C1), partners, twins and records (records_of, unless `records` is given)
-    are made of all of them."""
+    are made of all of them, and its chances as the build works them out, with the forecast's recipe off."""
     table = list(fs)
     keep = {only} if isinstance(only, str) else only
     every = rows(*fs, obs=obs, updated=updated)
     listed = flights.group_flights(every, table, updated)
-    return views.flight_page([r for r in every if keep is None or r.flight_id in keep], flights.partners(listed, table),
-                             flights.others(listed), updated, records or records_of(table, updated),
-                             counting.flights(table, updated), {f["flight_id"]: f for f in table})
+    own = [r for r in every if keep is None or r.flight_id in keep]
+    records, flights_ = records or records_of(table, updated), counting.flights(table, updated)
+    ahead = build.days_ahead({own[0].page: own}, {own[0].page: flights_}, updated)
+    worked_out = forecast.work_out(table, [], board(updated), flights_, records, ahead, Folder(None), OFF)
+    shown = forecast.page(worked_out, build.key(own[0]), views.page_flight(own, updated, flights_).airline)
+    return views.flight_page(own, flights.partners(listed, table), flights.others(listed), updated, records, flights_,
+                             {f["flight_id"]: f for f in table}, shown)
 
 
 def day_block(page: str, anchor: str) -> str:

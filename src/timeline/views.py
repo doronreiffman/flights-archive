@@ -11,13 +11,15 @@ from __future__ import annotations
 import html
 import json
 from collections import Counter
-from collections.abc import Callable, Sequence
+from collections.abc import Mapping, Sequence
 from datetime import date, datetime
-from functools import partial
 
 from . import blend, counting, flights, names, words
+from .chances import Day
 from .display import Summary
 from .flights import DayInfo, ListFlight, Row
+from .forecast import PageChances
+from .pooled import CANCELLATIONS, DELAYS
 from .rates import Rate
 
 
@@ -249,19 +251,20 @@ def _figs(headline: tuple[tuple[str, str], ...]) -> list[str]:
 SEP = '<span class="sep"> · </span>'
 
 
-def _chances(r: Row, updated: datetime, top: bool, cancel: Callable[[int], float | None], delay: float) -> str:
-    """A day's prepared chances ("Left to the builder", "At which moment" and "The weight of prepared figures"): one
-    pair per stretch still ahead of the day at `updated`, the last sighting (blend.STRETCHES), the cancellation scaled
-    by that stretch's own row (`cancel` of its checkpoint), the delay flat; each pair with its stretch's bounds for the
-    page script. The first, the stretch the day was in at the last update (above 72 hours, the top one), shows without
-    scripts, the rest hidden. The top day sets each chance on a line of its own; a later day sets the two on one
-    line. A day already showing DELAYED (display.delayed_an_hour) carries the cancellation chance alone in every pair:
-    its label and its expected time already say it is late (the owner, 2026-11-17)."""
-    left = (r.sched_utc_final - updated).total_seconds() / 3600
+def _chances(day: Day, slots: Mapping[str, str], top: bool) -> str:
+    """A day's prepared chances ("Left to the builder", "At which moment" and "The weight of prepared figures"), as the
+    night worked them out (chances.work_out), each by its half's slot: one pair per stretch still ahead of the day at
+    the last sighting (blend.STRETCHES), the cancellation scaled by that stretch's own row, the delay flat; each pair
+    with its stretch's bounds for the page script. The first, the stretch the day was in at the last update (above 72
+    hours, the top one), shows without scripts, the rest hidden. The top day sets each chance on a line of its own; a
+    later day sets the two on one line. A day with no delay chance, one already showing DELAYED, carries the
+    cancellation chance alone in every pair: its label and its expected time already say it is late (the owner,
+    2026-11-17)."""
+    delay = getattr(day.delay, slots[DELAYS])
     out = ['<div class="chances">']
-    for i, (after, upto, h) in enumerate(s for s in blend.STRETCHES if s[0] < left):
-        headline = words.headline(cancel(h), delay, True)
-        figures = headline[:1] if r.delayed else headline
+    for i, (after, upto, h) in enumerate(s for s in blend.STRETCHES if s[2] in day.cancel):
+        headline = words.headline(getattr(day.cancel[h], slots[CANCELLATIONS]), delay or 0.0, True)
+        figures = headline[:1] if delay is None else headline
         body = _figs(figures) if top else [
             f'<p class="one">{SEP.join(_figure(*chance) for chance in figures)}</p>']
         out += [f'<div class="pair" data-after="{after}" data-upto="{upto}"{" hidden" if i else ""}>', *body, "</div>"]
@@ -356,7 +359,7 @@ def page_flight(rows: list[Row], updated: datetime, flights_: list[counting.Flig
 
 def flight_page(rows: list[Row], partners: dict[str, tuple[Row, ...]],
                 others: dict[str, tuple[str, tuple[Row, ...]]], updated: datetime, records: blend.Records,
-                flights_: list[counting.Flight], by_id: dict[str, dict]) -> str:
+                flights_: list[counting.Flight], by_id: dict[str, dict], shown: PageChances) -> str:
     """One flight number and direction (docs/site-redesign.md, "Flight page"; docs/flight-lookup.md, "Pages", Flight
     page), in the plan's markup contract: the title and the line under it; #now, holding the traveller's day, the
     nearest day ahead whatever its label, or, with no day ahead, the line saying the number is not on the airport's
@@ -366,12 +369,13 @@ def flight_page(rows: list[Row], partners: dict[str, tuple[Row, ...]],
     line under the title names the place when the page has one, and the Hebrew city when it has one city; otherwise
     each day names its own.
 
-    The chances (blend) are worked out from the number's record (per number and direction), the page's airline's
-    (page_flight) and the airport's, all from `records`; `flights_` holds the page's flights (C1) and `by_id` the
-    flights table by flight_id, for the partner line's number, C8's lead of the traveller's (or newest) day's flight.
-    Each day ahead labelled UPCOMING carries its prepared chances, one already showing DELAYED its cancellation chance
-    alone (_chances); any other day ahead carries none, and neither does a page whose airport has no rate to start
-    from (Question 1's structure). When the partner line's airline has no kept spoken name, the whole page names it
+    The chances are the night's, printed as `shown` gives them: the page works out none. The lines under them count the
+    number's record (per number and direction), the page's airline's (page_flight) and the airport's, all from
+    `records`; `flights_` holds the page's flights (C1) and `by_id` the flights table by flight_id, for the partner
+    line's number, C8's lead of the traveller's (or newest) day's flight. A day ahead that was given chances, one
+    labelled UPCOMING, carries them prepared (_chances); any other day ahead carries none, and neither does a page
+    whose next flight has no chance of either kind to show, its airport having no rate to start from (Question 1's
+    structure). When the partner line's airline has no kept spoken name, the whole page names it
     by the airport's own name, title-cased (names.fallback; docs/nightly-site.md, "A missing spoken name"); a page
     with no partner line keeps "its airline" where no name is kept."""
     by_time, ahead = _days(rows, updated)
@@ -399,11 +403,9 @@ def flight_page(rows: list[Row], partners: dict[str, tuple[Row, ...]],
             raise ValueError(f"{airline}: the airport's published name is empty, so the page of {number} would have "
                              f"no name for it")
     mine, theirs = records.numbers[(latest.airline, latest.flight_no, latest.direction)], records.airlines[airline]
-    cancel = partial(blend.cancel_chance, mine, theirs, records.airport)
-    next_flight = cancel(blend.row_for(None))  # no flight ahead: the 70-hour row
-    delay = blend.delay_chance(mine, theirs, records.airport, latest.direction)
-    chances = next_flight is not None and delay is not None
-    carries = {r.flight_id for r in ahead if chances and r.label == words.UPCOMING}
+    next_flight = [getattr(shown.next[half], shown.slots[half]) for half in (CANCELLATIONS, DELAYS)]
+    chances = None not in next_flight
+    carries = {r.flight_id for r in ahead if chances and shown.days[r.flight_id].cancel}
     lead = None
     if airline != latest.airline:  # "LY 9255 is also sold as LO 155, so the numbers here are worked out from LOT's …"
         grouping = blend.lead(grouped, by_id)
@@ -413,11 +415,11 @@ def flight_page(rows: list[Row], partners: dict[str, tuple[Row, ...]],
         words.History(number, mine.flights, mine.cancelled, mine.delayed, blend.bad_week(mine)),
         words.History(records.published[airline], theirs.flights, theirs.cancelled, theirs.delayed,
                       blend.bad_week(theirs)),
-        spoken, lead, words.headline(next_flight, delay, False) if chances else None, bool(ahead), bool(carries),
+        spoken, lead, words.headline(*next_flight, False) if chances else None, bool(ahead), bool(carries),
         last is None or any(r.sched_utc_final > last and r.last_seen_at > last for r in rows), records.airport, latest.direction, updated)
 
     def day(r: Row, is_ahead: bool, top: bool = False) -> str:
-        prepared = _chances(r, updated, top, cancel, delay) if r.flight_id in carries else ""
+        prepared = _chances(shown.days[r.flight_id], shown.slots, top) if r.flight_id in carries else ""
         return _day(r, partners.get(r.flight_id, ()), others.get(r.flight_id), many_places, updated, ahead=is_ahead,
                     top=top, chances=prepared, support=support, expected_note=r is expected, final_note=r is final)
 

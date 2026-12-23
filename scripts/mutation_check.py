@@ -241,6 +241,16 @@ WEATHER = ("src/timeline/weather.py", ["tests/test_forecast_weather.py"])
 POOLED = ("src/timeline/pooled.py", ["tests/test_forecast_pooled.py"])
 INPUTS = ("src/timeline/inputs.py", ["tests/test_forecast_files.py"])
 CHANCES = ("src/timeline/chances.py", ["tests/test_forecast_files.py"])
+# The one calculation a night: put together, handed to the pages and to the chance file, and read from the inputs folder.
+FORECAST_BUILD = ["tests/test_forecast_build.py"]
+FORECAST = ("src/timeline/forecast.py", FORECAST_BUILD)
+FORECAST_SITE = ("src/timeline/build.py", FORECAST_BUILD)
+FORECAST_VIEWS = ("src/timeline/views.py", FORECAST_BUILD)
+FREE_SITE = ("src/timeline/build.py", FREE_RULES)
+# Which day ahead carries which chance was once the flight page's own rule: broken where it is decided now, and still
+# caught on the page.
+CHANCES_VIEWS = ("src/timeline/chances.py", ["tests/test_timeline_views.py"])
+SITE_VIEWS = ("src/timeline/build.py", ["tests/test_timeline_views.py"])
 
 # name -> (file, text as it stands, the broken replacement) ; model entries use MODEL below
 MODEL_MUTATIONS = {
@@ -916,14 +926,14 @@ COLLECTOR_MUTATIONS = {
     "views: a past day carries data-sched": (VIEWS, """if ahead else ""  # the model's naive UTC, as itself""", """if True else ""  # the model's naive UTC, as itself"""),
     "views: the final note under the first list that quotes them": (VIEWS, "final = next((r for r in quoting if r.label == words.CANCELLED), quoting[0] if quoting else None)", "final = quoting[0] if quoting else None"),
     "views: support in every day": (VIEWS, "    if top:\n", "    if True:\n"),
-    'views: chances on a cancelled day ahead': (VIEWS, 'carries = {r.flight_id for r in ahead if chances and r.label == words.UPCOMING}', 'carries = {r.flight_id for r in ahead if chances}'),
+    'views: chances on a cancelled day ahead': (SITE_VIEWS, 'upcoming=r.label == words.UPCOMING', 'upcoming=True'),
     'views: worked-out line left out': (VIEWS, '    if carried:\n        out.append(f\'<p class="worked">{worked[True].text}</p>\')\n', ''),
     'views: every pair shown without scripts': (VIEWS, 'data-upto="{upto}"{" hidden" if i else ""}>\'', 'data-upto="{upto}">\''),
-    'views: pairs for stretches already behind': (VIEWS, 'for s in blend.STRETCHES if s[0] < left)', 'for s in blend.STRETCHES)'),
-    'views: flight-ahead headline with none ahead': (VIEWS, 'words.headline(next_flight, delay, False)', 'words.headline(next_flight, delay, True)'),
+    'views: pairs for stretches already behind': (CHANCES_VIEWS, 'for after, _, h in blend.STRETCHES if left > after}', 'for after, _, h in blend.STRETCHES}'),
+    'views: flight-ahead headline with none ahead': (VIEWS, 'words.headline(*next_flight, False)', 'words.headline(*next_flight, True)'),
     'views: partner line with the published name': (VIEWS, 'words.partner(own.name, lead, spoken, e, d)', 'words.partner(own.name, lead, whose.name, e, d)'),
     'views: airline dates where the worked-out line gives them': (VIEWS, '_so_far(whose, seen is None or not seen.names_airline_week)', '_so_far(whose, True)'),
-    'views: no-flight-ahead chance from the 3-hour row': (VIEWS, 'next_flight = cancel(blend.row_for(None))', 'next_flight = cancel(3)'),
+    'views: no-flight-ahead chance from the 3-hour row': (CHANCES_VIEWS, 'blend.row_for(None), "unknown"', '3, "unknown"'),
     "site: fallback list left empty": (SITE, "names_fallback=tuple(fallback))", "names_fallback=())"),
     "site: waiting list swapped for the fallback list": (SITE, "names_waiting=tuple(names.waiting(records, table, c1_flights)),", "names_waiting=tuple(fallback),"),
     "site: board time from the first board": (SITE, "Facts(board_time=last_check,", "Facts(board_time=first_check,"),
@@ -942,7 +952,7 @@ COLLECTOR_MUTATIONS = {
     'views: freshness instant in Israel time': (VIEWS, '<span data-updated="{updated:%Y-%m-%dT%H:%M:%SZ}">', '<span data-updated="{words.il_time(updated):%Y-%m-%dT%H:%M:%SZ}">'),
     'views: head separators left to the style sheet': (VIEWS, '<p class="head">{" · ".join(parts)}</p>', '<p class="head">{" ".join(parts)}</p>'),
     "views: a later day's chances on two lines": (VIEWS, 'body = _figs(figures) if top else [', 'body = _figs(figures) if True else ['),
-    "views: a day already showing DELAYED shows the delay chance too": (VIEWS, "figures = headline[:1] if r.delayed else headline", "figures = headline"),
+    "views: a day already showing DELAYED shows the delay chance too": (CHANCES_VIEWS, "delay=NO_CHANCE if a.delayed else three(DELAYS, pooled.ROW)", "delay=three(DELAYS, pooled.ROW)"),
     "views: since line counts a flight removed before the last cancellation": (VIEWS, " and r.last_seen_at > last for r in rows", " for r in rows"),
     "views: no fallback on a partner page": (VIEWS, "        spoken = names.fallback(records.published[airline])\n", "        spoken = spoken\n"),
     "views: an empty fallback name printed": (VIEWS, "        if not spoken:  # the airport's published name is empty", "        if False:  # the airport's published name is empty"),
@@ -1029,8 +1039,8 @@ COLLECTOR_MUTATIONS = {
     "sentences: floor read on the 3-hour row only": (SENTENCES, "    floor = all(r.clears_floor for r in (r3, r24, r70))\n", "    floor = r3.clears_floor\n"),
     "sentences: check raises nothing": (SENTENCES, "    if failing:\n", "    if False:\n"),
     "site: sentence checks not called": (SITE, "        sentences.check(readings)\n", ""),
-    "site: sentence checks off by default": (SITE, "snaps: list[dict], *, check_sentences: bool = True) -> Site:", "snaps: list[dict], *, check_sentences: bool = False) -> Site:"),
-    "site: build turns the checks off": (SITE, "render(table, obs, snaps, check_sentences=check_sentences)", "render(table, obs, snaps, check_sentences=False)"),
+    "site: sentence checks off by default": (SITE, "check_sentences: bool = True) -> Site:", "check_sentences: bool = False) -> Site:"),
+    "site: build turns the checks off": (SITE, "check_sentences=check_sentences)", "check_sentences=False)"),
     # the runner itself: only a failing test is a catch, a run past the limit is killed whole and counts as caught
     'runner: any non-zero exit counts as caught': (RUNNER, '    if returncode == ExitCode.TESTS_FAILED:\n        return "CAUGHT"', '    if returncode != ExitCode.OK:\n        return "CAUGHT"'),
     'runner: an error does not fail the check': (RUNNER, '    return 1 if missed or errors else 0\n', '    return 1 if missed else 0\n'),
@@ -1648,6 +1658,22 @@ COLLECTOR_MUTATIONS = {
     "forecast: a row of another shape read": (CHANCES, '{flight_id: _read_row(row) for flight_id, row in doc["rows"].items()}', 'doc["rows"]'),
     "forecast: a weather file under another run's name read": (INPUTS, "        if found.run != run:", "        if False:"),
     "forecast: a chance that is no number stored": (CHANCES, ', allow_nan=False)', ')'),
+    "forecast: the page works its own chance out": (FORECAST_VIEWS, "_chances(shown.days[r.flight_id], shown.slots, top)", "_chances(Day(shown.days[r.flight_id].ahead, {h: three._replace(blend=blend.cancel_chance(mine, theirs, records.airport, h)) for h, three in shown.days[r.flight_id].cancel.items()}, shown.days[r.flight_id].delay, shown.days[r.flight_id].flag), shown.slots, top)"),
+    "forecast: built without its inputs": (FORECAST_SITE, "    if recipe.on and inputs_dir is None:\n", "    if False:\n"),
+    "forecast: a delayed day handed on as on time": (FREE_SITE, "delayed=r.delayed)", "delayed=False)"),
+    "forecast: a cancelled day handed on as upcoming": (FREE_SITE, "upcoming=r.label == words.UPCOMING", "upcoming=True"),
+    "forecast: a day handed on under its number's own airline": (FREE_SITE, "airline = views.page_flight(page_rows, last, page_flights[page]).airline", "airline = page_rows[0].airline"),
+    "forecast: the next flight's chance by its number's own airline": (FORECAST_SITE, "airline = views.page_flight(page_rows, last_check, page_flights[page]).airline\n", "airline = page_rows[0].airline\n"),
+    "forecast: a day's chance whatever holds its slot": (FORECAST_VIEWS, "getattr(day.cancel[h], slots[CANCELLATIONS])", "day.cancel[h].blend"),
+    "forecast: a day's delay chance whatever holds its slot": (FORECAST_VIEWS, "getattr(day.delay, slots[DELAYS])", "day.delay.blend"),
+    "forecast: the next flight's chance whatever holds its slot": (FORECAST_VIEWS, "getattr(shown.next[half], shown.slots[half])", "shown.next[half].blend"),
+    "views: a delay chance printed where none was given": (VIEWS, "headline[:1] if delay is None else headline", "headline"),
+    "forecast: the records as of the list's first sighting": (FORECAST, "last = counting.last_sighting(snaps)", 'last = snaps[-1]["fetched_at"]'),
+    "forecast: tonight's run named though its file is missing": (FORECAST, "tonight if tonight in folder.weather_runs() else None", "tonight"),
+    "forecast: Ben Gurion with no position not named": (FORECAST, "{weather.HOME, *(a.airport for a in ahead)}", "{a.airport for a in ahead}"),
+    "forecast: the marker silent on its inputs": (FORECAST_SITE, "\\ninputs: {inputs}\\n", "\\n"),
+    "forecast: a path that is no folder read as an empty one": (FORECAST_SITE, "    if inputs_dir is not None and not inputs_dir.is_dir():\n", "    if False:\n"),
+    "forecast: the command drops its inputs": (FORECAST_SITE, "build(args.model, args.out, args.inputs, recipe=recipe)", "build(args.model, args.out, recipe=recipe)"),
 }
 
 MUTATIONS = {name: (MODEL, old, new) for name, (old, new) in MODEL_MUTATIONS.items()} | COLLECTOR_MUTATIONS

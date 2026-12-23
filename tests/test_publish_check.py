@@ -70,9 +70,9 @@ class Recording:
     def __init__(self):
         self.calls: list[tuple[Path, Path]] = []
 
-    def __call__(self, model_dir: Path, out_dir: Path):
+    def __call__(self, model_dir: Path, out_dir: Path, inputs_dir: Path | None = None):
         self.calls.append((model_dir, out_dir))
-        return quiet_build(model_dir, out_dir)
+        return quiet_build(model_dir, out_dir, inputs_dir)
 
 
 def run_main(check, capsys, state: MemoryBucket, models: MemoryBucket, work: Path, build=None,

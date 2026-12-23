@@ -5,6 +5,7 @@ from datetime import date, datetime, timedelta
 
 import pytest
 
+from publisher_helpers import OFF
 from test_timeline_build import delay_model, text
 from timeline import blend, build, counting, rates, sentences
 from timeline.sentences import GUARDED, Reading, SentenceError
@@ -203,7 +204,7 @@ def test_each_guarded_sentence_is_on_how_this_works():
     """A guarded sentence whose words change fails here, so that its check is looked at again (docs/nightly-site.md,
     "The sentence checks"). Sentence 5's check also covers the nearby "The closer a flight gets, the fewer
     cancellations are still to come." (the design, "Sentence 5")."""
-    page = text(build.render(*delay_model(0), check_sentences=False).files["how-it-works.html"])
+    page = text(build.render(*delay_model(0), recipe=OFF, check_sentences=False).files["how-it-works.html"])
     assert sorted(GUARDED) == [2, 3, 4, 5]
     assert [n for n, words in GUARDED.items() if words not in page] == []
     assert "The closer a flight gets, the fewer cancellations are still to come." in page

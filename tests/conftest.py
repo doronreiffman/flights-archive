@@ -1,4 +1,5 @@
 import json
+import socket
 from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
@@ -8,6 +9,24 @@ import pytest
 from collector import core
 
 FIXTURES = Path(__file__).parent / "fixtures"
+
+
+@pytest.fixture(scope="session", autouse=True)
+def no_way_out():
+    """A test that opens a connection to anything but 127.0.0.1 fails, whatever the code under test catches. For the
+    whole session, so that a fixture shared by a module is held to it too."""
+    def guarded(connect):
+        def only_here(sock, address):
+            if address[0] != "127.0.0.1":
+                pytest.fail(f"a test tried to connect to {address!r}")
+            return connect(sock, address)
+        return only_here
+
+    patch = pytest.MonkeyPatch()
+    for name in ("connect", "connect_ex"):
+        patch.setattr(socket.socket, name, guarded(getattr(socket.socket, name)))
+    yield
+    patch.undo()
 
 
 @pytest.fixture

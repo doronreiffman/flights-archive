@@ -204,9 +204,9 @@ def test_the_build_gets_the_three_tables_and_runs_in_the_work_folder(world, page
     calls, seen = [], []
     fake = fake_build(pages, FACTS, calls)
 
-    def build(model_dir: Path, out_dir: Path):
+    def build(model_dir: Path, out_dir: Path, inputs_dir: Path | None = None):
         seen.append({p.name: p.read_bytes() for p in model_dir.iterdir()})
-        return fake(model_dir, out_dir)
+        return fake(model_dir, out_dir, inputs_dir)
 
     world.night(build)
     work = world.work
@@ -648,16 +648,16 @@ def test_a_warm_start_empties_the_work_folder_and_restores_the_current_folder(wo
     before = Path.cwd()
     fake, seen = fake_build(pages, FACTS, []), []
 
-    def build(model_dir: Path, out_dir: Path):
+    def build(model_dir: Path, out_dir: Path, inputs_dir: Path | None = None):
         seen.append(sorted(p.relative_to(world.work).as_posix() for p in world.work.rglob("*")))
-        return fake(model_dir, out_dir)
+        return fake(model_dir, out_dir, inputs_dir)
 
     leftovers(world.work)
     world.night(build)
     assert seen == [["model", *(f"model/{table}.parquet" for table in sorted(THREE))]]
     assert Path.cwd() == before
 
-    def broken(model_dir: Path, out_dir: Path):
+    def broken(model_dir: Path, out_dir: Path, inputs_dir: Path | None = None):
         assert Path.cwd() == world.work.resolve()
         raise ValueError("the build stopped")
 

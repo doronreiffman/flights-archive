@@ -16,6 +16,7 @@ from model import build as model_build
 from model.report import ATTRIBUTION
 from counting_helpers import board
 from model_helpers import at, row, write_receipt, write_snapshot
+from publisher_helpers import OFF
 from test_timeline_flights import first, flight
 from test_timeline_words import israeli_machine  # noqa: F401  (a fixture: run as on the owner's Mac)
 from timeline import blend, build, check, counting, flights, names, sentences, words
@@ -35,7 +36,7 @@ def make_site(tmp_path, snapshots) -> Path:
     for when, rows in snapshots:
         write_snapshot(raw, when, rows)
     model_build.build(raw, model)
-    build.build(model, site, check_sentences=False)
+    build.build(model, site, recipe=OFF, check_sentences=False)
     upload_check(site)
     return site
 
@@ -304,12 +305,13 @@ SNAPS = [{"fetched_at": datetime(2026, 10, 27, 6, 0), "confirmed_until": datetim
 
 def test_two_rows_on_one_anchor_stop_the_build():
     with pytest.raises(ValueError, match="same anchor"):
-        build.render([flight("a"), flight("b")], [], SNAPS)  # same number, first time and airport
+        build.render([flight("a"), flight("b")], [], SNAPS, recipe=OFF)  # same number, first time and airport
 
 
 def test_two_numbers_on_one_page_stop_the_build():
     with pytest.raises(ValueError, match="same page"):
-        build.render([flight("a", airline="AB", flight_no="12"), flight("b", airline="A", flight_no="B12")], [], SNAPS)
+        build.render([flight("a", airline="AB", flight_no="12"), flight("b", airline="A", flight_no="B12")], [], SNAPS,
+                     recipe=OFF)
 
 
 # --- the pages, end to end -------------------------------------------------------------------------
@@ -623,14 +625,14 @@ def test_a_delay_row_off_by_more_than_a_point_stops_the_build():
     """"It's about the same however soon you fly." holds only while every row's delays (where they clear the floor)
     are within a point of their direction's own (the plan's decision): render reads the records once and stops the
     build when one is not. Here departures in the rows run 10% late against 5% for all departures."""
-    even = build.render(*delay_model(0), check_sentences=False).files
+    even = build.render(*delay_model(0), recipe=OFF, check_sentences=False).files
     assert ("Chance of a delay of an hour or more: about 10% for departures and 10% for arrivals. It's about the same "
             "however soon you fly.") in text(even["index.html"])
     off = delay_model(100)
     airport = blend.records(*off).airport
     assert [(airport.delay[d].cancelled, airport.delay[d].flights) for d in "DA"] == [(10, 200), (10, 100)]
     with pytest.raises(ValueError, match=r"departures in the 24 hours row, 10 of 100"):
-        build.render(*off)
+        build.render(*off, recipe=OFF)
 
 
 def test_a_sentence_that_no_longer_holds_stops_the_build(tmp_path):
@@ -638,16 +640,16 @@ def test_a_sentence_that_no_longer_holds_stops_the_build(tmp_path):
     anything is written, and from the command line. No row of the delay model has a cancelled flight, so none clears
     sentence 5's floor; nor does a model built from two boards."""
     with pytest.raises(sentences.SentenceError, match="sentence 5"):
-        build.render(*delay_model(0))
+        build.render(*delay_model(0), recipe=OFF)
     raw, model, out = tmp_path / "raw", tmp_path / "model", tmp_path / "out"
     for when in (at(6), at(6, 15)):
         write_snapshot(raw, when, [LY1, CANCELS])
     model_build.build(raw, model)
     with pytest.raises(sentences.SentenceError, match="sentence 5"):
-        build.build(model, out)
+        build.build(model, out, recipe=OFF)
     assert not out.exists()
     with pytest.raises(sentences.SentenceError, match="sentence 5"):
-        build.main(["--model", str(model), "--out", str(out)])
+        build.main(["--model", str(model), "--out", str(out)], recipe=OFF)
     assert not out.exists()
 
 
@@ -657,19 +659,19 @@ def test_the_build_hands_back_the_four_readings(monkeypatch):
     checked = []
     monkeypatch.setattr(sentences, "check", checked.append)
     model = delay_model(0)
-    readings = build.render(*model).facts.readings
+    readings = build.render(*model, recipe=OFF).facts.readings
     table, obs, snaps = model
     assert checked == [readings]
     assert readings == sentences.read(table, counting.flights(table, counting.last_sighting(snaps)),
                                       blend.records(*model))
     assert [r.sentence for r in readings] == [2, 3, 4, 5]
-    assert build.render(*model, check_sentences=False).facts.readings == ()
+    assert build.render(*model, recipe=OFF, check_sentences=False).facts.readings == ()
 
 
 def test_no_page_prints_0_percent():
     """docs/flight-lookup.md, "How numbers are written": a chance is never "0%", and no other figure reads so either.
     On a model with no cancelled flight the blend gives exactly zero, which reads "under 1%"."""
-    files = build.render(*delay_model(0), check_sentences=False).files
+    files = build.render(*delay_model(0), recipe=OFF, check_sentences=False).files
     pages = {name: text(page) for name, page in files.items() if name.endswith(".html")}
     assert [(name, m) for name, page in pages.items() for m in re.findall(r"(?<![\d.])0(?:\.0+)?%", page)] == []
     assert "Chance its next flight is cancelled: under 1%" in pages["flight/AB100-D.html"]
@@ -695,7 +697,8 @@ def test_an_airline_with_no_spoken_name_takes_the_fallback_and_is_handed_back():
     airline counts, the traveller's day's or the newest day's: LY 9003, grouped under ZZ 3 on 27 October and on its
     own on 28 October, takes none; nor does QQ 5, whose own page takes the "its airline" forms."""
     assert [names.spoken(code) for code in ("ZZ", "XA", "QQ")] == [None] * 3
-    site = build.render(*paired(("ZZ", "1", "LY 9001", 27), ("XA", "2", "LY 9002", 28)), check_sentences=False)
+    site = build.render(*paired(("ZZ", "1", "LY 9001", 27), ("XA", "2", "LY 9002", 28)), recipe=OFF,
+                        check_sentences=False)
     assert site.facts.names_fallback == ("XA", "ZZ")
     # the page the list names says it: ZZ's published "EL AL  ISRAEL AIRLINES", title-cased, in the possessive of a
     # name ending in s (text() closes up spaces, so the runs of spaces are tests/test_names.py's)
@@ -703,7 +706,7 @@ def test_an_airline_with_no_spoken_name_takes_the_fallback_and_is_handed_back():
         in text(site.files["flight/LY9001-D.html"])
     assert {"XA", "ZZ"} <= {code for code, *_ in site.facts.names_waiting}
     site = build.render(*paired(("ZZ", "3", "LY 9003", 27), ("LY", "9003", "", 28), ("QQ", "5", "", 26)),
-                        check_sentences=False)
+                        recipe=OFF, check_sentences=False)
     assert "is also sold as" not in text(site.files["flight/LY9003-D.html"])
     assert "Worked out mostly from all airlines at Ben Gurion, because QQ 5 has only 1 flight so far and its airline " \
            "only 1." in text(site.files["flight/QQ5-D.html"])
@@ -714,7 +717,7 @@ def test_the_waiting_list_is_the_names_tools():
     """docs/nightly-site.md, "A missing spoken name": the airlines waiting for a name are `names.waiting` on the
     build's own records, table and flights (C1, at the last sighting); every airline that took the fallback is one."""
     m = paired(("ZZ", "1", "LY 9001", 27), ("XA", "2", "LY 9002", 28))
-    facts = build.render(*m, check_sentences=False).facts
+    facts = build.render(*m, recipe=OFF, check_sentences=False).facts
     assert facts.names_waiting == tuple(names.waiting(blend.records(*m), m[0],
                                                       counting.flights(m[0], counting.last_sighting(m[2]))))
     assert set(facts.names_fallback) <= {code for code, *_ in facts.names_waiting}
@@ -725,14 +728,14 @@ def test_the_build_hands_back_the_board_time_and_the_story(tmp_path, site):
     model's naive UTC, which every page's "Updated" line carries, and the story's flight, titled as its page and
     dated by its day; no cancellation, no story."""
     model = tmp_path / "model"
-    built = build.build(model, tmp_path / "again", check_sentences=False)
+    built = build.build(model, tmp_path / "again", recipe=OFF, check_sentences=False)
     board_time = built.facts.board_time
     assert board_time == counting.last_sighting(build.load(model)[2]) and board_time.tzinfo is None
     index = read(tmp_path / "again", "index.html")
     assert f"{board_time:%Y-%m-%dT%H:%M:%SZ}" == re.search(r'data-updated="([^"]*)"', index).group(1)
     assert '<h3><a href="flight/IZ991-D.html#2026-10-28-1000-ATH">' in index  # the story box
     assert built.facts.story == "IZ 991 · Tel Aviv to Athens, 28 October"
-    assert build.render(*delay_model(0), check_sentences=False).facts.story is None  # no flight cancelled
+    assert build.render(*delay_model(0), recipe=OFF, check_sentences=False).facts.story is None  # no flight cancelled
 
 
 def test_how_it_works_reads_the_figures_the_front_page_reads():
@@ -741,7 +744,7 @@ def test_how_it_works_reads_the_figures_the_front_page_reads():
     time, so in the rows from 24 hours down; one in ten of each direction an hour late, which clears the floor; the
     records' one list made at 02:00 on 10 November in Israel."""
     model = delay_model(0)
-    page = text(build.render(*model, check_sentences=False).files["how-it-works.html"])
+    page = text(build.render(*model, recipe=OFF, check_sentences=False).files["how-it-works.html"])
     delay = blend.records(*model).airport.delay
     assert ("Among departures that flew, about 10% were delayed an hour or more. Among arrivals, about 10%. "
             "What this can't do yet. This is a simple first version, and the record only goes back to 10 November "
@@ -816,17 +819,18 @@ def test_an_output_folder_the_generator_did_not_make_is_never_replaced(tmp_path,
     precious.mkdir()
     (precious / "keep.txt").write_text("archive copy")
     with pytest.raises(SystemExit, match="not made by timeline.build"):
-        build.build(model, precious)
+        build.build(model, precious, recipe=OFF)
     assert (precious / "keep.txt").read_text() == "archive copy"
     (site / "stale.html").write_text("old")
-    build.build(model, site, check_sentences=False)  # its own output is replaced whole
+    build.build(model, site, recipe=OFF, check_sentences=False)  # its own output is replaced whole
     assert not (site / "stale.html").exists() and (site / "index.html").exists()
 
 
 # The build as `python -m timeline.build` runs it, with the sentence checks off: no made-up model clears sentence 5's
 # floor.
-BUILD_UNCHECKED = ("import sys; from pathlib import Path; from timeline import build; "
-                   "build.build(Path(sys.argv[1]), Path(sys.argv[2]), check_sentences=False)")
+BUILD_UNCHECKED = ("import sys; from pathlib import Path; from publisher_helpers import OFF; "
+                   "from timeline import build; "
+                   "build.build(Path(sys.argv[1]), Path(sys.argv[2]), recipe=OFF, check_sentences=False)")
 
 
 def test_the_same_model_gives_the_same_bytes_in_separate_processes(tmp_path, site):
@@ -844,12 +848,12 @@ def test_the_same_model_gives_the_same_bytes_in_separate_processes(tmp_path, sit
 def test_cli_builds_the_site_and_refuses_a_missing_model(tmp_path, site, capsys, monkeypatch):
     monkeypatch.setattr(sentences, "check", lambda readings: None)  # no made-up model clears sentence 5's floor
     out = tmp_path / "cli-site"
-    assert build.build(tmp_path / "model", out, check_sentences=False).counts == {"days": 1, "flight_pages": 4,
-                                                                                 "flights": 4}
-    assert build.main(["--model", str(tmp_path / "model"), "--out", str(out)]) == 0
+    assert build.build(tmp_path / "model", out, recipe=OFF, check_sentences=False).counts == {
+        "days": 1, "flight_pages": 4, "flights": 4}
+    assert build.main(["--model", str(tmp_path / "model"), "--out", str(out)], recipe=OFF) == 0
     assert f"1 day pages, 4 flight pages, 4 flight numbers -> {out}/index.html" in capsys.readouterr().out
     assert (out / "index.html").exists()
-    assert build.main(["--model", str(tmp_path / "nope"), "--out", str(out)]) == 2
+    assert build.main(["--model", str(tmp_path / "nope"), "--out", str(out)], recipe=OFF) == 2
     assert "no model under" in capsys.readouterr().err
 
 
@@ -859,7 +863,7 @@ def test_leftovers_of_an_interrupted_build_are_cleared(tmp_path, site):
         leftover.mkdir()
         (leftover / build.MARKER).write_text("")
         (leftover / "junk.html").write_text("half-written")
-    build.build(tmp_path / "model", site, check_sentences=False)
+    build.build(tmp_path / "model", site, recipe=OFF, check_sentences=False)
     assert not (tmp_path / "site.building").exists() and not (tmp_path / "site.old").exists()
     assert not (site / "junk.html").exists() and (site / "index.html").exists()
 
@@ -870,7 +874,7 @@ def test_a_folder_named_like_a_leftover_but_not_ours_is_left_alone(tmp_path, sit
     other.mkdir()
     (other / "keep.txt").write_text("someone else's")
     with pytest.raises(SystemExit, match="not made by timeline.build"):
-        build.build(tmp_path / "model", site)
+        build.build(tmp_path / "model", site, recipe=OFF)
     assert (other / "keep.txt").read_text() == "someone else's" and (site / "index.html").exists()
 
 
@@ -885,7 +889,7 @@ def test_the_gap_sentence_and_last_updated_follow_the_receipts(tmp_path):
     write_receipt(rec, s2)
     write_receipt(rec, s2, action="unchanged", when=at(8, 45))
     model_build.build(raw, model, rec)
-    build.build(model, site, check_sentences=False)
+    build.build(model, site, recipe=OFF, check_sentences=False)
     upload_check(site)
     assert "There are no records from 27 October 09:00 to 27 October 10:15." in text(read(site, "how-it-works.html"))
     assert "Updated 27 Oct at 10:45" in text(read(site, "index.html"))

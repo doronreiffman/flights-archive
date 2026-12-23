@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pytest
 
+from publisher_helpers import OFF
 from timeline import blend, build, counting, sentences
 from timeline.load import load
 from timeline.sentences import Reading
@@ -43,7 +44,7 @@ def test_the_checks_read_the_designs_today_figures(model):
 
 
 def test_the_build_hands_back_the_nights_facts(model):
-    facts = build.render(*model).facts
+    facts = build.render(*model, recipe=OFF).facts
     assert facts.board_time == datetime(2026, 12, 10, 7, 46, 45)
     assert facts.story == "6H 972 · New York to Tel Aviv, 11 December"
     assert facts.names_waiting == ()  # the eight names approved 2026-12-10 are kept

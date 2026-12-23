@@ -18,7 +18,9 @@ from model_helpers import row, write_receipt, write_snapshot
 from nightly.bucket import MemoryBucket
 from nightly.handler import Runtime
 from publisher.handler import Config
+from timeline import blend, forecast, rates
 from timeline.build import Built, Facts
+from timeline.recipe import LIMITS, Recipe
 from timeline.sentences import Reading
 
 NOW = datetime(2026, 12, 11, 2, 0, 15, tzinfo=timezone.utc)
@@ -50,7 +52,14 @@ FACTS = Facts(board_time=(NOW - timedelta(hours=18)).replace(tzinfo=None),  # th
               story="IZ 991 · Tel Aviv to Athens, 11 December", names_waiting=(), names_fallback=(),
               readings=READINGS)
 
-quiet_build = functools.partial(timeline.build.build, check_sentences=False)
+# The forecast's recipe with no weights, for every build a test makes: LIVE has them from the day they are learned,
+# and a build with them asks for the stored weather.
+OFF = Recipe({}, LIMITS, None)
+quiet_build = functools.partial(timeline.build.build, recipe=OFF, check_sentences=False)
+# What a build with no page hands back for its chances.
+NO_CHANCES = forecast.Result(
+    days={}, figures={}, run=None, no_position=(), last=FACTS.board_time, pooled_=None, recipe=OFF,
+    blended=blend.Records({}, {}, blend.Airport(rates.rate([]), {}, {}), {}))
 
 
 def config(tmp_path: Path) -> Config:
@@ -98,13 +107,14 @@ def add_build(bucket: MemoryBucket, tables: dict[str, bytes], build_id: str) -> 
     bucket.force("latest.json", body)
 
 
-def fake_build(files: dict[str, str | bytes], facts: Facts, calls: list) -> Callable[[Path, Path], Built]:
+def fake_build(files: dict[str, str | bytes], facts: Facts, calls: list) -> Callable[..., Built]:
     """A stand-in for timeline.build.build: records (model_dir, out_dir, the current folder) in `calls`, writes
-    `files` and the marker into out_dir as the build writes them, and returns their counts with `facts`."""
-    def build(model_dir: Path, out_dir: Path) -> Built:
+    `files` and the marker into out_dir as the build writes them, and returns their counts with `facts` and no
+    chances."""
+    def build(model_dir: Path, out_dir: Path, inputs_dir: Path | None = None) -> Built:
         calls.append((model_dir, out_dir, Path.cwd()))
         timeline.build.write_site(files, out_dir)
         flight_pages = sum(key.startswith("flight/") for key in files)
         return Built({"days": sum(key.startswith("day/") for key in files), "flight_pages": flight_pages,
-                      "flights": flight_pages}, facts)
+                      "flights": flight_pages}, facts, NO_CHANCES)
     return build
