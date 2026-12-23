@@ -166,6 +166,14 @@ def _inside(work: Path) -> Iterator[None]:
         os.chdir(here)
 
 
+def _utc_now(clock: Callable[[], datetime]) -> datetime:
+    """One reading of the clock; ValueError unless it is timezone-aware UTC."""
+    now = clock()
+    if now.utcoffset() != timedelta(0):
+        raise ValueError(f"the clock gave {now!r}, not a timezone-aware UTC time")
+    return now
+
+
 def _check_age(board_time: datetime, now: datetime) -> None:
     """TooOld when the board is more than MAX_AGE older than `now`; both timezone-aware UTC."""
     age = now - board_time
@@ -223,8 +231,8 @@ def _sentences(readings: Sequence[Reading]) -> dict | None:
 def _forecast(recipe: Recipe, told: dict | None = None, failed: int | None = None,
               chances: str | None = None) -> dict | None:
     """The summary's word on the forecast; None with its recipe off. The weather step's part, how many nights in a row
-    the weather has failed, and the chance file's key: None for what the night did not do. No count or score of either
-    half goes in: the summary leaves AWS."""
+    the weather has failed, and the chance file's key: None for what the night did not do, or does not know. No count or
+    score of either half goes in: the summary leaves AWS."""
     if not recipe.on:
         return None
     return {"weather": told, "weather_failed_in_a_row": failed, "chances": chances, "delays": "not decided",
@@ -324,9 +332,7 @@ def _night(cfg: Config, models: Bucket, site: SiteBucket, state: Bucket, runtime
         shutil.rmtree(work)
     work.mkdir(parents=True)
     _no_extensions(extensions, "before the build")
-    now = clock()
-    if now.utcoffset() != timedelta(0):
-        raise ValueError(f"the clock gave {now!r}, not a timezone-aware UTC time")
+    now = _utc_now(clock)
 
     seconds: dict[str, float] = {}
     own = fingerprint()
@@ -391,7 +397,7 @@ def _night(cfg: Config, models: Bucket, site: SiteBucket, state: Bucket, runtime
 
     chances = None
     if recipe.on:  # before the first page: a chance is stored before it is shown, and scored from the file alone
-        written = clock().replace(tzinfo=None, microsecond=0)  # one reading, for the file's name and what it says
+        written = _utc_now(clock).replace(tzinfo=None, microsecond=0)  # one reading, for its name and what it says
         chances = inputs.chances_key(written)
         state.put_new(chances, built.forecast.body(written, build_id, cfg.commit))
     with _timed(seconds, "upload"):

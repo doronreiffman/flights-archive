@@ -8,11 +8,12 @@ from __future__ import annotations
 import functools
 import gzip
 import hashlib
+import http.client
 import inspect
 import json
 import logging
 import threading
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
@@ -20,7 +21,7 @@ import pytest
 import timeline.build
 from nightly.bucket import ConditionFailed, MemoryBucket
 from publisher import forecast_files, open_meteo, upload
-from publisher.forecast_files import Item, WeatherFailed, failed_in_a_row, fetch_inputs, weather_step
+from publisher.forecast_files import Item, WeatherFailed, alarm, failed_in_a_row, fetch_inputs, weather_step
 from publisher.handler import run
 from publisher.open_meteo import Fetched, Reply
 from publisher_helpers import ADDRESS, BUILD, COMMIT, FACTS, NOW, STATE_BUCKET, fake_build
@@ -209,6 +210,16 @@ def test_a_chance_file_of_the_same_second_stops_the_night(world):  # noqa: F811
     assert world.state.objects[CHANCES] == b"another run's"
 
 
+@pytest.mark.parametrize("second", [NOW.astimezone(timezone(timedelta(hours=2))), NOW.replace(tzinfo=None)],
+                         ids=["two hours ahead", "no zone"])
+def test_a_clock_not_in_utc_when_the_chances_are_stored_stops_the_night(world, second):  # noqa: F811
+    """Its file would be named and dated wrong, and it is never written again."""
+    with pytest.raises(ValueError, match="not a timezone-aware UTC time") as info:
+        night(world, clock=iter([NOW, second, NOW, NOW]).__next__)
+    stopped(world, info.value)
+    assert list(world.state.objects) == [WEATHER]
+
+
 FORMAT_2 = gzip.compress(json.dumps(json.loads(gzip.decompress(good(RUN))) | {"format": 2}).encode())
 
 
@@ -291,6 +302,10 @@ def lost_connection(run: datetime, places) -> Fetched:
     raise ConnectionResetError("connection reset by peer")
 
 
+def broken_reply(run: datetime, places) -> Fetched:
+    raise http.client.IncompleteRead(b"")  # no OSError
+
+
 def refusing(run: datetime, places) -> Fetched:
     """The real fetch, on a made-up answer to each call: no more for today."""
     said = json.dumps({"error": True, "reason": 'Daily "limit"\nexceeded, é'}).encode()
@@ -298,8 +313,9 @@ def refusing(run: datetime, places) -> Fetched:
 
 
 @pytest.mark.parametrize("fetch, refused", [
-    (silent(), None), (lost_connection, None), (refusing, 'HTTP 429: Daily "limit"\nexceeded, é')],
-    ids=["no answer", "a fault that reached the night", "a refusal"])
+    (silent(), None), (lost_connection, None), (broken_reply, None),
+    (refusing, 'HTTP 429: Daily "limit"\nexceeded, é')],
+    ids=["no answer", "a lost connection that reached the night", "a broken reply that did", "a refusal"])
 def test_nothing_arrived_is_stored_and_the_night_goes_on(world, caplog, fetch, refused):  # noqa: F811
     caplog.set_level(logging.INFO)
     summary = night(world, fetch)
@@ -357,7 +373,7 @@ def test_a_dry_run_fetches_nothing_and_stores_only_its_list(world):  # noqa: F81
     assert summary["forecast"] == {
         "weather": {"run": "2026-12-09T12:00:00Z", "source": "not stored", "asked": 0, "arrived": 0, "refused": None,
                     "no_position": []},
-        "weather_failed_in_a_row": 0, "chances": None, "delays": "not decided", "cancellations": "not decided",
+        "weather_failed_in_a_row": None, "chances": None, "delays": "not decided", "cancellations": "not decided",
         "verdict_email": "none"}
 
     files = {weather_key(at): body for at, body in ((BEFORE[1], bad(BEFORE[1])), (BEFORE[2], bad(BEFORE[2])),
@@ -422,12 +438,13 @@ def test_the_count_goes_back_from_tonights_file_and_reads_no_more_than_it_needs(
         (tmp_path / weather_key(run)).write_bytes(body)
 
     folder = Folder(tmp_path)
-    assert failed_in_a_row(folder, RUN) == 0  # no file at all
+    assert failed_in_a_row(folder, RUN) is None  # no file at all: not known, which is not "none failed"
     put(RUN - 9 * DAY, b"not a weather file")  # behind a good one: never opened
     put(RUN - 8 * DAY, good(RUN - 8 * DAY))
     put(RUN - 5 * DAY, bad(RUN - 5 * DAY))  # the files are counted, not the days: the model missed some nights
     put(RUN - DAY, bad(RUN - DAY))
-    assert failed_in_a_row(folder, RUN) == 0  # tonight's is not there, as on a dry run
+    assert failed_in_a_row(folder, RUN) is None  # tonight's is not there, as on a dry run before the night
+    assert alarm(folder, RUN, None) is None
     put(RUN + DAY, b"not a weather file")  # a later night's: not looked at
     put(RUN, bad(RUN))
     assert failed_in_a_row(folder, RUN) == 3

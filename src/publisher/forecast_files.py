@@ -20,7 +20,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 from nightly.bucket import Bucket, ConditionFailed
-from publisher.open_meteo import Fetched
+from publisher.open_meteo import FAULTS, Fetched
 from timeline import counting, inputs, weather
 from timeline.chances import STAMP, InputError
 from timeline.inputs import Folder
@@ -91,7 +91,7 @@ def _fetched(run: datetime, places: list[tuple[str, tuple[float, float]]], fetch
     the log, in JSON's escapes, since the words can be the service's; the file does not keep it."""
     try:
         found = fetch(run, places)
-    except OSError as err:  # the network's fault, not ours: a night without weather goes on
+    except FAULTS as err:  # the network's or the service's, not ours: a night without weather goes on
         found = Fetched({}, None, {code: f"{type(err).__name__}: {err}" for code, _ in places})
     if found.missing:
         log.warning("weather run %s: no reply for %s", run.strftime(STAMP), json.dumps(found.missing))
@@ -120,16 +120,17 @@ def fetch_inputs(state: Bucket, dest: Path, recipe: Recipe) -> list[Item]:
 
 # --- nights without weather ----------------------------------------------------------------------------------------
 
-def failed_in_a_row(folder: Folder, run: datetime) -> int:
-    """How many of the newest weather files, back from that of `run`, are of failed nights (inputs.Weather.failed); 0
-    when that one is not there. It reads back to the first good one and no further."""
+def failed_in_a_row(folder: Folder, run: datetime) -> int | None:
+    """How many of the newest weather files, back from that of `run`, are of failed nights (inputs.Weather.failed). It
+    reads back to the first good one and no further. None when the file of `run` is not there, as on a dry run before
+    the night: nothing is known of it yet, and a 0 would read as a night with weather."""
     runs = _back_from(folder, run)
-    return sum(1 for _ in takewhile(lambda stored: folder.weather(stored).failed, runs)) if run in runs else 0
+    return sum(1 for _ in takewhile(lambda stored: folder.weather(stored).failed, runs)) if run in runs else None
 
 
-def alarm(folder: Folder, run: datetime, failed: int) -> WeatherFailed | None:
+def alarm(folder: Folder, run: datetime, failed: int | None) -> WeatherFailed | None:
     """The error a night of `run` ends with when its weather is the BAD_NIGHTS-th `failed` in a row, or a later one."""
-    if failed < BAD_NIGHTS:
+    if failed is None or failed < BAD_NIGHTS:
         return None
     newest = ", ".join(stored.strftime(STAMP) for stored in _back_from(folder, run)[:BAD_NIGHTS])
     return WeatherFailed(f"no weather for {failed} nights in a row, the newest runs {newest}: of each, Ben Gurion's "

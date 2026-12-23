@@ -27,6 +27,8 @@ MAX_BYTES = 1024 * 1024  # a reply is a few KB; one past this is not a forecast
 PIECE_BYTES = 64 * 1024
 SHOWN = 200  # the characters of the service's own words, or of an error's, that a reason holds
 
+FAULTS = (OSError, http.client.HTTPException)  # what a call raises when the network or the service fails it
+
 NOT_ASKED = "not asked: the service had refused a call"
 LATE = f"no reply within the {TOTAL_S} s of the whole fetch"
 
@@ -81,8 +83,8 @@ _OPENER.add_handler(urllib.request.HTTPHandler())
 
 
 def get(url: str, timeout: float) -> Reply:
-    """One call to the service, whatever status it answers with. An OSError or an HTTPException when no whole reply of
-    at most MAX_BYTES arrives in time; a ValueError, and no call, for any other host."""
+    """One call to the service, whatever status it answers with. One of FAULTS when no whole reply of at most MAX_BYTES
+    arrives in time; a ValueError, and no call, for any other host."""
     if not url.startswith(f"https://{HOST}/"):
         raise ValueError(f"{url} is not an address of {HOST}")
     return _read(url, timeout)
@@ -103,7 +105,7 @@ def _read(url: str, timeout: float) -> Reply:
             ends = min(ends, time.monotonic() + REFUSED_S)
         try:
             return reply._replace(body=_body(response, ends))
-        except (OSError, http.client.HTTPException):
+        except FAULTS:
             if refused:
                 return reply
             raise
@@ -140,7 +142,7 @@ def fetch(run: datetime, places: Sequence[tuple[str, tuple[float, float]]], get:
             return None, LATE
         try:
             reply = get(url(position, run), min(CALL_S, seconds))
-        except (OSError, http.client.HTTPException) as err:
+        except FAULTS as err:
             return None, f"{type(err).__name__}: {str(err)[:SHOWN]}"
         why = refusal(reply)
         if why is not None:
