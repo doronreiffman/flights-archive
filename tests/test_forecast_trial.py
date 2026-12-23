@@ -3,8 +3,9 @@ are scored and from which stored chance file, when a half's test closes, the wea
 the bar, the luck, the verdict's file and the accuracy table.
 
 Made-up flights, chance files and chances: no real model and no real score. Expected values are by hand, on figures a
-computer holds exactly (halves, quarters, eighths), so that each edge is met to the last bit. These are the delay
-half's cases and what both halves share. The made-up start is START, 1 February 2027 at 00:00 in Israel; the model's
+computer holds exactly (halves, quarters, eighths), so that each edge is met to the last bit. The rules both halves
+share are held on the delay half's cases; the cancellation half has its own for which flights are scored, what counts
+as cancelled and the way to a verdict. The made-up start is START, 1 February 2027 at 00:00 in Israel; the model's
 newest list is from LAST, 20 February 01:30, so a flight is closed when scheduled by 18 February 01:30. All times are
 naive UTC."""
 import json
@@ -270,6 +271,50 @@ def test_each_half_is_scored_on_its_own_flights_and_chances():
             use()
 
 
+def cancelled(fid: str, sched: datetime, *hours: float, **kw) -> Case:
+    """A flight the list showed as cancelled from the first of `hours` after its time (before it, a number below 0),
+    back ON TIME from the second, cancelled again from the third."""
+    words = ("CANCELED", "ON TIME")
+    return flight(fid, sched, *((sched + h * HOUR, {"status": words[n % 2]}) for n, h in enumerate(hours)),
+                  outcome="canceled" if len(hours) % 2 else "departed", **kw)
+
+
+def test_which_flights_are_scored_for_cancellations():
+    """A cancellation counts however late the list showed it (C7), and by the number's last word (C3). A flight that
+    flew counts 0, an hour late too."""
+    cases = [
+        cancelled("a-day-before", NOON, -23.5),
+        cancelled("after-its-time", NOON + HOUR, 1.5, flight_no="2"),
+        cancelled("put-back-and-again", NOON + 2 * HOUR, -20, -10, -1, flight_no="3"),
+        cancelled("put-back-and-flew", NOON + 3 * HOUR, -20, -10, flight_no="4"),
+        flight("flew-late", NOON + 4 * HOUR, late=75.0, flight_no="5"),
+        cancelled("closed-to-the-second", CLOSED, -2, flight_no="6"),
+        # and these are out: listed as cancelled at its 24-hour point, though put back later; no known result; open
+        cancelled("cancelled-at-the-point", NOON + 5 * HOUR, -25, -23, -2, flight_no="7"),
+        flight("vanished", NOON + 6 * HOUR, outcome="vanished", flight_no="8"),
+        cancelled("open", CLOSED + MINUTE, -2, flight_no="9")]
+    files = Files({START + 4 * HOUR: chance_file(START + 4 * HOUR, cancellations={
+        row["flight_id"]: GIVEN for row, _ in cases})})
+    found = read_from(files, *cases, half="cancellations")
+    assert [(s.key[3], s.y) for s in found] == [
+        ("a-day-before", 1), ("after-its-time", 1), ("put-back-and-again", 1), ("put-back-and-flew", 0),
+        ("flew-late", 0), ("closed-to-the-second", 1)]
+    assert set(chances_of(found)) == {GIVEN}
+
+
+def test_a_flight_of_two_numbers_is_cancelled_when_none_of_them_flew():
+    """LO 155 and LY 9255 are one flight, read by LO 155's chances. At its 24-hour point LO 155 was listed as cancelled
+    and LY 9255 was not, so the flight is in the row."""
+    lo = cancelled("b-lo", NOON, -30, airline="LO", flight_no="155")
+    files = Files({NIGHT: chance_file(NIGHT, cancellations={"a-ly": OTHER, "b-lo": GIVEN})})
+    for partner, y in ((cancelled("a-ly", NOON, -5, flight_no="9255"), 1),
+                       (flight("a-ly", outcome="vanished", flight_no="9255"), 1),
+                       (flight("a-ly", flight_no="9255"), 0)):
+        assert read_from(files, partner, lo, half="cancellations") == [
+            Scored(("D", "ATH", NOON, "a-ly"), "LO", date(2027, 2, 10), NOON, y, *GIVEN)]
+    assert read_from(files, lo, half="cancellations") == []  # alone, it was cancelled by then
+
+
 def test_a_flight_is_read_by_its_lead_number():
     """LO 155 and LY 9255 are one flight, under LO (C8: the smaller number), whatever the order of their flight_ids.
     The delay is any of its numbers': here its partner's, LY 9255's, while the chances are LO 155's."""
@@ -405,6 +450,45 @@ def test_a_small_trial_from_the_model_to_the_verdict(monkeypatch):
     v = take("delays", found, close, START, LAST)
     assert (v.flights, v.happened, v.close, v.start, v.board_time) == (2, 2, NOON + DAY, START, LAST)
     assert table(found, v.weather_kept).flights == 3  # the table goes on past the close
+
+
+def test_the_three_parts_on_cancelled_flights(monkeypatch):
+    """From the list to the verdict, with a bar of eight cancelled flights and no days. El Al's eight flights of the
+    10th were cancelled and LOT's eight of the 11th flew, but for one of each: El Al's first flew and LOT's last was
+    cancelled, an hour after its time."""
+    monkeypatch.setitem(trial.NEED, "cancellations", (0, 8))
+    ly = [cancelled(f"ly{n}", NOON + n * MINUTE, -3, flight_no=str(n)) for n in range(1, 8)]
+    lo = [flight(f"lo{n}", NOON + DAY + n * MINUTE, airline="LO", flight_no=str(n), late=90.0) for n in range(7)]
+    cases = [flight("ly0", flight_no="0"), *ly, *lo,
+             cancelled("lo7", NOON + DAY + 7 * MINUTE, 1, airline="LO", flight_no="7"),
+             flight("after", NOON + 2 * DAY, flight_no="8"),  # past the close
+             flight("ahead", LAST - 10 * HOUR, flight_no="9", outcome="open", last_seen_at=LAST)]
+    # with its weather number the model gives El Al's 0.75 and LOT's 0.25, without it 0.5 each; the blend 0.5 and 0.375
+    given = {fid: Three(0.5, 0.75, 0.5) if fid.startswith("ly") else Three(0.375, 0.25, 0.5)
+             for fid in (row["flight_id"] for row, _ in cases)}
+    model = archive(*cases)
+    # its delay chances say another thing, and are not read
+    found = scored("cancellations", *model, Files({NIGHT: chance_file(
+        NIGHT, dict.fromkeys(given, Three(0.125, 0.125, 0.125)), given)}), START)
+    still_open = waiting(*model, START)
+    close = closes_at("cancellations", found, still_open, START)
+    assert (len(found), sum(s.y for s in found), still_open) == (17, 8, [LAST - 10 * HOUR])
+    assert close == NOON + DAY + 7 * MINUTE  # the eighth cancelled flight's time, not when the list showed it
+    assert closes_at("cancellations", found, [*still_open, close], START) is None
+    v = take("cancellations", found, close, START, LAST)
+    assert (v.half, v.flights, v.happened) == ("cancellations", 16, 8)
+    # seven of each eight are 0.0625 off and one is 0.5625; without the weather number, 0.25 each
+    assert v.weather == (0.125, 0.25) and v.weather_kept
+    # part 1: El Al 7 of 8 where 6 were expected, LOT 1 of 8 where 2 were: the gaps are 1 and -1, and add up to 0
+    assert (v.gaps, v.total) == ((0.0, 8 - 8 * 0.5 - 8 * 0.375), "fits")
+    # part 2: the blend is 0.25 off for El Al's eight; for LOT's, 0.140625 for seven and 0.390625 for one
+    assert v.errors == (0.125, 0.2109375) and v.error_lower and v.ahead == "model"
+    # part 3: two places, shared by El Al's eight, seven of them cancelled, for the model and the blend alike
+    assert (v.tenth_size, v.tenth, v.tenth_holds) == (2, (Fraction(7, 4), Fraction(7, 4)), True)
+    assert v.passed and read_verdict(body(v)) == v
+    # the table: the blend's sixteen and the model's, and the one flight past the close
+    rows = table(found, v.weather_kept).rows
+    assert rows[5] == (9, 1, 9, 1) and rows[6] == (8, 7, 8, 7) and table(found, True).flights == 17
 
 
 # --- the verdict: the three parts, the weather and the luck ----------------------------------------
