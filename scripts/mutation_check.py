@@ -221,6 +221,13 @@ DEPLOY_RECORD = ("scripts/deploy_record.sh", ["tests/test_deploy_record.py"])
 # frozen files' and the model code's fingerprints checked first, and neither the text nor the frozen code's lines
 # printed.
 RECORD_CHECK = ("scripts/record_check.py", ["tests/test_record_check.py"])
+# The forecast model (docs/forecast-model.md). The recipe's values and switches; and the free rules it uses, each broken
+# where it lives and caught by the one file the recipe's tag holds, whatever else catches it.
+RECIPE = ("src/timeline/recipe.py", ["tests/test_forecast_recipe.py"])
+FREE_RULES = ["tests/test_forecast_free_rules.py"]
+FREE_DISPLAY = ("src/timeline/display.py", FREE_RULES)
+FREE_FLIGHTS = ("src/timeline/flights.py", FREE_RULES)
+FREE_VIEWS = ("src/timeline/views.py", FREE_RULES)
 
 # name -> (file, text as it stands, the broken replacement) ; model entries use MODEL below
 MODEL_MUTATIONS = {
@@ -1523,6 +1530,12 @@ COLLECTOR_MUTATIONS = {
     "record check: the Mac's zone path left out": (RECORD_CHECK, '        f"zone path: mac {json.dumps(list(zoneinfo.TZPATH))}, read before the tzdata package; the dry run\'s note holds "\n        "none (its summary\'s tzpath does)",\n', ""),
     "record check: a stored result printed as none": (RECORD_CHECK, '        "stored result: none" if found is None else\n', '        "stored result: none" if True else\n'),
     "record check: another Python a difference": (RECORD_CHECK, '    if doc["exit_code"] != ran.exit_code:\n', '    if doc["code"]["python"] != platform.python_version():\n        lines.append("python differs")\n    if doc["exit_code"] != ran.exit_code:\n'),
+    "forecast: on with one pair": (RECIPE, "return all(half in self.weights for half in HALVES)", "return any(half in self.weights for half in HALVES)"),
+    "forecast: a start without weights accepted": (RECIPE, "        if self.start is not None and not self.on:\n", "        if False:\n"),
+    "forecast: label order changed": (FREE_DISPLAY, '    if "open" in outcomes:\n        return UPCOMING if f.key[2] > last_fetch else NO_NEWS_YET  # key[2]: the slot\'s scheduled time\n    if "canceled" in outcomes:\n        return CANCELLED\n', '    if "canceled" in outcomes:\n        return CANCELLED\n    if "open" in outcomes:\n        return UPCOMING if f.key[2] > last_fetch else NO_NEWS_YET\n'),
+    "forecast: an hour is 61 minutes": (FREE_DISPLAY, "DELAY_MINUTES = 60", "DELAY_MINUTES = 61"),
+    "forecast: a cancelled day marked delayed": (FREE_FLIGHTS, "and label not in (words.CANCELLED, words.UNKNOWN),", "and label != words.UNKNOWN,"),
+    "forecast: the page's airline from the newest day": (FREE_VIEWS, "(ahead[0] if ahead else by_time[-1]).flight_id", "by_time[-1].flight_id"),
 }
 
 MUTATIONS = {name: (MODEL, old, new) for name, (old, new) in MODEL_MUTATIONS.items()} | COLLECTOR_MUTATIONS
