@@ -235,6 +235,8 @@ FREE_VIEWS = ("src/timeline/views.py", FREE_RULES)
 FREE_WORDS = ("src/timeline/words.py", FREE_RULES)
 WEATHER = ("src/timeline/weather.py", ["tests/test_forecast_weather.py"])
 POOLED = ("src/timeline/pooled.py", ["tests/test_forecast_pooled.py"])
+INPUTS = ("src/timeline/inputs.py", ["tests/test_forecast_files.py"])
+CHANCES = ("src/timeline/chances.py", ["tests/test_forecast_files.py"])
 
 # name -> (file, text as it stands, the broken replacement) ; model entries use MODEL below
 MODEL_MUTATIONS = {
@@ -1591,6 +1593,31 @@ COLLECTOR_MUTATIONS = {
     "forecast: capped inside the weather's expected": (POOLED, "level * math.fsum(x for _, x in side)", "math.fsum(min(CAP, level * x) for _, x in side)"),
     "forecast: unknown takes the no number": (POOLED, '"unknown": 1.0}', '"unknown": f.no}'),
     "forecast: no cap": (POOLED, "return min(CAP, raw_ * f.level * number)", "return raw_ * f.level * number"),
+    "forecast: Ben Gurion's reply not needed": (INPUTS, 'return HOME not in self.arrived or 2 *', 'return 2 *'),
+    "forecast: half missing is failed": (INPUTS, '2 * len(missing) > len(others)', '2 * len(missing) >= len(others)'),
+    "forecast: a reply of nulls counted as arrived": (INPUTS, 'if any(None not in reading for reading in self.hours.get(code, {}).values()))', 'if code in self.hours)'),
+    "forecast: rehearsal files read": (INPUTS, '        if recipe.start is None:\n            return False\n', '        if recipe.start is None:\n            return prefix == CHANCES\n'),
+    "forecast: files from before the start read": (INPUTS, 'named >= recipe.start', 'True'),
+    "forecast: a stray key ignored": (INPUTS, '    raise InputError(f"{key} is not the name of a weather file, a chance file or a verdict")\n', '    return "", ""\n'),
+    "forecast: another format read": (INPUTS, '    if doc.get("format") != FORMAT:\n', '    if False:\n'),
+    "forecast: a past night asks for later flights": (INPUTS, 'o["observed_at"] <= at and (had is None', '(had is None'),
+    "forecast: a cancelled day given a chance": (CHANCES, '        if not a.upcoming:\n', '        if False:\n'),
+    "forecast: a delayed day given a delay chance": (CHANCES, 'delay=NO_CHANCE if a.delayed else three(DELAYS, pooled.ROW)', 'delay=three(DELAYS, pooled.ROW)'),
+    "forecast: a chance for a stretch already over": (CHANCES, 'for after, _, h in blend.STRETCHES if left > after}', 'for after, _, h in blend.STRETCHES}'),
+    "forecast: one delay chance for every day": (CHANCES, 'three(DELAYS, pooled.ROW), flag=flag)', '_three(\n                       DELAYS, pooled.ROW, weather.flag(days[0].key[2], days[0].airport, days[0].sched_utc, tonight,\n                                                        recipe.limits).value,\n                       blended, pooled_, figures, a.key, a.airline, recipe), flag=flag)'),
+    "forecast: plain with weather": (CHANCES, 'flag, weather=False)', 'flag, weather=True)'),
+    "forecast: tonight's chances read another run": (CHANCES, 'hours(weather.tonights_run(last))', 'hours(weather.run_of(weather.night_of(last)))'),
+    "forecast: the page's next flight with weather": (CHANCES, 'blend.row_for(None), "unknown"', 'blend.row_for(None), "no"'),
+    "forecast: the page's next flight on the 3-hour row": (CHANCES, 'blend.row_for(None), "unknown"', 'blend.row_for(0), "unknown"'),
+    "forecast: an open flight in the level": (CHANCES, 'counting.cells(flights_, passed)', 'counting.cells([counting.Flight(**vars(f) | {"closed": True}) for f in flights_], passed)'),
+    "forecast: a past flight reads tonight's run": (CHANCES, 'weather.run_of(weather.night_of(c.t))', 'weather.tonights_run(counting.last_sighting(snaps))'),
+    "forecast: a past flight's weather at its last time": (CHANCES, 'c.t + A_DAY_AHEAD', 'f.key[2]'),
+    "forecast: a past flight by another of its numbers": (CHANCES, 'blend.lead(c.flight, by_id)', 'by_id[c.flight.numbers[0]]'),
+    "forecast: a cancelled flight among the past delays": (CHANCES, '            if f.result == "operated":\n', '            if True:\n'),
+    "forecast: a weather file read once a flight": (CHANCES, '        readings = hours(run)\n        for c in by_run[run]:\n', '        for c in by_run[run]:\n            readings = hours(run)\n'),
+    "forecast: stored figures rounded": (CHANCES, 'return None if three == NO_CHANCE else three', 'return None if three == NO_CHANCE else Three(*(x and round(x, 12) for x in three))'),
+    "forecast: a chance file in another format read": (CHANCES, 'if doc.get("format") != FORMAT or not', 'if not'),
+    "forecast: another version's chance file read": (CHANCES, '    if version not in OWN:\n', '    if False:\n'),
 }
 
 MUTATIONS = {name: (MODEL, old, new) for name, (old, new) in MODEL_MUTATIONS.items()} | COLLECTOR_MUTATIONS
