@@ -8,7 +8,8 @@ file and "The dated note"; section 8, "The email"; "My calls", 9 and 10).
   is a StateError, before anything is uploaded.
 - `published/<UTC time>.json`, the dated note of each publish: written once with `put_new` (If-None-Match), never
   overwritten, never deleted. Its times are in the form timeline.record's --first-upload takes.
-- `dry-run/<UTC time>.json`: a dry run's every file with its size, SHA-256 and content type, for the proof script.
+- `dry-run/<UTC time>.json`: a dry run's every file with its size, SHA-256 and content type, for the proof script; and,
+  with the forecast's recipe on, each stored weather or chance file it was built from.
 - The email, sent only when the waiting list gains a code; a code is recorded as emailed only after its email was
   accepted, and one that leaves the list and comes back emails again.
 
@@ -36,6 +37,7 @@ STATE_FIELDS = ("format", "model_build_id", "site_code_sha256", "board_time", "f
 NOTE_FIELDS = ("format", "published_at", "upload_began_at", "model_build_id", "board_time", "model_fingerprint",
                "site_code_sha256", "commit", "files", "bytes", "file_list_sha256")
 FILE_FIELDS = ("key", "size", "sha256", "content_type")  # each file of a dry run, as publisher.site.SiteFile holds it
+INPUT_FIELDS = FILE_FIELDS[:3]  # each stored file it was built from, as publisher.forecast_files.Item holds it
 
 
 class StateError(Exception):
@@ -169,13 +171,19 @@ def dry_run_key(ran_at: datetime) -> str:
 
 
 def dry_run_body(ran_at: datetime, model_build_id: str, model_fingerprint: str, site_code_sha256: str, commit: str,
-                 board_time: datetime, files: Iterable[tuple[str, int, str, str]], file_list_sha256: str) -> bytes:
+                 board_time: datetime, files: Iterable[tuple[str, int, str, str]], file_list_sha256: str,
+                 inputs: Iterable[tuple[str, int, str]] | None = None) -> bytes:
     """What a dry run built, for the proof script to compare with its own build: the build's fields, and every file
-    as {"key", "size", "sha256", "content_type"}, in the order given."""
-    return _dumps({"format": FORMAT, "ran_at": utc_z(ran_at), "model_build_id": model_build_id,
-                   "model_fingerprint": model_fingerprint, "site_code_sha256": site_code_sha256, "commit": commit,
-                   "board_time": utc_z(board_time), "file_list_sha256": file_list_sha256,
-                   "files": [dict(zip(FILE_FIELDS, file)) for file in files]})
+    as {"key", "size", "sha256", "content_type"}, in the order given. `inputs`, the stored files it was built from
+    (publisher.forecast_files.Item), go in as {"key", "size", "sha256"}, an empty list too; None, for a build that reads
+    none, leaves the field out."""
+    doc = {"format": FORMAT, "ran_at": utc_z(ran_at), "model_build_id": model_build_id,
+           "model_fingerprint": model_fingerprint, "site_code_sha256": site_code_sha256, "commit": commit,
+           "board_time": utc_z(board_time), "file_list_sha256": file_list_sha256,
+           "files": [dict(zip(FILE_FIELDS, file)) for file in files]}
+    if inputs is not None:
+        doc["inputs"] = [dict(zip(INPUT_FIELDS, item)) for item in inputs]
+    return _dumps(doc)
 
 
 # --- the email -----------------------------------------------------------------------------------------------------

@@ -11,6 +11,15 @@ every file, list the site bucket and check the guards; upload (new files, replac
 deletions); list the bucket again and match it to the build; write the dated note of this publish, once; send the
 email, whose failure alone leaves the night good; write the state, last; log one summary line and send it as the
 success ping.
+
+With the forecast's recipe on (docs/forecast-model.md, "Where it runs") a night does three things more. Before the
+build it fetches the night's weather run and stores it, once, unless it is stored already, and downloads the stored
+weather and chance files, which the build reads. After the checks and before the first page goes up it stores every
+chance the pages show, once: a chance is stored before it is shown, so a file that cannot be stored stops the night.
+And a night whose weather is the third failed one in a row, or a later one, raises WeatherFailed at its end, once the
+site is published, the state written and the summary logged. Weather that does not arrive stops nothing before that.
+With the recipe off none of this happens and no call is made for it.
+
 Anything that raises after the start ping is logged, sent to /fail with its reason, and raised. An error before the
 upload leaves the public site exactly as it was.
 
@@ -18,7 +27,8 @@ Manual events:
   {"drill": true}    fail on purpose before reading anything, to prove the alert, and send one test email
   {"dry_run": true}  read, build and check as a night does, even when nothing is new, then write the build's file
                      list to dry-run/<UTC time>.json in the state bucket instead of uploading (for
-                     scripts/publish_check.py)
+                     scripts/publish_check.py); it fetches no weather, reads the run's file if there is one, stores
+                     no chance, and its list names the stored files it read
 """
 from __future__ import annotations
 
@@ -45,11 +55,12 @@ from model.stage import fingerprint
 from nightly.bucket import Bucket
 from nightly.handler import ExtensionError, Runtime, installed_extensions, ping
 from nightly.measure import Sampler, peak_memory_mb
-from publisher import notes, source, upload
+from publisher import forecast_files, notes, open_meteo, source, upload
 from publisher.bucket import SiteBucket
 from publisher.site import SITE_CODE_SHA256, SiteFile, list_sha256, site_files
-from timeline import check
+from timeline import airports, check, inputs, weather
 from timeline.build import Built
+from timeline.recipe import LIVE, Recipe
 from timeline.sentences import Reading
 
 log = logging.getLogger()
@@ -142,6 +153,19 @@ def _current_folder(work: Path) -> str:
         return str(work.parent)
 
 
+@contextmanager
+def _inside(work: Path) -> Iterator[None]:
+    """The block run with the work folder as the current folder, and the process back in its own after. The frozen
+    loader opens DuckDB with its defaults, and the code's folder is read-only on Lambda (docs/nightly-site.md,
+    section 10)."""
+    here = _current_folder(work)
+    os.chdir(work)
+    try:
+        yield
+    finally:
+        os.chdir(here)
+
+
 def _check_age(board_time: datetime, now: datetime) -> None:
     """TooOld when the board is more than MAX_AGE older than `now`; both timezone-aware UTC."""
     age = now - board_time
@@ -196,6 +220,17 @@ def _sentences(readings: Sequence[Reading]) -> dict | None:
             for r in readings}
 
 
+def _forecast(recipe: Recipe, told: dict | None = None, failed: int | None = None,
+              chances: str | None = None) -> dict | None:
+    """The summary's word on the forecast; None with its recipe off. The weather step's part, how many nights in a row
+    the weather has failed, and the chance file's key: None for what the night did not do. No count or score of either
+    half goes in: the summary leaves AWS."""
+    if not recipe.on:
+        return None
+    return {"weather": told, "weather_failed_in_a_row": failed, "chances": chances, "delays": "not decided",
+            "cancellations": "not decided", "verdict_email": "none"}
+
+
 def _tzdata() -> str | None:
     """The tzdata package's version; None when it is not installed, and the zone data comes from TZPATH alone."""
     try:
@@ -206,7 +241,8 @@ def _tzdata() -> str | None:
 
 def _summary(action: str, build_id: str, board_time: datetime, now: datetime, names_waiting: list[str], *,
              built: Built | None = None, the_plan: upload.Plan | None = None,
-             files: list[SiteFile] | None = None, email: str = "none", note: str = "", dry_run: str = "") -> dict:
+             files: list[SiteFile] | None = None, email: str = "none", note: str = "", dry_run: str = "",
+             forecast: dict | None = None) -> dict:
     """The summary's first half: what the night published, or would have; None for what it did not measure."""
     facts = None if built is None else built.facts
     return {
@@ -219,7 +255,7 @@ def _summary(action: str, build_id: str, board_time: datetime, now: datetime, na
         "names_waiting": list(names_waiting),
         "names_fallback": None if facts is None else list(facts.names_fallback),
         "sentences": None if facts is None else _sentences(facts.readings),
-        "email": email, "note": note, "dry_run": dry_run,
+        "email": email, "note": note, "dry_run": dry_run, "forecast": forecast,
     }
 
 
@@ -241,18 +277,22 @@ def _measured(seconds: dict[str, float], started: float, runtime: Runtime, work:
 
 def run(cfg: Config, models: Bucket, site: SiteBucket, state: Bucket, runtime: Runtime,
         clock: Callable[[], datetime], pinger: Callable[[str, str], None], mailer: Callable[[str, str], None],
-        mode: str = "publish", build: Callable[[Path, Path], Built] = timeline.build.build,
-        extensions: Callable[[], list[str]] = installed_extensions) -> dict:
-    """One night; returns its summary. `clock` gives tonight's time, and on a publishing night the upload's start and
-    the moment the listing after it matched (timezone-aware UTC, or ValueError); every duration is read off the
-    monotonic clock."""
+        mode: str = "publish", build: Callable[[Path, Path, Path | None], Built] = timeline.build.build,
+        extensions: Callable[[], list[str]] = installed_extensions, fetch: forecast_files.Fetch = open_meteo.fetch,
+        recipe: Recipe = LIVE) -> dict:
+    """One night; returns its summary. `clock` gives tonight's time, and on a publishing night the chance file's when
+    `recipe` is on, the upload's start and the moment the listing after it matched (timezone-aware UTC, or ValueError);
+    every duration is read off the monotonic clock. `build` must build by the same `recipe`."""
     started = time.monotonic()
     url = cfg.healthcheck_url
     pinger(f"{url}/start" if url else "", "")
     try:
-        summary = _night(cfg, models, site, state, runtime, clock, mailer, mode, build, extensions, started)
+        summary, alarm = _night(cfg, models, site, state, runtime, clock, mailer, mode, build, extensions, fetch,
+                                recipe, started)
         line = json.dumps(summary)
         log.info(line)
+        if alarm is not None:  # after the line above, so that the log has the night's figures all the same
+            raise alarm
         pinger(url, line)
         shutil.rmtree(cfg.work_dir, ignore_errors=True)
     except Exception as err:
@@ -264,7 +304,11 @@ def run(cfg: Config, models: Bucket, site: SiteBucket, state: Bucket, runtime: R
 
 def _night(cfg: Config, models: Bucket, site: SiteBucket, state: Bucket, runtime: Runtime,
            clock: Callable[[], datetime], mailer: Callable[[str, str], None], mode: str,
-           build: Callable[[Path, Path], Built], extensions: Callable[[], list[str]], started: float) -> dict:
+           build: Callable[[Path, Path, Path | None], Built], extensions: Callable[[], list[str]],
+           fetch: forecast_files.Fetch, recipe: Recipe,
+           started: float) -> tuple[dict, forecast_files.WeatherFailed | None]:
+    """The night's summary, and the error it ends with all the same when its weather is the third failed one in a row,
+    or a later one."""
     if mode == "drill":
         try:
             mailer(*notes.drill_email(clock()))
@@ -297,27 +341,32 @@ def _night(cfg: Config, models: Bucket, site: SiteBucket, state: Bucket, runtime
     if nothing_new:  # the published board's age is checked all the same
         board_time = notes.parse_z(previous["board_time"])
         _check_age(board_time, now)
-        return _summary("unchanged", build_id, board_time, now, previous["names_waiting"]) | _measured(
-            seconds, started, runtime, work, None, own, cfg.commit)
+        return _summary("unchanged", build_id, board_time, now, previous["names_waiting"],
+                        forecast=_forecast(recipe)) | _measured(
+            seconds, started, runtime, work, None, own, cfg.commit), None
 
     with _timed(seconds, "read"):
         source.fetch_tables(models, manifest, work / "model")
 
+    told = failed = alarm = inputs_dir = items = None
+    if recipe.on:
+        with _timed(seconds, "weather"), _inside(work):
+            told = forecast_files.weather_step(state, work / "model", airports.POSITIONS, fetch, mode == "publish")
+        inputs_dir = work / "inputs"
+        with _timed(seconds, "inputs"):
+            items = forecast_files.fetch_inputs(state, inputs_dir, recipe)
+
     out = work / "site"
-    # The frozen loader opens DuckDB with its defaults, and the code's folder is read-only on Lambda: the build runs
-    # with the work folder as the current folder, and the process goes back to its own after (docs/nightly-site.md,
-    # section 10).
     with _timed(seconds, "build"):
-        with Sampler(lambda: shutil.disk_usage(work).used) as disk:
-            here = _current_folder(work)
-            os.chdir(work)
-            try:
-                built = build(work / "model", out)
-            finally:
-                os.chdir(here)
+        with Sampler(lambda: shutil.disk_usage(work).used) as disk, _inside(work):
+            built = build(work / "model", out, inputs_dir)
     _no_extensions(extensions, "after the build")
     board_time = built.facts.board_time.replace(tzinfo=timezone.utc)  # the model's naive UTC, marked, not converted
     _check_age(board_time, now)
+    if recipe.on:  # counted here, not at the end: a file that cannot be read stops the night with the site untouched
+        folder, tonight = inputs.Folder(inputs_dir), weather.tonights_run(built.facts.board_time)
+        failed = forecast_files.failed_in_a_row(folder, tonight)
+        alarm = forecast_files.alarm(folder, tonight, failed)
     # Step 12's email is written here, from the inputs its send uses, before the site is listed or written: a fault in
     # its words fails the night with the site untouched. A dry run writes it too, as it does everything up to the
     # upload, and fails on the fault the real night would; it then sends nothing and stores nothing.
@@ -335,10 +384,16 @@ def _night(cfg: Config, models: Bucket, site: SiteBucket, state: Bucket, runtime
     if mode == "dry_run":
         dry_run = notes.dry_run_key(now)
         state.put_new(dry_run, notes.dry_run_body(now, build_id, own, SITE_CODE_SHA256, cfg.commit, board_time,
-                                                  files, digest))
+                                                  files, digest, items))
         return _summary("dry_run", build_id, board_time, now, waiting, built=built, the_plan=the_plan, files=files,
-                        dry_run=dry_run) | _measured(seconds, started, runtime, work, disk.peak, own, cfg.commit)
+                        dry_run=dry_run, forecast=_forecast(recipe, told, failed)) | _measured(
+            seconds, started, runtime, work, disk.peak, own, cfg.commit), None
 
+    chances = None
+    if recipe.on:  # before the first page: a chance is stored before it is shown, and scored from the file alone
+        written = clock().replace(tzinfo=None, microsecond=0)  # one reading, for the file's name and what it says
+        chances = inputs.chances_key(written)
+        state.put_new(chances, built.forecast.body(written, build_id, cfg.commit))
     with _timed(seconds, "upload"):
         began = clock()
         upload.upload(site, out, the_plan)
@@ -352,7 +407,8 @@ def _night(cfg: Config, models: Bucket, site: SiteBucket, state: Bucket, runtime
                                               names_emailed=notes.emailed_after(waiting, emailed, sent)),
                       previous_etag)
     return _summary("published", build_id, board_time, now, waiting, built=built, the_plan=the_plan, files=files,
-                    email=email, note=note) | _measured(seconds, started, runtime, work, disk.peak, own, cfg.commit)
+                    email=email, note=note, forecast=_forecast(recipe, told, failed, chances)) | _measured(
+        seconds, started, runtime, work, disk.peak, own, cfg.commit), alarm
 
 
 def handler(event, context):  # pragma: no cover - thin AWS wiring, covered by run() and parse_event()
@@ -363,9 +419,10 @@ def handler(event, context):  # pragma: no cover - thin AWS wiring, covered by r
     from publisher.bucket import S3SiteBucket
 
     cfg = Config.from_env(dict(os.environ))
-    # One S3 client, made here before any thread pool and shared by the upload's threads: boto3's clients are
-    # generally thread-safe, but boto3.client() is not to be called inside a concurrent context (boto3's guide,
-    # "Low-level clients", "Multithreading or multiprocessing with clients").
+    # One S3 client, made here before any thread pool and shared by the threads of the downloads and of the upload, as
+    # many of the one (forecast_files.WORKERS) as of the other: boto3's clients are generally thread-safe, but
+    # boto3.client() is not to be called inside a concurrent context (boto3's guide, "Low-level clients",
+    # "Multithreading or multiprocessing with clients").
     client = boto3.client("s3", config=botocore.config.Config(max_pool_connections=upload.UPLOAD_WORKERS))
     sns = boto3.client("sns")
 

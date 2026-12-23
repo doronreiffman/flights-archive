@@ -14,6 +14,7 @@ import pytest
 
 from nightly.bucket import ConditionFailed, MemoryBucket
 from publisher import notes
+from publisher.forecast_files import Item
 from publisher.site import SiteFile
 from test_timeline_words import israeli_machine  # noqa: F401  (a fixture: run as on the owner's Mac)
 
@@ -211,6 +212,22 @@ def test_the_dry_run_file_lists_every_file():
         ],
     }
     assert notes.dry_run_key(PUBLISHED) == "dry-run/20261211T020312Z.json" and notes.DRY_RUNS == "dry-run/"
+
+
+def test_the_dry_run_file_names_the_inputs_it_read():
+    """The proof script builds from the files named here (docs/forecast-model.md, "Where it runs"). No field at all
+    means a site built without any, as every dry run was before the forecast model; an empty list, that none was
+    stored yet."""
+    def doc(**given) -> dict:
+        return json.loads(notes.dry_run_body(PUBLISHED, BUILD, MODEL_FP, SITE_FP, COMMIT, BOARD, [], LIST_SHA, **given))
+
+    items = [Item("weather/20261209T1200Z.json.gz", 4321, "5" * 64),
+             Item("chances/20261210T020105Z.json.gz", 99, "6" * 64)]
+    assert doc(inputs=items) == doc() | {"inputs": [
+        {"key": "weather/20261209T1200Z.json.gz", "size": 4321, "sha256": "5" * 64},
+        {"key": "chances/20261210T020105Z.json.gz", "size": 99, "sha256": "6" * 64}]}
+    assert doc(inputs=[]) == doc() | {"inputs": []}
+    assert "inputs" not in doc() and doc(inputs=None) == doc() and doc()["format"] == 1
 
 
 # --- the email -----------------------------------------------------------------------------------------------------

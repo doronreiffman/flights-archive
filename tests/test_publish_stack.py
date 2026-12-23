@@ -37,6 +37,10 @@ PERMISSIONS = {
     "KeepTheState": (["s3:GetObject", "s3:PutObject"], {"Fn::Sub": "${StateBucket.Arn}/state/*"}),
     "WriteTheDryRuns": ("s3:PutObject", {"Fn::Sub": "${StateBucket.Arn}/dry-run/*"}),
     "WriteTheNotes": ("s3:PutObject", {"Fn::Sub": "${StateBucket.Arn}/published/*"}),
+    # the forecast model's stored files (docs/forecast-model.md, "Where it runs"): read back every night, never deleted
+    "KeepTheForecast": (
+        ["s3:GetObject", "s3:PutObject"],
+        [{"Fn::Sub": "${StateBucket.Arn}/weather/*"}, {"Fn::Sub": "${StateBucket.Arn}/chances/*"}]),
     "ListTheState": ("s3:ListBucket", {"Fn::GetAtt": ["StateBucket", "Arn"]}),
     "SendTheEmail": ("sns:Publish", {"Ref": "PublishTopic"}),
 }
@@ -214,7 +218,7 @@ def test_the_notes_are_put_only_and_nothing_deletes_from_the_state_bucket(statem
     for statement in notes:
         assert actions(statement) == {"s3:PutObject"}, statement["Sid"]
     state = [s for s in statements if any("StateBucket" in text for text in resource_texts(s))]
-    assert len(state) == 4
+    assert len(state) == 5
     for statement in state:
         assert not {a for a in actions(statement) if a.startswith("s3:Delete") or a in DELETES}, statement["Sid"]
 

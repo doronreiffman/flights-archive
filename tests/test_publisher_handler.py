@@ -35,8 +35,9 @@ from publisher.handler import (MAX_AGE, WORK_DIR, Config, DrillError, TooOld, Wo
 from publisher.site import CACHE_CONTROL, SITE_CODE_SHA256, TYPES, SiteError, list_sha256, site_files
 from publisher.source import ModelError
 from publisher.upload import GuardError, ListingMismatch
-from publisher_helpers import (ADDRESS, BUILD, COMMIT, FACTS, MODEL_BUCKET, NOW, RUNTIME, SITE_BUCKET, STATE_BUCKET,
-                               TOPIC_ARN, add_build, config, fake_build, model_bucket, quiet_build, small_model)
+from publisher_helpers import (ADDRESS, BUILD, COMMIT, FACTS, MODEL_BUCKET, NOW, OFF, RUNTIME, SITE_BUCKET,
+                               STATE_BUCKET, TOPIC_ARN, add_build, config, fake_build, model_bucket, quiet_build,
+                               small_model)
 from test_timeline_words import israeli_machine  # noqa: F401  (a fixture: run as on the owner's Mac)
 from timeline.build import MARKER
 
@@ -46,7 +47,7 @@ NOTE = "published/20261211T020015Z.json"  # a note written at NOW
 DRY_RUN = "dry-run/20261211T020015Z.json"
 SECOND = "20261212T014015Z-1a2b3c4d"  # the next night's model build
 SUMMARY_KEYS = ["action", "model_build_id", "board_time", "board_age_hours", "files", "bytes", "pages", "story",
-                "names_waiting", "names_fallback", "sentences", "email", "note", "dry_run", "seconds",
+                "names_waiting", "names_fallback", "sentences", "email", "note", "dry_run", "forecast", "seconds",
                 "seconds_left", "memory_mb", "tmp_mb", "model_fingerprint", "site_code_sha256", "commit", "duckdb",
                 "python", "tzdata", "tzpath"]
 AC = ("AC", "AIR CANADA", 12, "a grouping airline")
@@ -68,9 +69,14 @@ def pages(model_dir, tmp_path_factory) -> dict[str, bytes]:
             if p.is_file() and p.name != MARKER}
 
 
+def no_weather(run, places):
+    raise AssertionError("a night with the forecast's recipe off asked for the weather")
+
+
 @dataclasses.dataclass
 class World:
-    """One night's buckets, settings and what it sent; `night` runs it."""
+    """One night's buckets, settings and what it sent; `night` runs it, with the forecast's recipe off unless told
+    (tests/test_publisher_forecast.py turns it on)."""
     cfg: Config
     models: MemoryBucket
     site: MemorySiteBucket
@@ -78,11 +84,12 @@ class World:
     pings: list = dataclasses.field(default_factory=list)
     mails: list = dataclasses.field(default_factory=list)
 
-    def night(self, build, *, clock=lambda: NOW, mode="publish", extensions=lambda: [], mailer=None) -> dict:
+    def night(self, build, *, clock=lambda: NOW, mode="publish", extensions=lambda: [], mailer=None,
+              fetch=no_weather, recipe=OFF) -> dict:
         return run(self.cfg, self.models, self.site, self.state, RUNTIME, clock,
                    lambda url, message: self.pings.append((url, message)),
                    mailer or (lambda subject, body: self.mails.append((subject, body))),
-                   mode=mode, build=build, extensions=extensions)
+                   mode=mode, build=build, extensions=extensions, fetch=fetch, recipe=recipe)
 
     @property
     def work(self) -> Path:

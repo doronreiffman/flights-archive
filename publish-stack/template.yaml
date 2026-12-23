@@ -37,9 +37,11 @@ Parameters:
     Description: Start DISABLED to test the stack without the nightly run; redeploy with ENABLED to go live.
 
 Resources:
-  # What the function remembers between nights (state/), each dry run's file list (dry-run/) and a dated note of every
-  # publish (published/), kept out of the site bucket, where CloudFront serves every key (section 5). Kept when the
-  # stack is deleted or the bucket replaced, and no rule expires its objects: the notes say what was public when.
+  # What the function remembers between nights (state/), each dry run's file list (dry-run/), a dated note of every
+  # publish (published/) and the forecast's stored weather and chances (weather/ and chances/;
+  # docs/forecast-model.md, "Where it runs"), kept out of the site bucket, where CloudFront serves every key
+  # (section 5). Kept when the stack is deleted or the bucket replaced, and no rule expires its objects: the notes say
+  # what was public when, and the forecast is scored from its chance files alone.
   StateBucket:
     Type: AWS::S3::Bucket
     DeletionPolicy: Retain
@@ -118,8 +120,9 @@ Resources:
           COMMIT: !Ref Commit
           # Empty: zoneinfo skips the image's zone data and reads the layer's tzdata package (section 10).
           PYTHONTZPATH: ""
-      # Section 5's table, with the dry runs put only. Nothing names the archive or CloudFront, and nothing deletes
-      # from the state bucket. Logs: SAM's default AWSLambdaBasicExecutionRole, as the model's function has.
+      # Section 5's table, with the dry runs put only, and the forecast's stored files (KeepTheForecast). Nothing names
+      # the archive or CloudFront, and nothing deletes from the state bucket. Logs: SAM's default
+      # AWSLambdaBasicExecutionRole, as the model's function has.
       Policies:
         - Statement:
             # No list on the model bucket: the reader never lists, so a missing pointer answers 403, read as no model.
@@ -155,6 +158,15 @@ Resources:
               Effect: Allow
               Action: s3:PutObject
               Resource: !Sub "${StateBucket.Arn}/published/*"
+            # The forecast's weather and chance files: each written once and read back on later nights, never deleted.
+            - Sid: KeepTheForecast
+              Effect: Allow
+              Action:
+                - s3:GetObject
+                - s3:PutObject
+              Resource:
+                - !Sub "${StateBucket.Arn}/weather/*"
+                - !Sub "${StateBucket.Arn}/chances/*"
             # Without ListBucket, S3 answers a missing state file with 403 instead of 404, and the first night needs 404.
             - Sid: ListTheState
               Effect: Allow

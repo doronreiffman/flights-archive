@@ -251,6 +251,14 @@ FREE_SITE = ("src/timeline/build.py", FREE_RULES)
 # caught on the page.
 CHANCES_VIEWS = ("src/timeline/chances.py", ["tests/test_timeline_views.py"])
 SITE_VIEWS = ("src/timeline/build.py", ["tests/test_timeline_views.py"])
+# The past flights' weather, read for the level and the weather numbers: seen in a whole build.
+CHANCES_BUILD = ("src/timeline/chances.py", FORECAST_BUILD)
+# The forecast's part of a night (src/publisher/forecast_files.py and its place in handler.py): one weather run fetched
+# and stored once, whatever arrives; the stored files read before the build; every chance stored before the first page;
+# what the service, the code and the bucket can each stop; and the third night without weather, after the state.
+FORECAST_NIGHT = ["tests/test_publisher_forecast.py"]
+FORECAST_FILES = ("src/publisher/forecast_files.py", FORECAST_NIGHT)
+FORECAST_HANDLER = ("src/publisher/handler.py", FORECAST_NIGHT)
 
 # name -> (file, text as it stands, the broken replacement) ; model entries use MODEL below
 MODEL_MUTATIONS = {
@@ -1259,8 +1267,8 @@ COLLECTOR_MUTATIONS = {
     "publisher: email before the note": (PUBLISHER_HANDLER, "    note = notes.note_key(published)\n    notes.write_note(state, note, notes.note_body(published, began, build_id, board_time, own, SITE_CODE_SHA256,\n                                                  cfg.commit, len(files), sum(file.size for file in files), digest))\n    sent, email = _send(mailer, new, message)\n", "    sent, email = _send(mailer, new, message)\n    note = notes.note_key(published)\n    notes.write_note(state, note, notes.note_body(published, began, build_id, board_time, own, SITE_CODE_SHA256,\n                                                  cfg.commit, len(files), sum(file.size for file in files), digest))\n"),
     "publisher: codes recorded when the send failed": (PUBLISHER_HANDLER, "        return [], f\"failed: {type(err).__name__}: {err}\"", "        return new, f\"failed: {type(err).__name__}: {err}\""),
     "publisher: work folder not emptied first": (PUBLISHER_HANDLER, "    if work.exists():\n        shutil.rmtree(work)\n    work.mkdir(parents=True)\n", "    work.mkdir(parents=True, exist_ok=True)\n"),
-    "publisher: current folder not restored": (PUBLISHER_HANDLER, "            finally:\n                os.chdir(here)\n", "            finally:\n                pass\n"),
-    "publisher: build outside the work folder": (PUBLISHER_HANDLER, "            os.chdir(work)\n", ""),
+    "publisher: current folder not restored": (PUBLISHER_HANDLER, "    finally:\n        os.chdir(here)\n", "    finally:\n        pass\n"),
+    "publisher: build outside the work folder": (PUBLISHER_HANDLER, "    os.chdir(work)\n", ""),
     "publisher: listing after not called": (PUBLISHER_HANDLER, "        upload.verify(site, files)  # the listing after the last file: name for name, size for size\n", ""),
     "publisher: fingerprint guard not called": (PUBLISHER_HANDLER, "        source.check_code(manifest, own)\n", ""),
     "publisher: drill after the reads": (PUBLISHER_HANDLER, "        raise DrillError(", "        source.read_pointer(models)\n        raise DrillError("),
@@ -1679,6 +1687,42 @@ COLLECTOR_MUTATIONS = {
     "forecast: the marker silent on its inputs": (FORECAST_SITE, "\\ninputs: {inputs}\\n", "\\n"),
     "forecast: a path that is no folder read as an empty one": (FORECAST_SITE, "    if inputs_dir is not None and not inputs_dir.is_dir():\n", "    if False:\n"),
     "forecast: the command drops its inputs": (FORECAST_SITE, "build(args.model, args.out, args.inputs, recipe=recipe)", "build(args.model, args.out, recipe=recipe)"),
+    # a night's part of the forecast: its order, what each fault stops, and the third night without weather
+    "forecast: the past flights' weather left out": (CHANCES_BUILD, "past_flights(table, obs, snaps, flights_, hours, recipe)\n", "past_flights(table, obs, snaps, flights_, lambda run: None, recipe)\n"),
+    "forecast: chance file after the upload": (FORECAST_HANDLER, "    if recipe.on:  # before the first page: a chance is stored before it is shown, and scored from the file alone\n        written = clock().replace(tzinfo=None, microsecond=0)  # one reading, for the file's name and what it says\n        chances = inputs.chances_key(written)\n        state.put_new(chances, built.forecast.body(written, build_id, cfg.commit))\n    with _timed(seconds, \"upload\"):\n        began = clock()\n        upload.upload(site, out, the_plan)\n        upload.verify(site, files)  # the listing after the last file: name for name, size for size\n        published = clock()\n", "    with _timed(seconds, \"upload\"):\n        began = clock()\n        upload.upload(site, out, the_plan)\n        upload.verify(site, files)  # the listing after the last file: name for name, size for size\n        published = clock()\n    if recipe.on:  # before the first page: a chance is stored before it is shown, and scored from the file alone\n        written = clock().replace(tzinfo=None, microsecond=0)  # one reading, for the file's name and what it says\n        chances = inputs.chances_key(written)\n        state.put_new(chances, built.forecast.body(written, build_id, cfg.commit))\n"),
+    "forecast: a stored run fetched again": (FORECAST_FILES, "source, body = \"stored\", _stored(state, key)", "source, body = \"stored\", None"),
+    "forecast: an empty weather night not stored": (FORECAST_FILES, "            state.put_new(key, body)\n", "            if inputs.read_weather(body).arrived:\n                state.put_new(key, body)\n"),
+    "forecast: a dry run fetches": (FORECAST_FILES, "    if body is None and publish:\n", "    if body is None:\n"),
+    "forecast: a dry run writes a chance file": (FORECAST_HANDLER, "    if mode == \"dry_run\":\n", "    if recipe.on and mode == \"dry_run\":\n        written = now.replace(tzinfo=None)\n        state.put_new(inputs.chances_key(written), built.forecast.body(written, build_id, cfg.commit))\n    if mode == \"dry_run\":\n"),
+    "forecast: the third bad night fails before the state": (FORECAST_HANDLER, "        alarm = forecast_files.alarm(folder, tonight, failed)\n", "        alarm = forecast_files.alarm(folder, tonight, failed)\n        if alarm is not None:\n            raise alarm\n"),
+    "forecast: a second bad night fails": (FORECAST_FILES, "BAD_NIGHTS = 3 ", "BAD_NIGHTS = 2 "),
+    "forecast: a fourth bad night passes": (FORECAST_FILES, "    if failed < BAD_NIGHTS:\n", "    if failed != BAD_NIGHTS:\n"),
+    "forecast: inputs left out of the dry run's list": (PUBLISHER_NOTES, "    if inputs is not None:\n", "    if False:\n"),
+    "publish stack: the forecast's prefixes put only": (PUBLISH_STACK, "            - Sid: KeepTheForecast\n              Effect: Allow\n              Action:\n                - s3:GetObject\n                - s3:PutObject\n", "            - Sid: KeepTheForecast\n              Effect: Allow\n              Action:\n                - s3:PutObject\n"),
+    "publish stack: the whole state bucket opened": (PUBLISH_STACK, "                - !Sub \"${StateBucket.Arn}/weather/*\"\n                - !Sub \"${StateBucket.Arn}/chances/*\"\n", "                - !Sub \"${StateBucket.Arn}/*\"\n"),
+    "publish stack: the forecast's files deletable": (PUBLISH_STACK, "            - Sid: KeepTheForecast\n              Effect: Allow\n              Action:\n                - s3:GetObject\n                - s3:PutObject\n", "            - Sid: KeepTheForecast\n              Effect: Allow\n              Action:\n                - s3:GetObject\n                - s3:PutObject\n                - s3:DeleteObject\n"),
+    "forecast: the night's part done with the recipe off": (FORECAST_HANDLER, "    if recipe.on:\n        with _timed(seconds, \"weather\")", "    if True:\n        with _timed(seconds, \"weather\")"),
+    "forecast: the weather's airports read outside the work folder": (FORECAST_HANDLER, "with _timed(seconds, \"weather\"), _inside(work):", "with _timed(seconds, \"weather\"):"),
+    "forecast: the dry run not told its inputs": (FORECAST_HANDLER, "files, digest, items))\n", "files, digest))\n"),
+    "forecast: the chance file named by the start of the night": (FORECAST_HANDLER, "written = clock().replace(", "written = now.replace("),
+    "forecast: the chance file's time read as this machine's": (FORECAST_HANDLER, "written = clock().replace(", "written = clock().astimezone().replace("),
+    "forecast: an earlier night's unreadable file passed over": (FORECAST_HANDLER, "        failed = forecast_files.failed_in_a_row(folder, tonight)\n", "        try:\n            failed = forecast_files.failed_in_a_row(folder, tonight)\n        except Exception:\n            failed = 0\n"),
+    "forecast: the third bad night passes": (FORECAST_HANDLER, "        if alarm is not None:  #", "        if False:  #"),
+    "forecast: the third bad night's figures not logged": (FORECAST_HANDLER, "        line = json.dumps(summary)\n        log.info(line)\n        if alarm is not None:  # after the line above, so that the log has the night's figures all the same\n            raise alarm\n", "        if alarm is not None:  # after the line above, so that the log has the night's figures all the same\n            raise alarm\n        line = json.dumps(summary)\n        log.info(line)\n"),
+    "forecast: a run stored meanwhile stops the night": (FORECAST_FILES, "that one stands\n            body = _stored(state, key)\n", "that one stands\n            body = None\n"),
+    "forecast: a race that leaves no file passed over": (FORECAST_FILES, "            if body is None:\n                raise\n", ""),
+    "forecast: a network fault stops the night": (FORECAST_FILES, "    except OSError as err:", "    except ZeroDivisionError as err:"),
+    "forecast: a fault of the code taken for the network's": (FORECAST_FILES, "    except OSError as err:", "    except Exception as err:"),
+    "forecast: why a reply is missing not logged": (FORECAST_FILES, "    if found.missing:\n", "    if False:\n"),
+    "forecast: the service's words unescaped in the log": (FORECAST_FILES, "json.dumps(found.missing))", "json.dumps(found.missing, ensure_ascii=False))"),
+    "forecast: every reply that could be read counted as arrived": (FORECAST_FILES, "len(found.arrived)", "len(found.hours)"),
+    "forecast: an airport with no position not named": (FORECAST_FILES, "\"no_position\": [code for code in codes if code not in positions]", "\"no_position\": []"),
+    "forecast: the stored chance files not listed": (FORECAST_FILES, "(inputs.WEATHER, inputs.CHANCES)", "(inputs.WEATHER,)"),
+    "forecast: the inputs downloaded one at a time": (FORECAST_FILES, "WORKERS = 8 ", "WORKERS = 1 "),
+    "forecast: failed nights counted without tonight's file": (FORECAST_FILES, "if run in runs else 0", "if runs else 0"),
+    "forecast: a later night's weather counted": (FORECAST_FILES, "reversed(folder.weather_runs()) if stored <= run]", "reversed(folder.weather_runs())]"),
+    "forecast: failed nights counted past a good one": (FORECAST_FILES, "takewhile(lambda stored: folder.weather(stored).failed, runs)", "filter(lambda stored: folder.weather(stored).failed, runs)"),
+    "forecast: the alarm names the oldest runs": (FORECAST_FILES, "[:BAD_NIGHTS]", "[-BAD_NIGHTS:]"),
 }
 
 MUTATIONS = {name: (MODEL, old, new) for name, (old, new) in MODEL_MUTATIONS.items()} | COLLECTOR_MUTATIONS
