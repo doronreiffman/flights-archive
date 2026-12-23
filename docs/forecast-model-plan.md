@@ -694,6 +694,11 @@ Every AWS command uses `--profile flights-sam --region il-central-1`, after `aws
 11. **Task 26, Step 1** fetches the published model into a new folder and passes `--since` when Task 21 had to. In Task 21, a reply that says a run is not kept is the one refusal after which the script may run again the same day.
 12. **The rule that a builder writes no sentence the owner reads** covers the pages, the email and the documents. Error reasons and a script's own output are the builder's.
 
+**2026-12-23, after Task 2's review.**
+
+13. **A weather value below 0 or above 1,000,000 reads as missing**, like an empty one: a filler such as -999 for visibility would otherwise flag every flight at that airport. A reply that gives an hour twice, or times that are not on the hour, counts as not arrived. The one real reply on file has no such value. Task 21, Step 4 looks for fillers in the real replies, high ones too, before the tag.
+14. **A reply with no hour in which all three values are given does not count as arrived** for the "third night in a row" alarm (Tasks 4 and 7). A service that answers with nothing but empty values would otherwise never set it off. The flags read such a reply as it is.
+
 ## Questions for the owner
 
 1. **Should the new steps run for some nights before the rules are frozen?** Recommended: yes, until five nights in a row are clean, whatever that takes. It costs about a quarter of a cent a night and moves the start by those nights. Without it the first real night is also the first time AWS calls the weather service and writes a chance file, and a fault then found in a held file costs a whole version. During those nights "How this works" still says "The site doesn't look at the weather or the news": true of every chance it shows, though the site is already fetching weather. If you would rather change it first, W-how-8's first line names no tag and can go live with M4. If you say no to the rehearsal, Task 26 shrinks to its deploy, drill, dry run and proof.
