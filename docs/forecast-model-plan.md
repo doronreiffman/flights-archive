@@ -677,7 +677,22 @@ Every AWS command uses `--profile flights-sam --region il-central-1`, after `aws
 
 ## Deviations
 
-(Empty. During the build, each change reality forced on the plan, dated, with its reason.)
+(During the build, each change reality forced on the plan, dated, with its reason.)
+
+**2026-12-23, before Task 1.** A fresh agent (Opus) read the plan against the design and the code and found 22 things. The ones that change what a task says:
+
+1. **The cancellation formula moves from Task 12 to Task 3** (its records, `raw`, four tests, five mutation entries). A recipe is on only with both weight pairs, so from Task 4 on every test with made-up weights would have run into a half that raises an error. It is the formula alone, on made-up models. Task 12 keeps the learning, the trial's cancellation cases and `test_as_it_stood_on_a_cut_model`.
+2. **Task 1 also holds `flights.make_rows` by its result.** It sets a day's label and whether it shows as delayed, which decide whether a day carries a chance.
+3. **`weather.py` exports two more rules**, so that nobody writes them twice: `due`, the hour a plane is due at the other airport (Task 9 needs it), and `tonights_run` (Tasks 4, 6 and 7). `open_meteo.py` exports `refusal`, what counts as one (Task 9).
+4. **An airport with no position makes its own reading unknown, not the flag.** The design says yes when either airport is bad.
+5. **The snow example of Task 2 did not test the rounding:** 0.21, 0.70 and 0.09 add up to exactly 1 with `math.fsum`. 0.01, 0.29 and 0.70 do not, and are added.
+6. **Task 4 reads each weather file once a night**, not once a flight. One file takes about 13 ms to read and the 24-hour row holds over 12,000 flights.
+7. **A chance file is named by the clock just before it is written**, not by the start of the night, and says the same time inside. Task 11 refuses one whose two times differ.
+8. **Task 6's byte-for-byte tests use two larger made-up models.** No page of the small one holds a chance, so the tests would have passed whatever the code did. The page's next-flight chances are filled on every page, since the page script shows them once the days ahead have passed.
+9. **The learned weights' file is named by the model's last board**, not by its folder, which is always called `model` (Task 10).
+10. **Task 14 may change `pooled.py`**, to add the days a record's flights were cancelled. Its line needs them, and the file is not held to a tag before Task 27.
+11. **Task 26, Step 1** fetches the published model into a new folder and passes `--since` when Task 21 had to. In Task 21, a reply that says a run is not kept is the one refusal after which the script may run again the same day.
+12. **The rule that a builder writes no sentence the owner reads** covers the pages, the email and the documents. Error reasons and a script's own output are the builder's.
 
 ## Questions for the owner
 
