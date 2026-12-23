@@ -77,6 +77,12 @@ TABLE = [
     # LY 9259: the nearest day ahead, sold as LO 159 too, has left the list
     waw("ly9259 11th", T(11, 8), "vanished", "LY", "9259"), waw("lo159 11th", T(11, 8), "gap", "LO", "159"),
     waw("ly9259 12th", T(12, 8), "open", "LY", "9259"),
+    # LY 9261: two flights at one time, to Kutaisi as LH 163 and to Batumi as LO 161. The airport's code puts Batumi
+    # first, though its row comes second
+    row("ly9261 a", T(11, 9), "open", airline="LY", flight_no="9261", airport="KUT"),
+    row("lh163 11th", T(11, 9), "open", airline="LH", flight_no="163", airport="KUT"),
+    row("ly9261 b", T(11, 9), "open", airline="LY", flight_no="9261", airport="BUS"),
+    row("lo161 11th", T(11, 9), "open", airline="LO", flight_no="161", airport="BUS"),
 ]
 BY_ID = {r["flight_id"]: r for r in TABLE}
 
@@ -96,7 +102,8 @@ def test_display_label_on_the_made_up_model(israeli_machine):
         ("ly9255 8th",): DEPARTED, ("ly9255 10th",): NO_NEWS_YET, ("ly9255 12th",): UPCOMING,
         ("lo155 11th", "ly9255 11th"): CANCELLED,
         ("lo157 9th", "ly9257 9th"): DEPARTED, ("ly9257 7th",): DEPARTED,
-        ("lo159 11th", "ly9259 11th"): UNKNOWN, ("ly9259 12th",): UPCOMING}
+        ("lo159 11th", "ly9259 11th"): UNKNOWN, ("ly9259 12th",): UPCOMING,
+        ("lh163 11th", "ly9261 a"): UPCOMING, ("lo161 11th", "ly9261 b"): UPCOMING}
 
 
 def test_delayed_an_hour_on_the_made_up_model():
@@ -155,6 +162,7 @@ def test_page_flight_on_the_made_up_model(israeli_machine):
     assert of("LY", "9255") == ("LO", ("lo155 11th", "ly9255 11th"))
     assert of("LY", "9259") == ("LO", ("lo159 11th", "ly9259 11th"))  # the nearest day ahead, though off the list
     assert of("LY", "9257") == ("LO", ("lo157 9th", "ly9257 9th"))  # none ahead: the newest
+    assert of("LY", "9261") == ("LO", ("lo161 11th", "ly9261 b"))  # of two at one time, the first by its airport
     assert of("LY", "11") == ("LY", ("upcoming",))  # sold alone: its own; the nearest day ahead, though delayed
     assert of("LY", "13") == ("LY", ("early",))  # ahead by its scheduled time, though expected before the last sighting
 
@@ -168,9 +176,11 @@ def test_the_days_ahead_on_the_made_up_model(israeli_machine):
     assert build.days_ahead(by_page, page_flights, LAST) == [
         # its own number is cancelled, though its flight goes on as the next one
         DayAhead("e1", ("LH", "0691A", "D"), "LH", "FRA", T(11, 12), upcoming=False, delayed=False),
+        DayAhead("lh163 11th", ("LH", "163", "D"), "LH", "KUT", T(11, 9), upcoming=True, delayed=False),
         DayAhead("e2", ("LH", "695", "D"), "LH", "FRA", T(11, 12), upcoming=True, delayed=False),
         DayAhead("lo155 11th", ("LO", "155", "D"), "LO", "WAW", T(11, 7), upcoming=False, delayed=False),
         DayAhead("lo159 11th", ("LO", "159", "D"), "LO", "WAW", T(11, 8), upcoming=False, delayed=False),
+        DayAhead("lo161 11th", ("LO", "161", "D"), "LO", "BUS", T(11, 9), upcoming=True, delayed=False),
         DayAhead("upcoming", ("LY", "11", "D"), "LY", "ATH", T(11, 6), upcoming=True, delayed=True),
         DayAhead("upcoming 12th", ("LY", "11", "D"), "LY", "ATH", T(12, 6), upcoming=True, delayed=False),
         DayAhead("early", ("LY", "13", "D"), "LY", "ATH", T(10, 13), upcoming=True, delayed=False),
@@ -181,4 +191,6 @@ def test_the_days_ahead_on_the_made_up_model(israeli_machine):
         DayAhead("ly9255 11th", ("LY", "9255", "D"), "LO", "WAW", T(11, 7), upcoming=False, delayed=False),
         DayAhead("ly9255 12th", ("LY", "9255", "D"), "LO", "WAW", T(12, 7), upcoming=True, delayed=False),
         DayAhead("ly9259 11th", ("LY", "9259", "D"), "LO", "WAW", T(11, 8), upcoming=False, delayed=False),
-        DayAhead("ly9259 12th", ("LY", "9259", "D"), "LO", "WAW", T(12, 8), upcoming=True, delayed=False)]
+        DayAhead("ly9259 12th", ("LY", "9259", "D"), "LO", "WAW", T(12, 8), upcoming=True, delayed=False),
+        DayAhead("ly9261 b", ("LY", "9261", "D"), "LO", "BUS", T(11, 9), upcoming=True, delayed=False),
+        DayAhead("ly9261 a", ("LY", "9261", "D"), "LO", "KUT", T(11, 9), upcoming=True, delayed=False)]

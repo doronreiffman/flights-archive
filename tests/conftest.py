@@ -13,8 +13,9 @@ FIXTURES = Path(__file__).parent / "fixtures"
 
 @pytest.fixture(scope="session", autouse=True)
 def no_way_out():
-    """A test that opens a connection to anything but 127.0.0.1 fails, whatever the code under test catches. For the
-    whole session, so that a fixture shared by a module is held to it too."""
+    """A test that opens a connection to anything but 127.0.0.1 fails, whatever the code under test catches, and so does
+    one that looks up another machine's name: where the name cannot be found, the code would see an ordinary failure and
+    never reach the connection. For the whole session, so that a fixture shared by a module is held to it too."""
     def guarded(connect):
         def only_here(sock, address):
             if address[0] != "127.0.0.1":
@@ -22,7 +23,15 @@ def no_way_out():
             return connect(sock, address)
         return only_here
 
+    look_up = socket.getaddrinfo
+
+    def only_this_machine(host, *args, **kwargs):
+        if host not in ("127.0.0.1", "localhost", None):  # None: a server that takes every address of this machine
+            pytest.fail(f"a test tried to look up {host!r}")
+        return look_up(host, *args, **kwargs)
+
     patch = pytest.MonkeyPatch()
+    patch.setattr(socket, "getaddrinfo", only_this_machine)
     for name in ("connect", "connect_ex"):
         patch.setattr(socket.socket, name, guarded(getattr(socket.socket, name)))
     yield

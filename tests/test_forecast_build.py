@@ -18,6 +18,7 @@ import pytest
 from counting_helpers import board
 from model import build as model_build
 from model_helpers import write_snapshot
+from publisher import open_meteo
 from publisher_helpers import OFF
 from test_forecast_weather import reply
 from test_timeline_build import closing_model, delay_model
@@ -232,12 +233,13 @@ def test_a_page_shows_the_chance_that_holds_each_slot(models, monkeypatch):
 def test_the_result_is_of_the_last_sighting(models, stored, israeli_machine):  # noqa: F811
     """The last list was seen again six hours after it was first stored: the records, the past flights, the days ahead
     and the chance file are all of that moment. A flight cancelled 49 hours before it is closed by then, and was not
-    when the list was stored."""
+    when the list was stored; one due three hours before it is no day ahead any more."""
     table, obs, _ = models["busy"]
     last = LAST + 6 * HOUR
     gone = flight("just closed", last - 49 * HOUR + 2 * HOUR, airline="AB", flight_no="100", airport="ATH",
                   city_en="ATHENS", **CANCELLED)
-    table, snaps = [*table, gone], board((LAST, last))
+    due = flight("just due", last - 3 * HOUR + 2 * HOUR, airline="AB", flight_no="100", outcome="open")
+    table, snaps = [*table, gone, due], board((LAST, last))
     result = render((table, obs, snaps), stored).forecast
     flights_, blended = counting.flights(table, last), blend.records(table, obs, snaps)
 
@@ -252,6 +254,7 @@ def test_the_result_is_of_the_last_sighting(models, stored, israeli_machine):  #
     assert result.figures["delays"].on and result.figures["delays"].yes > 1 > result.figures["delays"].no
     days = [day.ahead for day in result.days.values()]
     assert tuple(result.days.values()) == chances.work_out(days, last, blended, records, result.figures, hours, ON)
+    assert "just due" not in result.days
     assert list(result.days["sold"].cancel) == [6, 3]  # 4 hours off, not 10
     doc = json.loads(gzip.decompress(result.body(WRITTEN, "20261110T014013Z-0123abcd", "c56fe7f")))
     assert (doc["board_time"], doc["written"]) == ("2026-11-10T06:00:00Z", "2026-11-10T02:01:05Z")
@@ -371,9 +374,14 @@ def test_the_same_model_and_inputs_give_the_same_bytes(closing, stored, tmp_path
 
 # --- the tests themselves --------------------------------------------------------------------------
 
-def test_no_test_can_connect_to_another_machine():
-    """tests/conftest.py refuses it; ::1 is this machine all the same, so nothing leaves it if that is broken."""
-    with pytest.raises(pytest.fail.Exception, match="::1"):
-        socket.create_connection(("::1", 9), timeout=1)
-    with socket.socket(socket.AF_INET6) as sock, pytest.raises(pytest.fail.Exception, match="::1"):
-        sock.connect_ex(("::1", 9))
+def test_no_test_can_reach_another_machine(monkeypatch):
+    """tests/conftest.py refuses the lookup of a name and the connection, and the weather service's own module does not
+    take that for a lost reply. ::1 is this machine all the same, so nothing leaves it if the guard is broken."""
+    monkeypatch.setattr(open_meteo, "HOST", "[::1]:9")
+    with socket.socket(socket.AF_INET6) as sock:
+        for reach in (lambda: socket.getaddrinfo("::1", 9), lambda: sock.connect(("::1", 9)),
+                      lambda: sock.connect_ex(("::1", 9)), lambda: open_meteo.fetch(RUN, [("TLV", (0.0, 0.0))])):
+            with pytest.raises(pytest.fail.Exception, match="::1"):
+                reach()
+    for here in ("127.0.0.1", "localhost", None):
+        assert socket.getaddrinfo(here, 9)

@@ -1671,6 +1671,8 @@ COLLECTOR_MUTATIONS = {
     "forecast: the records as of the list's first sighting": (CHANCES, "last = counting.last_sighting(snaps)", 'last = snaps[-1]["fetched_at"]'),
     "forecast: a half's level by the other half's weights": (CHANCES, "past[half], recipe.weights[half])", "past[half], recipe.weights[HALVES[half == HALVES[0]]])"),
     "forecast: a half's level from the other half's flights": (CHANCES, "pooled_, past[half], ", "pooled_, past[HALVES[half == HALVES[0]]], "),
+    "forecast: the days ahead from the list's first sighting": (FORECAST_SITE, "days_ahead(by_page, page_flights, last_check)", 'days_ahead(by_page, page_flights, snaps[-1]["fetched_at"])'),
+    "forecast: two flights at one time in their rows' order": (FREE_VIEWS, "return r.sched_utc_final, r.airport, r.flight_id", "return r.sched_utc_final, r.flight_id"),
     "forecast: stored files opened with the recipe off": (FORECAST_SITE, "inputs if recipe.on else Folder(None), recipe)", "inputs, recipe)"),
     "forecast: tonight's run named though its file is missing": (FORECAST, "tonight if tonight in folder.weather_runs() else None", "tonight"),
     "forecast: Ben Gurion with no position not named": (FORECAST, "{weather.HOME, *(a.airport for a in ahead)}", "{a.airport for a in ahead}"),
