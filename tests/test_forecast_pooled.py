@@ -260,6 +260,16 @@ def test_the_weather_figure():
     assert figures("delays", r, past(10, 100, "yes"), W) == Figures(approx(1.0), approx(1.0), 1.0, True)
 
 
+def test_no_cap_inside_the_weathers_expected_number():
+    """The flights flagged yes are of airlines with 4,400 of 4,400 delayed: (4400 + 100 x 0.1) / 4500 = 0.98 each,
+    above the cap, and 1.225 with the level."""
+    r = by_hand(delays=({}, {(f"A{i}", "D"): Count(4400, 4400) for i in range(5)}))
+    # expected: 100 x 0.98 = 98, and 420 x 0.1 = 42 for a number with no record; 175 of 140 is a level of 1.25.
+    # yes: 100 of 98 x 1.25 = 122.5, so 110 / 132.5 = 0.830189; no: 75 of 42 x 1.25 = 52.5, so 85 / 62.5 = 1.36
+    flights = past(100, 100, "yes") + past(75, 420, "no", key=("IZ", "2", "D"))
+    assert figures("delays", r, flights, W) == Figures(approx(1.25), approx(0.830189, abs=1e-6), approx(1.36), True)
+
+
 def test_the_weather_figure_of_cancellations_has_the_curve_in():
     # 100 flights at 0.05 on each side: 5 expected, and 10 of 10 happened together
     found = figures("cancellations", by_hand(), past(10, 100, "yes") + past(0, 100, "no"), W)

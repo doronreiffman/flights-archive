@@ -1588,6 +1588,7 @@ COLLECTOR_MUTATIONS = {
     "forecast: figure not held at 0.5": (POOLED, "max(LOWEST, (happened + ADDED) / (expected + ADDED))", "(happened + ADDED) / (expected + ADDED)"),
     "forecast: nothing added to each side": (POOLED, "(happened + ADDED) / (expected + ADDED)", "(happened / expected if expected else 1.0)"),
     "forecast: weather figure without the level": (POOLED, "level * math.fsum(x for _, x in side)", "math.fsum(x for _, x in side)"),
+    "forecast: capped inside the weather's expected": (POOLED, "level * math.fsum(x for _, x in side)", "math.fsum(min(CAP, level * x) for _, x in side)"),
     "forecast: unknown takes the no number": (POOLED, '"unknown": 1.0}', '"unknown": f.no}'),
     "forecast: no cap": (POOLED, "return min(CAP, raw_ * f.level * number)", "return raw_ * f.level * number"),
 }
