@@ -238,7 +238,7 @@ Each needs my words or my reading first.
 
 ## Unverified
 
-- Whether Open-Meteo's archived runs of the 9 km model hold gusts, visibility and snowfall back to October 2026, and how long runs are kept. One request by hand, the plan's first step, settles the first. The fallback, dynamical.org's GFS archive, has no gusts or visibility by an agent's reading, so it could not carry this rule.
+- How long Open-Meteo keeps its archived runs. That they hold the three values was checked by one request by hand on 2026-12-23: the 9 km model's 12:00 UTC run of 28 October 2026 at Ben Gurion came back with gusts, visibility and snowfall for 120 hours, only the first hour of gusts and snowfall empty. No other airport or run was tried, and no snow was forecast in it. The fallback, dynamical.org's GFS archive, has no gusts or visibility by an agent's reading, so it could not carry this rule.
 - Which hours a value covers: Open-Meteo's ECMWF page calls its gusts the most in the 3 hours before.
 - The bad-weather numbers (60 km/h, 1,000 metres, 1 cm, 800 km/h, half an hour, 1 flight in 5) are round figures, checked against no source and no data.
 - The source of the airports' positions, and its licence.
