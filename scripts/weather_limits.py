@@ -39,6 +39,13 @@ from timeline.pooled import ROW
 from timeline.recipe import Limits
 from timeline.weather import Hours
 
+# scripts/past_weather.py reads the files it wrote. That reading is imported from there, the script's own folder put on
+# the path, so that a file that cannot be read is named in the same words by both.
+SCRIPTS = Path(__file__).resolve().parent
+if str(SCRIPTS) not in sys.path:
+    sys.path.append(str(SCRIPTS))
+from past_weather import Refused, night_files  # noqa: E402
+
 FIRST = Limits(60, 1000, 1)  # the design's, before any step. Not recipe.LIMITS: that will hold what this ends with
 LEAST = 20  # an airport with fewer flights is not counted
 MOST_STEPS = 3  # of one limit
@@ -49,10 +56,6 @@ STEPS = {"gusts": ("gust_kmh", 10, "km/h", "strong gusts"), "visibility": ("visi
 # The readings, in the order of weather.Reading, with their unit and a value far past any storm: a highest reading
 # there is called a filler. A visibility has none: a high one is good weather
 READINGS = (("Gusts", "km/h", 500), ("Visibility", "m", None), ("Snow in one hour", "cm", 100))
-
-
-class Refused(Exception):
-    """Why there is nothing to count."""
 
 
 class Plane(NamedTuple):
@@ -198,7 +201,7 @@ def _limits(limits: Limits) -> str:
 def text(found: Gathered, result: Result, weathers: Collection[Weather]) -> str:
     lines = [f"Flights counted: {found.flights:,}, each by the forecast of its own night."
              + (f" No file for their night: {found.left_out:,} more." if found.left_out else ""),
-             "No flight's result was looked at."]
+             "No flight's result was set beside the weather."]
     if found.unplaced:
         lines.append(f"No position, so their own weather is not known: {', '.join(found.unplaced)}.")
     lines += ["", f"The weather on file, from {len(weathers)} nights:", *on_file(weathers), "",
@@ -230,7 +233,7 @@ def text(found: Gathered, result: Result, weathers: Collection[Weather]) -> str:
 
 def report(table: list[dict], obs: list[dict], snaps: list[dict], folder: Folder) -> tuple[str, int]:
     """What the command prints, and its exit code. Refused when no airport has flights enough."""
-    weathers = {night.run: night for night in folder.weathers()}
+    weathers = {night.run: night for night in night_files(folder)}
     found = gather(table, obs, snaps, weathers)
     result = work_out(found.planes)
     if not result.first:

@@ -7,15 +7,18 @@ from __future__ import annotations
 import http.client
 import importlib.util
 import json
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
+import boto3
 import pytest
+from botocore.exceptions import ClientError, ProfileNotFound
 
 import model.build
 from model_helpers import row, write_receipt, write_snapshot
-from nightly.bucket import MemoryBucket
+from nightly.bucket import MemoryBucket, S3Bucket
+from publisher.notes import STATE_KEY
 from publisher.open_meteo import HOST, Reply
 from test_timeline_words import israeli_machine  # noqa: F401  (a fixture: run as on the owner's Mac)
 from timeline import airports
@@ -31,6 +34,9 @@ GOOD = json.dumps({
     "utc_offset_seconds": 0, "hourly_units": {"wind_gusts_10m": "km/h", "visibility": "m", "snowfall": "cm"},
     "hourly": {"time": ["2026-10-28T10:00"], "wind_gusts_10m": [27.0], "visibility": [12980.0], "snowfall": [0]}})
 NULLS = GOOD.replace("[27.0]", "[null]")
+SILENCE = TimeoutError("timed out")
+EMPTY = Reply(200, JSON, NULLS.encode())
+DAY = timedelta(days=1)
 NOT_KEPT = Reply(400, JSON, b'{"error": true, "reason": "This run is not kept any more"}')
 
 
@@ -113,6 +119,16 @@ def fetch(tool, model_dir, tmp_path, capsys):
     return run
 
 
+@pytest.fixture
+def ask_nights(tool, tmp_path, capsys):
+    """fetch() itself, for `n` nights in a row of the same three airports: its exit code and what it printed."""
+    def run(service: Service, n: int) -> tuple[int, str]:
+        nights = [tool.Night(NIGHTS[0] + i * DAY, RUNS[0] + i * DAY, ASKED[0]) for i in range(n)]
+        code = tool.fetch(tmp_path / "inputs", nights, service.get, tool.Pace(service.clock, service.sleep))
+        return code, capsys.readouterr().out
+    return run
+
+
 def files(root: Path) -> dict[str, bytes]:
     return {p.relative_to(root).as_posix(): p.read_bytes() for p in sorted(root.rglob("*")) if p.is_file()}
 
@@ -185,7 +201,8 @@ def test_no_call_past_the_days_limit(tool, fetch, tmp_path, monkeypatch):
     service = Service()
     code, said = fetch(service, "--go")
     assert code == 1 and service.asked() == every((0, 1))
-    assert "Stopped before 2026-10-30: one run makes at most 9 calls. Run the same command again tomorrow" in said
+    assert said.endswith("Nights written: 2.\nStopped before 2026-10-30: one run makes at most 9 calls. Run the same "
+                         "command again tomorrow for the rest.\n")
     monkeypatch.setattr(tool, "DAY_CALLS", 3)
     service = Service()
     code, said = fetch(service, "--go")
@@ -226,8 +243,13 @@ def test_a_refusal_ends_the_run_and_its_reason_is_shown(fetch, tmp_path):
     code, said = fetch(service, "--go")
     assert code == 1 and service.asked() == every()[:3]
     assert files(tmp_path) == {}
-    assert "Refused on the night of 2026-10-28, asking for LHR: HTTP 400: This run is not kept any more\n" in said
-    assert "--since 2026-10-29" in said
+    assert said.endswith(
+        "Nights written: 0.\n"
+        "Refused on the night of 2026-10-28, asking for LHR: HTTP 400: This run is not kept any more\n"
+        "Nothing was written for that night.\n"
+        "If the reason says that this run is not kept, go on with the next night: the same command with "
+        "--since 2026-10-29\n"
+        "For any other reason stop here, and ask for nothing more today.\n")
 
 
 def test_a_refusal_keeps_the_nights_before_it(fetch, tmp_path):
@@ -236,6 +258,14 @@ def test_a_refusal_keeps_the_nights_before_it(fetch, tmp_path):
     assert code == 1 and len(service.calls) == 4 and Folder(tmp_path / "inputs").weather_runs() == RUNS[:1]
     assert "Refused on the night of 2026-10-29, asking for TLV: HTTP 200, not JSON but 'text/html'\n" in said
     assert "--since 2026-10-30" in said
+
+
+def test_a_refusal_and_the_days_limit_name_the_nights_that_failed_before(tool, ask_nights, monkeypatch):
+    code, said = ask_nights(Service({1: SILENCE, 5: NOT_KEPT}), 5)  # the first night's first call, the third's
+    assert code == 1 and "\nNights written: 1. Failed: 1 (2026-10-28).\nRefused on the night of 2026-10-30" in said
+    monkeypatch.setattr(tool, "DAY_CALLS", 5)
+    code, said = ask_nights(Service({1: SILENCE}), 5)  # 1 call and 3, and a third night would make 7
+    assert code == 1 and "\nNights written: 1. Failed: 1 (2026-10-28).\nStopped before 2026-10-30" in said
 
 
 @pytest.mark.parametrize("fault, why", [
@@ -251,18 +281,66 @@ def test_a_fault_loses_its_airport_alone(fetch, tmp_path, fault, why):
     assert f"2026-10-29: written. 3 of 4 airports answered. The first that did not: ATH ({why}" in said
 
 
-def test_a_failed_night_is_not_written_and_is_asked_for_again(fetch, tmp_path):
-    service = Service({4: TimeoutError("timed out")})  # Ben Gurion, on the second night
+@pytest.mark.parametrize("lost, why", [
+    (SILENCE, "TimeoutError: timed out"), (Reply(503, JSON, b"{}"), "HTTP 503"), (EMPTY, "its reply holds no weather"),
+    (Reply(200, JSON, b"[]"), "its reply holds no weather")])
+def test_a_night_without_ben_gurion_is_left_at_once_and_asked_for_again(fetch, tmp_path, lost, why):
+    service = Service({4: lost})  # Ben Gurion, on the second night
     code, said = fetch(service, "--go")
-    assert code == 1 and service.asked() == every()  # the nights after it are asked for all the same
+    assert code == 1 and service.asked() == [*every((0,)), ("TLV", RUNS[1]), *every((2,))]
     assert Folder(tmp_path / "inputs").weather_runs() == [RUNS[0], RUNS[2]]
     assert len(files(tmp_path)) == 2
-    assert ("2026-10-29: NOT written. 3 of 4 airports answered. The first that did not: TLV (TimeoutError: timed out)\n"
-            in said)
-    assert said.endswith("Nights written: 2. Failed: 1 (2026-10-29).\n"
-                         "Run the same command again: it asks for the failed nights alone.\n")
+    assert said.endswith(
+        "2026-10-28: written. 3 of 3 airports answered.\n"
+        f"2026-10-29: NOT written. No weather for Ben Gurion ({why}), so the other airports were not asked for.\n"
+        "2026-10-30: written. 3 of 3 airports answered.\n"
+        "Nights written: 2. Failed: 1 (2026-10-29).\n"
+        "If these nights failed last time too, stop and tell the session. Otherwise run the same command once more: it "
+        "asks for them alone.\n")
     service = Service()
     assert fetch(service, "--go")[0] == 0 and service.asked() == every((1,))
+
+
+def test_a_night_without_most_airports_is_not_written(ask_nights, tmp_path):
+    code, said = ask_nights(Service({"ATH": SILENCE, "LHR": EMPTY}), 1)
+    assert code == 1 and files(tmp_path) == {}
+    assert ("2026-10-28: NOT written. 1 of 3 airports answered. The first that did not: ATH (TimeoutError: timed out)\n"
+            in said)
+
+
+def test_the_run_ends_when_nobody_answers(tool, ask_nights, tmp_path):
+    assert tool.LOST_NIGHTS == 3
+    service = Service({"TLV": SILENCE}, lasts=10)
+    code, said = ask_nights(service, 44)
+    assert code == 1 and [code for _, code, _ in service.calls] == ["TLV"] * 3 and files(tmp_path) == {}
+    assert said.endswith("Nights written: 0. Failed: 3 (2026-10-28, 2026-10-29, 2026-10-30).\n"
+                         "Stopped: 3 nights in a row failed. The service is not answering.\n"
+                         "Ask for nothing more today, and tell the session.\n")
+
+
+@pytest.mark.parametrize("answers", [{"ATH": SILENCE, "LHR": SILENCE}, {1: EMPTY, 2: SILENCE, 3: EMPTY},
+                                     {"TLV": Reply(503, JSON, b"{}")}])
+def test_one_call_unanswered_in_the_three_nights_is_the_service_not_answering(ask_nights, answers):
+    code, said = ask_nights(Service(answers), 44)
+    assert code == 1 and "Failed: 3 (" in said and "The service is not answering." in said and "--since" not in said
+
+
+def test_runs_with_no_weather_in_them_are_said_to_be_gone(ask_nights, tmp_path):
+    service = Service({"TLV": EMPTY})
+    code, said = ask_nights(service, 44)
+    assert code == 1 and len(service.calls) == 3 and files(tmp_path) == {}
+    assert said.endswith("Nights written: 0. Failed: 3 (2026-10-28, 2026-10-29, 2026-10-30).\n"
+                         "Stopped: 3 nights in a row failed. The service answers, but its replies hold no weather: "
+                         "these runs may no longer be kept.\n"
+                         "Tell the session. The way on is the same command with --since 2026-10-31\n")
+
+
+def test_nights_that_fail_apart_do_not_end_the_run(ask_nights, tmp_path):
+    """Two in a row, one that is good, and two more."""
+    service = Service({1: SILENCE, 2: SILENCE, 6: SILENCE, 7: SILENCE})
+    code, said = ask_nights(service, 6)
+    assert code == 1 and len(Folder(tmp_path / "inputs").weather_runs()) == 2
+    assert "Nights written: 2. Failed: 4 (2026-10-28, 2026-10-29, 2026-10-31, 2026-11-01).\nIf these nights" in said
 
 
 def test_ctrl_c_leaves_nothing_half_written(tool, fetch, tmp_path, monkeypatch):
@@ -308,6 +386,31 @@ def test_a_strange_file_among_the_weather_is_named(fetch, tmp_path):
     assert code == 2 and "weather/notes.txt" in said
 
 
+def test_the_output_folder_is_made_before_the_first_call(tool, model_dir, tmp_path, capsys):
+    (tmp_path / "inputs").write_text("a file, not a folder")
+    service = Service()
+    code = tool.main(["fetch", "--model", str(model_dir), "--out", str(tmp_path / "inputs"), "--go"],
+                     get=service.get, clock=service.clock, sleep=service.sleep)
+    err = capsys.readouterr().err
+    assert code == 2 and service.calls == []
+    assert err.startswith("Stopped by an error on this Mac: ") and str(tmp_path) in err and err.count("\n") == 1
+    assert err.endswith(". No file is half-written: mend it and run the same command again.\n")
+
+
+@pytest.mark.parametrize("body", [b"", b"cut short", weather_body(RUNS[1], ["TLV"], {}, None)],
+                         ids=["empty", "damaged", "another night's"])
+@pytest.mark.parametrize("command", ["fetch", "upload"])
+def test_a_night_file_that_cannot_be_read_is_named_with_what_to_do(fetch, upload, here, tmp_path, command, body):
+    """Before the first call and the first put: no role can delete a stored file, and one that cannot be read would
+    stop every night after it."""
+    path = tmp_path / "inputs" / weather_key(RUNS[2])
+    path.write_bytes(body)
+    bucket, service = state(), Service()
+    code, said = fetch(service, "--go") if command == "fetch" else upload(bucket, "--go")
+    assert code == 2 and service.calls == [] and list(bucket.objects) == [STATE_KEY]
+    assert said.endswith(f"Delete {path} and fetch again.\n") and said.count("\n") == 1
+
+
 # --- the upload ------------------------------------------------------------------------------------------------------
 
 @pytest.fixture
@@ -336,41 +439,84 @@ def upload(tool, tmp_path, capsys):
     return run
 
 
+def state(**objects: bytes) -> MemoryBucket:
+    """The publisher's private bucket, with the state it writes every night."""
+    return MemoryBucket("the-state-bucket", {STATE_KEY: b"{}"} | objects)
+
+
+HERE = "Bucket: the-state-bucket.\nWeather files here: 3. In the bucket already: "
+
+
 def test_without_the_go_nothing_is_uploaded(upload, here):
-    first = weather_key(RUNS[0])
-    bucket = MemoryBucket(objects={first: b"the night's own", "state/published.json": b"{}"})
-    assert upload(bucket) == (0, ("Weather files here: 3. In the bucket already: 1. To upload: 2.\n"
+    bucket = state(**{weather_key(RUNS[0]): b"the night's own"})
+    assert upload(bucket) == (0, (HERE + "1. To upload: 2.\n"
                                   "Nothing was uploaded. Add --go to upload them. They stay in the bucket for good.\n"))
-    assert bucket.ops == [("list", "weather/")] and len(bucket.objects) == 2
+    assert bucket.ops == [("read", STATE_KEY), ("list", "weather/")] and len(bucket.objects) == 2
 
 
 def test_an_upload_never_replaces_a_file(upload, here):
     first, second, third = here
-    bucket = MemoryBucket(objects={first: b"the night's own"})
-    assert upload(bucket, "--go") == (0, ("Weather files here: 3. In the bucket already: 1. To upload: 2.\n"
-                                          "Uploaded: 2.\n"))
-    assert bucket.objects == {first: b"the night's own", second: here[second], third: here[third]}
-    assert bucket.ops == [("list", "weather/"), ("put_new", second), ("put_new", third)]
+    bucket = state(**{first: b"the night's own"})
+    assert upload(bucket, "--go") == (0, HERE + "1. To upload: 2.\nUploaded: 2.\n")
+    assert bucket.objects == {STATE_KEY: b"{}", first: b"the night's own", second: here[second], third: here[third]}
+    assert bucket.ops[2:] == [("put_new", second), ("put_new", third)]
     assert upload(bucket, "--go")[1].endswith("To upload: 0.\nUploaded: 0.\n")
 
 
 def test_a_file_the_night_wrote_meanwhile_is_left_alone(upload, here):
     second = weather_key(RUNS[1])
-    bucket = MemoryBucket()
+    bucket = state()
     bucket.hooks["put_new", second] = lambda: bucket.force(second, b"the night's own")
     code, said = upload(bucket, "--go")
-    assert code == 0 and bucket.objects == here | {second: b"the night's own"}
+    assert code == 0 and bucket.objects == here | {second: b"the night's own", STATE_KEY: b"{}"}
     assert said.endswith("Uploaded: 2. Written there by a night meanwhile, and left as they are: 1.\n")
 
 
-def test_a_file_that_cannot_be_read_stops_the_upload_before_it_starts(upload, here, tmp_path):
-    """No role can delete a stored file, and one that cannot be read would stop every night after it."""
-    third = weather_key(RUNS[2])
-    for body in (b"cut short", here[weather_key(RUNS[0])]):  # the second: another night's file under this name
-        (tmp_path / "inputs" / third).write_bytes(body)
-        bucket = MemoryBucket()
-        code, said = upload(bucket, "--go")
-        assert code == 2 and third in said and bucket.objects == {}
+@pytest.mark.parametrize("go", [(), ("--go",)])
+def test_a_bucket_that_is_not_the_publishers_is_refused(upload, here, go):
+    """The site's own bucket, say: a wrong name pasted must not leave files where no role can delete them."""
+    bucket = MemoryBucket("another-bucket", {"index.html": b"x"})
+    assert upload(bucket, *go) == (2, ("another-bucket holds no state/published.json, so it is not the publisher's "
+                                       "private bucket. Nothing was uploaded. Use the publish stack's "
+                                       "StateBucketName output.\n"))
+    assert list(bucket.objects) == ["index.html"]
+
+
+@pytest.mark.parametrize("name", ["s3://the-state-bucket", "the-state-bucket/", ""])
+def test_what_is_no_buckets_name_is_said_in_one_line(tool, here, tmp_path, capsys, name):
+    """By boto3's own check of a name, made before it sends anything. The address is this machine's, where nothing
+    listens, so that no test reaches AWS whatever that check does."""
+    def opener(name: str) -> S3Bucket:
+        return S3Bucket(boto3.client("s3", region_name="il-central-1", endpoint_url="http://127.0.0.1:9",
+                                     aws_access_key_id="x", aws_secret_access_key="x"), name)
+    given = ["upload", "--from", str(tmp_path / "inputs"), "--state-bucket", name, "--go"]
+    assert tool.main(given, opener=opener) == 2
+    out, err = capsys.readouterr()
+    assert out == "" and err == (f"{name!r} is not a bucket's name. Use the publish stack's StateBucketName output as "
+                                 "it is, without s3://. Nothing was uploaded.\n")
+
+
+def test_an_aws_error_is_one_plain_line(tool, upload, here, tmp_path, capsys):
+    refused = ClientError({"Error": {"Code": "AccessDenied", "Message": "Access Denied"}}, "PutObject")
+    said = ("Stopped by an AWS error: An error occurred (AccessDenied) when calling the PutObject operation: Access "
+            "Denied. ")
+    before = "Nothing was uploaded. Mend it and run the same command again.\n"
+    bucket = state()
+    bucket.fail["read", STATE_KEY] = [refused]
+    assert upload(bucket, "--go") == (2, said + before)
+    bucket = state()
+    bucket.fail["put_new", weather_key(RUNS[1])] = [refused]
+    code, out = upload(bucket, "--go")
+    assert code == 2 and out == HERE + "0. To upload: 3.\n" + said + (
+        "Some files may be up already: the same command sends the rest.\n")
+    assert upload(bucket, "--go")[1].endswith("In the bucket already: 1. To upload: 2.\nUploaded: 2.\n")
+
+    def opener(name: str):
+        raise ProfileNotFound(profile="flights-sam")
+    given = ["upload", "--from", str(tmp_path / "inputs"), "--state-bucket", "b"]
+    assert tool.main(given, opener=opener) == 2
+    said = "Stopped by an AWS error: The config profile (flights-sam) could not be found. "
+    assert capsys.readouterr().err == said + before
 
 
 def test_nothing_to_upload_and_another_identity_are_refused(tool, upload, here, tmp_path, capsys):

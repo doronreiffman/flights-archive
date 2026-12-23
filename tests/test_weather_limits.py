@@ -238,7 +238,7 @@ def twenty(outcome=lambda n: "departed") -> tuple[list[dict], list[dict], list[d
 
 SAID = """\
 Flights counted: 20, each by the forecast of its own night. No file for their night: 1 more.
-No flight's result was looked at.
+No flight's result was set beside the weather.
 
 The weather on file, from 20 nights:
 Gusts: 0.8% of readings missing. The highest is 65 km/h.
@@ -278,7 +278,8 @@ def test_airports_with_no_position_are_named_once(tool, folder):
         r["airport"] = "ZZZ"
     said, code = tool.report(table, obs, snaps, Folder(folder))
     assert code == 0 and said.count("ZZZ") == 1
-    assert "\nNo flight's result was looked at.\nNo position, so their own weather is not known: ZZZ.\n\n" in said
+    assert ("\nNo flight's result was set beside the weather.\n"
+            "No position, so their own weather is not known: ZZZ.\n\n") in said
     assert "  None at: TLV\n" in said and "AAA" not in said  # 17 flights are left there
 
 
@@ -334,6 +335,14 @@ def test_the_command_reads_a_built_model_and_writes_nothing(tool, folder, tmp_pa
     assert capsys.readouterr().err == f"No weather file in {tmp_path / 'none'}.\n"
     assert tool.main(["--model", str(tmp_path / "none"), "--inputs", str(folder)]) == 2
     assert capsys.readouterr().err == f"No model in {tmp_path / 'none'}.\n"
+    damaged = folder / weather_key(datetime(2026, 11, 1, 12))
+    whole = damaged.read_bytes()
+    damaged.write_bytes(b"")
+    assert tool.main([*given, str(folder)]) == 2
+    out, err = capsys.readouterr()
+    assert out == "" and err.count("\n") == 1
+    assert err.endswith(f"Delete {damaged} and fetch again.\n")
+    damaged.write_bytes(whole)
     (folder / weather_key(datetime(2026, 11, 3, 12))).unlink()  # the one night's file they are read by
     assert tool.main([*given, str(folder)]) == 2
     out, err = capsys.readouterr()
