@@ -723,7 +723,7 @@ Every AWS command uses `--profile flights-sam --region il-central-1`, after `aws
 
 **2026-12-24, before Task 12 was built.**
 
-25. **In a rebuilt night, a cancelled flight counts for the blend once it was cancelled for good:** from the latest of its cancelled numbers' last unbroken stretch of CANCELED and its other numbers' last sighting. The plan said the latest first CANCELED listing. For a flight whose partner number stayed listed, or one put back on the list and cancelled again, that let the flight's own result into the records it was scored from, which would flatter the blend. The learned pair does not hang on this, since the new formula's records wait 48 hours; only the answer "ahead of the blend" could. The price: such a flight is missing from the blend's records during its first cancelled stretch, one of the late changes of result the design accepts.
+25. **In a rebuilt night, a cancelled flight counts for the blend once it was cancelled for good:** from the latest of its cancelled numbers' last unbroken stretch of CANCELED and the first list that no longer showed its other numbers. The plan said the latest first CANCELED listing. For a flight whose partner number stayed listed, or one put back on the list and cancelled again, that let the flight's own result into the records it was scored from, which would flatter the blend. The learned pair does not hang on this, since the new formula's records wait 48 hours; only the answer "ahead of the blend" could. The price: such a flight is missing from the blend's records during its first cancelled stretch, one of the late changes of result the design accepts.
 
 ## Questions for the owner
 
