@@ -699,6 +699,12 @@ Every AWS command uses `--profile flights-sam --region il-central-1`, after `aws
 13. **A weather value below 0 or above 1,000,000 reads as missing**, like an empty one: a filler such as -999 for visibility would otherwise flag every flight at that airport. A reply that gives an hour twice, or times that are not on the hour, counts as not arrived. The one real reply on file has no such value. Task 21, Step 4 looks for fillers in the real replies, high ones too, before the tag.
 14. **A reply with no hour in which all three values are given does not count as arrived** for the "third night in a row" alarm (Tasks 4 and 7). A service that answers with nothing but empty values would otherwise never set it off. The flags read such a reply as it is.
 
+**2026-12-23, after the reviews of Tasks 4 and 10.**
+
+15. **Task 12's rebuilt nights** take, for the airport's total and its time-left rows, only flights whose ending the list had shown by 01:30 of that night. `counting.flights(table, that moment)` alone takes each result from the end of the record, so a flight whose ending came later would get in. The delay half does this already.
+16. **A chance file says its own version from the recipe** (`chances.body` takes none), its rows also hold the other airport, and `chances.read` gives them back in the types they were written from. A row in another shape, or a weather file whose run is not its name's, stops the night: read in silence, it would leave flights unscored or set flags from another night.
+17. **Order.** Task 10 was built beside Task 4, and Tasks 11 and 9 beside Tasks 6 and 7: none of them reads the other's output, and they share only `scripts/mutation_check.py`.
+
 ## Questions for the owner
 
 1. **Should the new steps run for some nights before the rules are frozen?** Recommended: yes, until five nights in a row are clean, whatever that takes. It costs about a quarter of a cent a night and moves the start by those nights. Without it the first real night is also the first time AWS calls the weather service and writes a chance file, and a fault then found in a held file costs a whole version. During those nights "How this works" still says "The site doesn't look at the weather or the news": true of every chance it shows, though the site is already fetching weather. If you would rather change it first, W-how-8's first line names no tag and can go live with M4. If you say no to the rehearsal, Task 26 shrinks to its deploy, drill, dry run and proof.
