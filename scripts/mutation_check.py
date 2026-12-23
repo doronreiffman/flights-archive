@@ -141,6 +141,10 @@ PUBLISHER_NOTES = ("src/publisher/notes.py", ["tests/test_publisher_notes.py"])
 # nothing; the board's age, the wording and the guards stop a night before the upload; the dated note after the
 # listing matched, the email only when a name waits, the state last; the work folder, the pings and the drill.
 PUBLISHER_HANDLER = ("src/publisher/handler.py", ["tests/test_publisher_handler.py"])
+# The weather service's one module (src/publisher/open_meteo.py, docs/forecast-model.md, "Where it runs"): the first
+# refusal stops the calls within moments of its first lines, whatever its body holds, and nothing is asked twice; a
+# fault loses one airport alone, 90 seconds in all, no redirect followed, the airports called in the order given.
+OPEN_METEO = ("src/publisher/open_meteo.py", ["tests/test_publisher_open_meteo.py"])
 # The publish stack (publish-stack/, docs/nightly-site.md, sections 1, 5, 6, 8 and 10): its template, the layer's
 # DuckDB and tzdata pins and the folder's own samconfig.toml; and the development requirements' tzdata, the release CI
 # tests the site's Israel time with. The deploy script's tests read the folder's samconfig.toml too: the script refuses
@@ -1533,6 +1537,16 @@ COLLECTOR_MUTATIONS = {
     "record check: the Mac's zone path left out": (RECORD_CHECK, '        f"zone path: mac {json.dumps(list(zoneinfo.TZPATH))}, read before the tzdata package; the dry run\'s note holds "\n        "none (its summary\'s tzpath does)",\n', ""),
     "record check: a stored result printed as none": (RECORD_CHECK, '        "stored result: none" if found is None else\n', '        "stored result: none" if True else\n'),
     "record check: another Python a difference": (RECORD_CHECK, '    if doc["exit_code"] != ran.exit_code:\n', '    if doc["code"]["python"] != platform.python_version():\n        lines.append("python differs")\n    if doc["exit_code"] != ran.exit_code:\n'),
+    # the weather fetch
+    "forecast: calls go on after a refusal": (OPEN_METEO, "        if refusals:\n", "        if False:\n"),
+    "forecast: a refusal asked again": (OPEN_METEO, "            reply = get(url(position, run), min(CALL_S, seconds))\n", "            reply = get(url(position, run), min(CALL_S, seconds))\n            if refusal(reply) is not None:\n                reply = get(url(position, run), min(CALL_S, seconds))\n"),
+    "forecast: a 404 is not a refusal": (OPEN_METEO, "    if 400 <= reply.status <= 499:\n", "    if 400 <= reply.status <= 499 and reply.status != 404:\n"),
+    "forecast: no total limit": (OPEN_METEO, "        return TOTAL_S - (clock() - start)\n", "        return TOTAL_S\n"),
+    "forecast: redirects followed": (OPEN_METEO, "_OPENER = urllib.request.OpenerDirector()\n", "_OPENER = urllib.request.build_opener()\n"),
+    "forecast: Ben Gurion not first": (OPEN_METEO, "for code, position in places]", "for code, position in reversed(places)]"),
+    "forecast: one lost airport ends the fetch": (OPEN_METEO, "            return None, f\"{type(err).__name__}: {str(err)[:SHOWN]}\"\n", "            refusals.append(f\"{type(err).__name__}: {str(err)[:SHOWN]}\")\n            return None, refusals[0]\n"),
+    "forecast: a nested refusal stops the night": (OPEN_METEO, "    except (ValueError, RecursionError):", "    except ValueError:"),
+    "forecast: a slow refusal read to its end": (OPEN_METEO, "            ends = min(ends, time.monotonic() + REFUSED_S)\n", "            pass\n"),
     "forecast: on with one pair": (RECIPE, "return all(half in self.weights for half in HALVES)", "return any(half in self.weights for half in HALVES)"),
     "forecast: a start without weights accepted": (RECIPE, "        if self.start is not None and not self.on:\n", "        if False:\n"),
     "forecast: label order changed": (FREE_DISPLAY, '    if "open" in outcomes:\n        return UPCOMING if f.key[2] > last_fetch else NO_NEWS_YET  # key[2]: the slot\'s scheduled time\n    if "canceled" in outcomes:\n        return CANCELLED\n', '    if "canceled" in outcomes:\n        return CANCELLED\n    if "open" in outcomes:\n        return UPCOMING if f.key[2] > last_fetch else NO_NEWS_YET\n'),

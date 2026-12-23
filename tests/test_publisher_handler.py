@@ -1,7 +1,8 @@
 """The nightly site publish (docs/nightly-site.md, "What one night does", steps 1 to 13; "Freshness"; "The wording
 check"; section 7, the alerts, the summary and the drill; section 8, the email; section 10, the work folder and the
 extension check; "The dated note"): run() on in-memory buckets, its pings, its summary, the configuration, and the
-guards that keep src/publisher/ off the collector's code, the frozen record and the network."""
+guards that keep src/publisher/ off the collector's code and the frozen record, and off the network but for the one
+module that calls the weather service."""
 from __future__ import annotations
 
 import ast
@@ -11,6 +12,7 @@ import inspect
 import json
 import logging
 import platform
+import re
 import shutil
 import sys
 import zoneinfo
@@ -27,7 +29,7 @@ from model.build import TABLES
 from model.stage import fingerprint
 from nightly.bucket import ConditionFailed, MemoryBucket
 from nightly.handler import ExtensionError
-from publisher import notes
+from publisher import notes, open_meteo
 from publisher.bucket import MemorySiteBucket
 from publisher.handler import (MAX_AGE, WORK_DIR, Config, DrillError, TooOld, WordingError, parse_event, run)
 from publisher.site import CACHE_CONTROL, SITE_CODE_SHA256, TYPES, SiteError, list_sha256, site_files
@@ -768,6 +770,8 @@ def test_the_clock_must_be_utc(world, pages):
 
 ALLOWED = {"boto3", "botocore", "duckdb", "model", "nightly", "timeline", "publisher"}  # beside the standard library
 BANNED = ("collector", "timeline.record", "urllib", "http", "requests")
+HTTP_MODULE = PUBLISHER / "open_meteo.py"  # the one module that may call out: the weather service's
+HTTP = ("urllib", "http")  # what it may import that no other may
 WALKED = sorted(PUBLISHER.glob("*.py")) + [Path(timeline.sentences.__file__)]
 
 
@@ -789,8 +793,9 @@ def misdeeds(path: Path, source: str | None = None) -> list[str]:
     """Each import that src/publisher/ may not make, each setattr call, and each assignment to an attribute of any
     name but self, in the file."""
     tree = ast.parse(source if source is not None else path.read_text(encoding="utf-8"))
+    refused = [banned for banned in BANNED if path != HTTP_MODULE or banned not in HTTP]
     bad = [f"imports {name}" for name in imported(path, source)
-           if any(name == banned or name.startswith(banned + ".") for banned in BANNED)
+           if any(name == banned or name.startswith(banned + ".") for banned in refused)
            or name.split(".")[0] not in ALLOWED | sys.stdlib_module_names]
     for node in ast.walk(tree):
         if isinstance(node, ast.Call) and (
@@ -844,6 +849,18 @@ def test_the_guard_refuses_what_publisher_may_not_do(source):
 ])
 def test_the_guard_allows_the_rest(source):
     assert misdeeds(PUBLISHER / "x.py", source) == []
+
+
+def test_only_the_weather_module_may_call_out():
+    assert HTTP_MODULE in WALKED
+    for source in ("import urllib.request", "from urllib import parse", "import http.client"):
+        assert misdeeds(PUBLISHER / "handler.py", source) != []
+        assert misdeeds(HTTP_MODULE, source) == []
+    for source in ("import collector", "from timeline.record import TAG", "import requests", "x.y = 1"):
+        assert misdeeds(HTTP_MODULE, source) != []
+    text = HTTP_MODULE.read_text(encoding="utf-8")
+    assert re.findall(r"[\w.-]+\.(?:com|org|net|io|gov|il)\b", text) == [open_meteo.HOST]  # no other host's name in it
+    assert set(re.findall(r"\w+://[^/\"]*", text)) == {"https://{HOST}"}
 
 
 def test_nothing_but_tests_turns_the_sentence_checks_off():
