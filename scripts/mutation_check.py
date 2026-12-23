@@ -169,6 +169,9 @@ DEPLOY_PUBLISH = ("scripts/deploy_publish.sh", ["tests/test_deploy_publish.py"])
 # same model, by key, size, SHA-256 and content type, with both code fingerprints checked first (docs/nightly-site.md,
 # "Deploy and prove").
 PUBLISH_CHECK = ("scripts/publish_check.py", ["tests/test_publish_check.py"])
+# The script that fetches what the nightly job last published from (scripts/fetch_published.py): the build the state
+# file names, the stored weather and chance files, a folder in use refused, nothing kept of a run that stopped.
+FETCH_PUBLISHED = ("scripts/fetch_published.py", ["tests/test_fetch_published.py"])
 # The forecast model's one-time tools: the past nights' weather, paced and resumable, and the count that sets the
 # bad-weather limits with no result beside it (docs/forecast-model.md, "Bad weather: the one new factor").
 PAST_WEATHER = ("scripts/past_weather.py", ["tests/test_past_weather.py"])
@@ -1378,6 +1381,18 @@ COLLECTOR_MUTATIONS = {
     "publish check: model code not compared": (PUBLISH_CHECK, '    if own != doc["model_fingerprint"]:\n', "    if False:\n"),
     "publish check: exit 0 on a difference": (PUBLISH_CHECK, "    return 1 if lines else 0\n", "    return 0\n"),
     "publish check: the oldest dry run read": (PUBLISH_CHECK, "    key = max(item.key for item in items)\n", "    key = min(item.key for item in items)\n"),
+    "publish check: inputs not fetched": (PUBLISH_CHECK, '        fetch_listed(states, doc["inputs"], inputs)\n', "        inputs.mkdir()\n"),
+    "publish check: every stored file fetched, not the listed ones": (PUBLISH_CHECK, '        fetch_listed(states, doc["inputs"], inputs)\n', '        fetch_listed(states, [{"key": i.key, "size": i.size, "sha256": hashlib.sha256(states.read(i.key)[0]).hexdigest()} for p in ("weather/", "chances/") for i in states.list(p)], inputs)\n'),
+    "publish check: an empty list of inputs taken as none": (PUBLISH_CHECK, '    if "inputs" in doc:', '    if doc.get("inputs"):'),
+    "publish check: an input's hash not checked": (PUBLISH_CHECK, ' or hashlib.sha256(body).hexdigest() != item["sha256"]:\n', ":\n"),
+    "publish check: a listed key taken as a path unchecked": (PUBLISH_CHECK, "            parse_key(key)\n", "            pass\n"),
+    "publish check: a half-removed model taken for an AWS error": (PUBLISH_CHECK, " not in MISSING_CODES:\n", ":\n"),
+    "publish check: every AWS error taken for a model gone": (PUBLISH_CHECK, " not in MISSING_CODES:\n", " is None:\n"),
+    "publish check: a manifest that is no JSON object read on": (PUBLISH_CHECK, "    if not isinstance(manifest, dict):\n", "    if False:\n"),
+    "publish: a folder from before the inputs": (PUBLISH, "if ! grep -q '^inputs: ' \"$SITE/.timeline-site\"; then", "if false; then"),
+    "fetch published: the newest model, not the published one": (FETCH_PUBLISHED, '    build_id = published["model_build_id"]\n', '    build_id = __import__("json").loads(models.read("latest.json")[0])["build_id"]\n'),
+    "fetch published: a folder in use written to": (FETCH_PUBLISHED, "        check_work(args.out)  # a local refusal comes before the identity check\n", ""),
+    "fetch published: half of a stopped run kept": (FETCH_PUBLISHED, "            shutil.rmtree(folder, ignore_errors=True)\n", "            pass\n"),
     "recorder: versions of another key counted": (RECORDER_BUCKET, ' if entry["Key"] == key]', "]"),
     "recorder: version listing stops after the first page": (RECORDER_BUCKET, '            if not page.get("IsTruncated"):\n', "            if True:\n"),
     "recorder: delete markers not listed": (RECORDER_BUCKET, '            markers += _ids_at(key, page.get("DeleteMarkers", []))\n', ""),
