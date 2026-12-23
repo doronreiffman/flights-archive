@@ -145,6 +145,10 @@ PUBLISHER_HANDLER = ("src/publisher/handler.py", ["tests/test_publisher_handler.
 # refusal stops the calls within moments of its first lines, whatever its body holds, and nothing is asked twice; a
 # fault loses one airport alone, 90 seconds in all, no redirect followed, the airports called in the order given.
 OPEN_METEO = ("src/publisher/open_meteo.py", ["tests/test_publisher_open_meteo.py"])
+# Learning the forecast's weights (src/timeline/learn.py, docs/forecast-model.md, "What is learned, and when"): each
+# night's records as the list had shown them, the night a flight is read from, every pair and the blend scored on the
+# same flights, ties, and what the command says.
+LEARN = ("src/timeline/learn.py", ["tests/test_forecast_learn.py"])
 # The publish stack (publish-stack/, docs/nightly-site.md, sections 1, 5, 6, 8 and 10): its template, the layer's
 # DuckDB and tzdata pins and the folder's own samconfig.toml; and the development requirements' tzdata, the release CI
 # tests the site's Israel time with. The deploy script's tests read the folder's samconfig.toml too: the script refuses
@@ -1549,6 +1553,29 @@ COLLECTOR_MUTATIONS = {
     "forecast: one lost airport ends the fetch": (OPEN_METEO, "            return None, f\"{type(err).__name__}: {str(err)[:SHOWN]}\"\n", "            refusals.append(f\"{type(err).__name__}: {str(err)[:SHOWN]}\")\n            return None, refusals[0]\n"),
     "forecast: a nested refusal stops the night": (OPEN_METEO, "    except (ValueError, RecursionError):", "    except ValueError:"),
     "forecast: a slow refusal read to its end": (OPEN_METEO, "            ends = min(ends, time.monotonic() + REFUSED_S)\n", "            pass\n"),
+    # the forecast's weights learned
+    "learn: the end's records": (LEARN, "    shown = [p for p in facts if p.at <= board]\n", "    shown = list(facts)\n"),
+    "learn: the 01:30 list itself left out": (LEARN, "if p.at <= board]", "if p.at < board]"),
+    "learn: the last list that showed it flown": (LEARN, "min((s.from_at for fid in f.numbers", "max((s.from_at for fid in f.numbers"),
+    "learn: a flight that never flew in a record": (LEARN, "for f in flights_ if f.result == \"operated\"}", "for f in flights_}"),
+    "learn: airport's share not closed": (LEARN, " and p.flight.key[2] <= closed_until]) for d in", "]) for d in"),
+    "learn: the airport's share takes flights not shown yet": (LEARN, "for p in shown\n                              if p.flight.key[0] == d", "for p in facts\n                              if p.flight.key[0] == d"),
+    "learn: the model's airline both ways": (LEARN, "pooled._tally(((p.flight.airline, p.flight.key[0]), p.y) for p in shown)", "pooled._tally(((p.flight.airline, d), p.y) for p in shown for d in \"DA\")"),
+    "learn: the day's own night": (LEARN, "weather.night_of(c.t)", "c.t.date()"),
+    "learn: a flight not in the 24-hour row scored": (LEARN, "if c.h == ROW and c.flight.key in facts:", "if c.h == 12 and c.flight.key in facts:"),
+    "learn: a flight scored by its partner's number": (LEARN, "lead = blend.lead(c.flight, by_id)", "lead = by_id[c.flight.numbers[0]]"),
+    "learn: holes in the lists ignored": (LEARN, "counting.holes(snaps)", "()"),
+    "learn: level in the score": (LEARN, "pooled.raw(half, ours, p.key, p.airline, ROW, w)", "pooled.chance(pooled.raw(half, ours, p.key, p.airline, ROW, w), pooled.figures(half, ours, past, w), \"unknown\", False)"),
+    "learn: the blend scored on other flights": (LEARN, "            blends.append((theirs - p.y) ** 2)\n", "            if p.key in blended.numbers:\n                blends.append((theirs - p.y) ** 2)\n"),
+    "learn: no chance scored as 0": (LEARN, "                continue\n", "                theirs, chances = 0.0, [0.0] * len(PAIRS)\n"),
+    "learn: a night's records once a flight": (LEARN, "        for p in past:\n            chances", "        for p in past:\n            ours, blended = _night(night, facts.values())\n            chances"),
+    "learn: highest score wins": (LEARN, "best = min(scores.values())", "best = max(scores.values())"),
+    "learn: a tie to the smaller": (LEARN, "winner = max(w for w in PAIRS", "winner = min(w for w in PAIRS"),
+    "learn: a tie split by the computer's rounding": (LEARN, "return round(math.fsum(gaps) / len(gaps), PLACES)", "return math.fsum(gaps) / len(gaps)"),
+    "learn: 500 not an end of the ladder": (LEARN, "in (LADDER[0], LADDER[-1]) for weight", "in LADDER[:1] for weight"),
+    "learn: level with the blend counted as ahead": (LEARN, "return self.score < self.blend_score", "return self.score <= self.blend_score"),
+    "learn: the file named by the model's folder": (LEARN, "args.out / f\"{last:%Y%m%dT%H%M%SZ}\"", "args.out / args.model.name"),
+    "learn: cancellations not refused": (LEARN, "    if half != DELAYS:\n", "    if False:\n"),
     "forecast: on with one pair": (RECIPE, "return all(half in self.weights for half in HALVES)", "return any(half in self.weights for half in HALVES)"),
     "forecast: a start without weights accepted": (RECIPE, "        if self.start is not None and not self.on:\n", "        if False:\n"),
     "forecast: label order changed": (FREE_DISPLAY, '    if "open" in outcomes:\n        return UPCOMING if f.key[2] > last_fetch else NO_NEWS_YET  # key[2]: the slot\'s scheduled time\n    if "canceled" in outcomes:\n        return CANCELLED\n', '    if "canceled" in outcomes:\n        return CANCELLED\n    if "open" in outcomes:\n        return UPCOMING if f.key[2] > last_fetch else NO_NEWS_YET\n'),
