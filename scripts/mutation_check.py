@@ -1554,6 +1554,9 @@ COLLECTOR_MUTATIONS = {
     "forecast: the night from 01:30": (WEATHER, "moment.time() >= WRITTEN", "moment.time() >= BOARD"),
     "forecast: any units accepted": (WEATHER, 'if any(reply["hourly_units"][name] != unit for name, unit in UNITS.items()):', "if False:"),
     "forecast: an offset accepted": (WEATHER, 'if reply["utc_offset_seconds"] != 0:', "if False:"),
+    "forecast: a filler of -999 read as a figure": (WEATHER, "return float(value) if 0 <= value <= MOST else None", "return float(value) if value <= MOST else None"),
+    "forecast: a repeated hour accepted": (WEATHER, "if len(set(times)) < len(times):", "if False:"),
+    "forecast: seconds left in the hour": (WEATHER, "when.replace(minute=0, second=0, microsecond=0)", "when.replace(minute=0)"),
 }
 
 MUTATIONS = {name: (MODEL, old, new) for name, (old, new) in MODEL_MUTATIONS.items()} | COLLECTOR_MUTATIONS

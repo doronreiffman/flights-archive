@@ -98,9 +98,8 @@ def test_the_positions_are_the_tables(monkeypatch):
 
 # --- bad weather at one airport --------------------------------------------------------------------
 
-@pytest.mark.parametrize("minute", [0, 20, 59])
-def test_the_three_hours(minute):
-    when = at(10, minute)
+@pytest.mark.parametrize("when", [at(10), at(10, 20), at(10, 59), at(10, 20) + timedelta(seconds=30.5)], ids=str)
+def test_the_three_hours(when):
     assert [hour for hour in range(24) if tripped(day({hour: GUSTY}), when, LIMITS)] == [9, 10, 11]
     assert [hour for hour in range(24) if reads(day({hour: GUSTY}), when, LIMITS)] == [9, 10, 11]
     assert reads(day({8: GUSTY, 12: GUSTY}), when, LIMITS) is False
@@ -117,7 +116,7 @@ def test_the_three_hours_across_midnight():
     (three(visibility=(24140, 24140, 999)), "visibility", True), (three(visibility=(1000,) * 3), "visibility", False),
     (three(snow=(0.4, 0.3, 0.3)), "snow", True), (three(snow=(0.21, 0.70, 0.09)), "snow", True),
     (three(snow=(0.01, 0.29, 0.70)), "snow", True),  # they add up to a hair under 1 without the rounding
-    (three(snow=(0.4, 0.3, 0.2)), "snow", False),
+    (three(snow=(0.4, 0.3, 0.2)), "snow", False), (three(snow=(0.35, 0.35, 0.28)), "snow", False),
 ])
 def test_each_limit_at_its_edge(hours, limit, bad):
     assert tripped(hours, at(10), LIMITS) == ((limit,) if bad else ())
@@ -191,6 +190,9 @@ def reply(top: dict | None = None, units: dict | None = None, hourly: dict | Non
                    "snowfall": [None, 0.07] + [0] * 118} | (hourly or {})} | (top or {}))
 
 
+LISTS = json.loads(reply())["hourly"]
+
+
 def test_a_good_reply(any_machine):
     hours = hours_of(reply())
     assert list(hours) == [FIRST + timedelta(hours=n) for n in range(120)]
@@ -200,11 +202,28 @@ def test_a_good_reply(any_machine):
     assert flag("D", "TLV", datetime(2026, 12, 10, 15), {"TLV": hours}, LIMITS) == Flag("no", ())
 
 
+@pytest.mark.parametrize("name", ["wind_gusts_10m", "visibility", "snowfall"])
+@pytest.mark.parametrize("value, read", [
+    (0, 0.0), (-0.0, 0.0), (-0.1, None), (-999, None), (1_000_000, 1_000_000.0), (1_000_001, None), (1e308, None),
+])
+def test_a_value_no_weather_has_reads_as_a_null(name, value, read):
+    """A filler such as -999, or a slip: the reply does not say, and the rest of it stands."""
+    column = ["wind_gusts_10m", "visibility", "snowfall"].index(name)
+    good = hours_of(reply())
+    hours = hours_of(reply(hourly={name: LISTS[name][:3] + [value] * 3 + LISTS[name][6:]}))
+    for n, hour in enumerate(good):
+        expected = list(good[hour])
+        if 3 <= n < 6:
+            expected[column] = read
+        assert hours[hour] == tuple(expected)
+    if read is None:
+        assert reads(hours, FIRST + timedelta(hours=4), LIMITS) is None
+
+
 def without(name: str) -> str:
     return json.dumps({key: value for key, value in json.loads(reply()).items() if key != name})
 
 
-LISTS = json.loads(reply())["hourly"]
 MALFORMED = {
     "nothing": "", "cut at once": "{", "cut late": reply()[:-40], "a list": "[]", "null": "null", "a number": "3",
     "a text": '"hourly"', "nested too deep": "[" * 100_000,
@@ -214,6 +233,9 @@ MALFORMED = {
     "a null for a list": reply(hourly={"visibility": None}), "a number for a list": reply(hourly={"snowfall": 0}),
     "times as numbers": reply(hourly={"time": [1797076800 + 3600 * n for n in range(120)]}),
     "times as words": reply(hourly={"time": ["soon"] * 120}),
+    "an hour repeated": reply(hourly={"time": LISTS["time"][:119] + LISTS["time"][118:119]}),
+    "every hour at half past": reply(hourly={"time": [stamp.replace(":00", ":30") for stamp in LISTS["time"]]}),
+    "one hour a second late": reply(hourly={"time": LISTS["time"][:119] + [LISTS["time"][119] + ":01"]}),
 } | {f"{name} cut short": reply(hourly={name: values[:119]}) for name, values in LISTS.items()} | {
     f"{name} one too long": reply(hourly={name: values + values[-1:]}) for name, values in LISTS.items()} | {
     f"{type(value).__name__} {str(value)[:4]} in a list": reply(hourly={"wind_gusts_10m": [27.0] * 119 + [value]})

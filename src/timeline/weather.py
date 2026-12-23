@@ -21,6 +21,7 @@ BOARD = time(1, 30)   # and as made from the list of this time
 KMH = 800
 EARTH_KM = 6371.0
 UNITS = {"wind_gusts_10m": "km/h", "visibility": "m", "snowfall": "cm"}  # in the order of a reading
+MOST = 1_000_000  # no weather has a value above this, or below 0, in any of the three units
 
 Reading = tuple[float | None, float | None, float | None]  # gusts, visibility, snowfall; None where the reply has none
 Hours = dict[datetime, Reading]
@@ -53,24 +54,27 @@ def tonights_run(last: datetime) -> datetime:
 
 def hours_of(text: str) -> Hours | None:
     """The reply's readings by the hour, or None when it is not the service's reply in the form and the units asked
-    for. A null stays None."""
+    for. A null stays None, and a value no weather has reads as one."""
     try:
         reply = json.loads(text)
         if reply["utc_offset_seconds"] != 0:
             return None
         if any(reply["hourly_units"][name] != unit for name, unit in UNITS.items()):
             return None
+        times = [_hour(stamp) for stamp in reply["hourly"]["time"]]
+        if len(set(times)) < len(times):  # of two readings for one hour, one would be lost
+            return None
         columns = [map(_figure, reply["hourly"][name]) for name in UNITS]
         return {hour: (gusts, visibility, snow) for hour, gusts, visibility, snow
-                in zip(map(_hour, reply["hourly"]["time"]), *columns, strict=True)} or None
+                in zip(times, *columns, strict=True)} or None
     except (KeyError, TypeError, ValueError, OverflowError, RecursionError):
         return None
 
 
 def _hour(stamp: str) -> datetime:
     hour = datetime.fromisoformat(stamp)
-    if hour.tzinfo is not None:
-        raise ValueError("a time with an offset of its own")
+    if hour.tzinfo is not None or hour.replace(minute=0, second=0, microsecond=0) != hour:
+        raise ValueError("a time with an offset of its own, or not on the hour")
     return hour
 
 
@@ -79,7 +83,7 @@ def _figure(value: object) -> float | None:
         return None
     if type(value) not in (int, float) or not math.isfinite(value):  # true is no number here, nor is NaN
         raise ValueError("not a number")
-    return float(value)
+    return float(value) if 0 <= value <= MOST else None
 
 
 # --- when a plane is due -----------------------------------------------------------------------------
