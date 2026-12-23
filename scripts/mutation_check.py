@@ -1853,6 +1853,7 @@ COLLECTOR_MUTATIONS = {
     "learn: a partner still listed not waited for": (LEARN, "max(since(fid) for fid in f.numbers)", 'max(since(fid) for fid in f.numbers if by_id[fid]["outcome"] == "canceled")'),
     "learn: a partner listed to the end of the record passed over": (LEARN, "if following < len(lists) else datetime.max", 'if following < len(lists) else number["last_seen_at"]'),
     "learn: a partner gone from its last sighting": (LEARN, "return lists[following] if", 'return number["last_seen_at"] if'),
+    "learn: a partner gone from the next list's last sighting": (LEARN, 'lists = [s["fetched_at"] for s in snaps]', 'lists = [s["confirmed_until"] for s in snaps]'),
     "learn: a flown flight waits for its partner's last sighting": (LEARN, 'for f in flights_ if f.result == "cancelled"}', 'for f in flights_ if f.result != "unknown"}'),
     "learn: a flight cancelled once its first number was": (LEARN, "max(since(fid) for fid in f.numbers)", "min(since(fid) for fid in f.numbers)"),
     "learn: curve from the end's rows": (LEARN, "_rate(p for p in closed if h in p.rows)", "_rate(p for p in facts if h in p.rows)"),

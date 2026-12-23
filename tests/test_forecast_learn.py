@@ -70,9 +70,11 @@ def daily(airline: str, flight_no: str, hour: int, late: int, days: int = 10, **
 
 
 def archive(*cases: Case, last: datetime = LAST) -> tuple[list[dict], list[dict], list[dict]]:
-    """The model of the cases, with a list on every hour and half past it from 31 October, and one from `last`."""
+    """The model of the cases, with a list on every hour and half past it from 31 October, each seen again ten minutes
+    later, and one from `last`."""
     lists = [T(1, 0) - 24 * H + n * 30 * MINUTE for n in range(48 * 21)]
-    return [row for row, _ in cases], [o for _, own in cases for o in own], board(*(t for t in lists if t < last), last)
+    snaps = board(*((t, t + 10 * MINUTE) for t in lists if t < last), last)
+    return [row for row, _ in cases], [o for _, own in cases for o in own], snaps
 
 
 def rebuilt(night: date, *cases: Case, half: str = "delays") -> tuple[pooled.Records, blend.Records]:
