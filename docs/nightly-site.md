@@ -86,7 +86,7 @@ What the owner does today is in [publishing.md](publishing.md), "Code changes" a
 | Reads the terms page's update date before the upload | A monthly reading with a reminder (my call 2) |
 | Re-reads the five sentences on "How this works" that rest on the data | Four build checks and one reworded sentence (my call 3) |
 | `publish.sh`: the AWS identity check | The function's role, which can write only the buckets named here |
-| `publish.sh`: the build's marker and the path characters | The function builds the folder itself in an emptied work folder; an allowlist of file types |
+| `publish.sh`: the build's marker, what it says of the stored files, and the path characters | The function builds the folder itself in an emptied work folder; an allowlist of file types |
 | `publish.sh`: the wording check, `timeline.check` | The same check, run by the function before any upload |
 | `publish.sh`: the bucket name must start with `flights-archive-site-sitebucket-` | The same guard, in the function |
 | `publish.sh`: five typed uploads with `--delete`, `max-age=300` | The same content types and header; deletions last and limited |
@@ -479,7 +479,7 @@ The Mac stops being the site's source. It keeps three jobs:
 
 - **Development and the owner's eyes.** A change of words is built and read on the Mac before its deploy.
 - **The proof**, after any change to DuckDB, Python or the processor type, as the model's comparison is rerun.
-- **The fallback.** `scripts/publish.sh` stays as it is. What it uploads lasts until the next night's publish, so a wording change that should stay needs a deploy. It writes no dated note.
+- **The fallback.** `scripts/publish.sh` stays, with one more refusal since the forecast model: a folder built before it. What it uploads lasts until the next night's publish, so a wording change that should stay needs a deploy. It writes no dated note.
 
 The record's files were to be written on the Mac until the follow-on, which is live since 2026-12-22 ([nightly-record.md](nightly-record.md)).
 
