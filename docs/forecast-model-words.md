@@ -1,6 +1,6 @@
 # The forecast model's words (q28)
 
-Status: a draft for my approval, written 2026-12-23 by an agent (Opus 5.6) and reviewed the same day by a fresh one; what held up is folded in. Nothing here is approved, built or on the site. It holds the words for the design in [forecast-model.md](forecast-model.md). The build plan's tasks and tests quote them by id.
+Status: approved by me on 2026-12-24, with my answers to its questions at the end. Written 2026-12-23 by an agent (Opus 5.6) and reviewed the same day by a fresh one; what held up is folded in. Nothing here is built or on the site. It holds the words for the design in [forecast-model.md](forecast-model.md). The build plan's tasks and tests quote them by id.
 
 Grade: the site's own. Every page line is written to my test: a 60-year-old reads it aloud without pausing. Every page line below was run, with sample values in its slots, through `scan` in `src/timeline/check.py` as it stands: no hit.
 
@@ -587,3 +587,5 @@ Some of them, filled in:
 6. **Where the credit stands.** In the footer, beside the flight data's source, and once more right after the bad-weather line on the pages that show one, because Open-Meteo's licence asks for the link next to the place its data are displayed. Recommended. Otherwise only under the chances, on every page: on most pages the weather is not mentioned, and a credit there would raise a question the page doesn't answer.
 7. **The terms.** W-docs-1 and W-docs-2 speak for my reading of the terms. They need my own reading, and its date, before the past weather is set beside any flight. W-docs-1 also names the source of the airports' positions, once chosen.
 8. **The front page's introduction.** "Based on every flight at Ben Gurion Airport since 27 October" leaves out the weather once a chance uses it. Recommended: add "and on the weather expected" from that night (W-page-24). Otherwise the sentence stays, and is short of the truth.
+
+**My answers, 2026-12-24:** as recommended to 1 to 6 and to 8, and the words in this document are approved as written. 7 waits for my own reading of data.gov.il's terms (the plan's Task 22).

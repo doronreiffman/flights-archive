@@ -12,7 +12,7 @@
 
 **Tech stack:** Python 3.13.18 (its standard library makes the weather calls), DuckDB 1.5.6, boto3 1.43.119, pytest 9.2.0, cfn-lint 1.58.0, Node 24.13.1 for the page script's tests, POSIX `sh`. Read in this checkout on 2026-12-23. Nothing is added.
 
-**Spec:** [forecast-model.md](forecast-model.md) at a1dfaa8, approved by the owner on 2026-12-23 with its 15 decisions. Executors read it whole; its words win over any paraphrase here. The words come from [forecast-model-words.md](forecast-model-words.md), a draft the owner has not approved yet. Tasks name its lines by id (W-page-1, W-how-19) and never repeat them. Like that document, "the first version" is the blend and "the new version" the model, on "How this works" only.
+**Spec:** [forecast-model.md](forecast-model.md) at a1dfaa8, approved by the owner on 2026-12-23 with its 15 decisions. Executors read it whole; its words win over any paraphrase here. The words come from [forecast-model-words.md](forecast-model-words.md), approved by the owner on 2026-12-24. Tasks name its lines by id (W-page-1, W-how-19) and never repeat them. Like that document, "the first version" is the blend and "the new version" the model, on "How this works" only.
 
 **Reviewed** on 2026-12-23, the plan and the words each by a fresh agent (Opus 5.6). What held up against the code is folded in; nothing in the design was reopened.
 
@@ -732,3 +732,5 @@ Every AWS command uses `--profile flights-sam --region il-central-1`, after `aws
 The owner's answers go beneath, dated.
 
 **2026-12-23:** the plan is approved as written, its recommended answers to 1 to 4 with it, to be built with a fresh agent for each task, a review after each and a whole-branch review at the end. Under 2, the source still waits for the owner's own reading of its licence (Task 20). Under 5, the words stay a draft until the owner has read them aloud: that stop, before Task 13, stands.
+
+**2026-12-24:** the words are approved as written, with the recommended answers to seven of their eight questions, so the stop before Task 13 is passed. The seventh question, the owner's own reading of data.gov.il's terms, stays with Task 22. The first merge (M1) is on `main` (1ee33c3).
