@@ -228,6 +228,7 @@ FREE_RULES = ["tests/test_forecast_free_rules.py"]
 FREE_DISPLAY = ("src/timeline/display.py", FREE_RULES)
 FREE_FLIGHTS = ("src/timeline/flights.py", FREE_RULES)
 FREE_VIEWS = ("src/timeline/views.py", FREE_RULES)
+FREE_WORDS = ("src/timeline/words.py", FREE_RULES)
 
 # name -> (file, text as it stands, the broken replacement) ; model entries use MODEL below
 MODEL_MUTATIONS = {
@@ -1536,6 +1537,9 @@ COLLECTOR_MUTATIONS = {
     "forecast: an hour is 61 minutes": (FREE_DISPLAY, "DELAY_MINUTES = 60", "DELAY_MINUTES = 61"),
     "forecast: a cancelled day marked delayed": (FREE_FLIGHTS, "and label not in (words.CANCELLED, words.UNKNOWN),", "and label != words.UNKNOWN,"),
     "forecast: the page's airline from the newest day": (FREE_VIEWS, "(ahead[0] if ahead else by_time[-1]).flight_id", "by_time[-1].flight_id"),
+    "forecast: a day at the last sighting still ahead": (FREE_WORDS, "return UPCOMING if sched_utc_final > last_fetch else NO_NEWS_YET", "return UPCOMING if sched_utc_final >= last_fetch else NO_NEWS_YET"),
+    "forecast: a dropped flight reads cancelled": (FREE_DISPLAY, '    if "canceled" in outcomes:\n', '    if outcomes & {"canceled", "dropped"}:\n'),
+    "forecast: a day off the list not ahead": (FREE_VIEWS, "ahead = [r for r in by_time if r.sched_utc_final > updated]", "ahead = [r for r in by_time if r.sched_utc_final > updated and r.label != words.UNKNOWN]"),
 }
 
 MUTATIONS = {name: (MODEL, old, new) for name, (old, new) in MODEL_MUTATIONS.items()} | COLLECTOR_MUTATIONS
