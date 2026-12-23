@@ -18,6 +18,7 @@ Written while building the project: each note says what was decided and why, the
 - [lighter-build-plan.md](lighter-build-plan.md): the plan that built it, task by task, with the deviations found along the way.
 - [nightly-model.md](nightly-model.md): the design of the nightly model build (q2): a function that copies the archive, builds the model once a night and writes it to a bucket of its own; sizing, permissions, the alert and the cost.
 - [nightly-model-plan.md](nightly-model-plan.md): the plan that built it, task by task, with the deviations found along the way and the owner's deploy checklist.
+- [nightly-stage-plan.md](nightly-stage-plan.md): the plan for keeping each day's prepared data in S3 between nights (q35), on hold since 2026-12-23 until the design of the step after.
 - [nightly-site.md](nightly-site.md): the design of the nightly site publish (q23): a function that reads the newest model build, builds the site, checks it and uploads it once a night; the checks, the missing-name fallback, the dated notes, the email, sizing, permissions, the alert and the cost.
 - [nightly-site-plan.md](nightly-site-plan.md): the plan that built it, task by task, with the deviations found along the way and the owner's deploy checklist.
 - [nightly-record.md](nightly-record.md): the design of the nightly record (q33): a function that runs the frozen statistical test on the newest model each night and keeps its notes and its first result in a private, locked bucket; the gate, the emails, permissions, sizing, the alert and the cost.
