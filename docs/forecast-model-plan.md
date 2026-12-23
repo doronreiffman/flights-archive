@@ -705,6 +705,11 @@ Every AWS command uses `--profile flights-sam --region il-central-1`, after `aws
 16. **A chance file says its own version from the recipe** (`chances.body` takes none), its rows also hold the other airport, and `chances.read` gives them back in the types they were written from. A row in another shape, or a weather file whose run is not its name's, stops the night: read in silence, it would leave flights unscored or set flags from another night.
 17. **Order.** Task 10 was built beside Task 4, and Tasks 11 and 9 beside Tasks 6 and 7: none of them reads the other's output, and they share only `scripts/mutation_check.py`.
 
+**2026-12-23, after the reviews of Tasks 6 and 9.**
+
+18. **`chances.night` puts a night's chances together** (the moment, each half's past flights with its own weights, the figures), in the held file; Task 6 had these lines in the free `forecast.py`, which now only opens the files and passes them on.
+19. **The past-weather fetch stops by itself when nobody answers** (Task 9): it leaves a night once Ben Gurion's reply is lost, and ends after three failed nights in a row, the design's own number for the nightly alarm. As first built it would have made every one of 3,327 calls to a silent service. The upload refuses a bucket that does not hold the publisher's state file.
+
 ## Questions for the owner
 
 1. **Should the new steps run for some nights before the rules are frozen?** Recommended: yes, until five nights in a row are clean, whatever that takes. It costs about a quarter of a cent a night and moves the start by those nights. Without it the first real night is also the first time AWS calls the weather service and writes a chance file, and a fault then found in a held file costs a whole version. During those nights "How this works" still says "The site doesn't look at the weather or the news": true of every chance it shows, though the site is already fetching weather. If you would rather change it first, W-how-8's first line names no tag and can go live with M4. If you say no to the rehearsal, Task 26 shrinks to its deploy, drill, dry run and proof.
