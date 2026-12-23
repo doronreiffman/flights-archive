@@ -165,6 +165,10 @@ DEPLOY_PUBLISH = ("scripts/deploy_publish.sh", ["tests/test_deploy_publish.py"])
 # same model, by key, size, SHA-256 and content type, with both code fingerprints checked first (docs/nightly-site.md,
 # "Deploy and prove").
 PUBLISH_CHECK = ("scripts/publish_check.py", ["tests/test_publish_check.py"])
+# The forecast model's one-time tools: the past nights' weather, paced and resumable, and the count that sets the
+# bad-weather limits with no result beside it (docs/forecast-model.md, "Bad weather: the one new factor").
+PAST_WEATHER = ("scripts/past_weather.py", ["tests/test_past_weather.py"])
+WEATHER_LIMITS = ("scripts/weather_limits.py", ["tests/test_weather_limits.py"])
 # The nightly record's bucket (src/recorder/bucket.py): the versions at exactly one key, every page of them, delete
 # markers included; the locked put with its condition and the archive's lock; and the in-memory bucket the night's tests
 # run on, which refuses a put over a current version, writes over a delete marker and reads nothing through one
@@ -1561,6 +1565,38 @@ COLLECTOR_MUTATIONS = {
     "record check: the Mac's zone path left out": (RECORD_CHECK, '        f"zone path: mac {json.dumps(list(zoneinfo.TZPATH))}, read before the tzdata package; the dry run\'s note holds "\n        "none (its summary\'s tzpath does)",\n', ""),
     "record check: a stored result printed as none": (RECORD_CHECK, '        "stored result: none" if found is None else\n', '        "stored result: none" if True else\n'),
     "record check: another Python a difference": (RECORD_CHECK, '    if doc["exit_code"] != ran.exit_code:\n', '    if doc["code"]["python"] != platform.python_version():\n        lines.append("python differs")\n    if doc["exit_code"] != ran.exit_code:\n'),
+    # the past nights' weather, and the count that sets the limits
+    "past weather: no pace": (PAST_WEATHER, "        self.free = now + PACE_S\n", "        self.free = now\n"),
+    "past weather: calls without the go": (PAST_WEATHER, "        if not args.go:\n", "        if False:\n"),
+    "past weather: goes on after a refusal": (PAST_WEATHER, "            return Asked(replies, faults, (code, why))\n", "            faults[code] = why\n            continue\n"),
+    "past weather: a refusal's reason left out": (PAST_WEATHER, "asking for {code}: {why}\\n", "asking for {code}\\n"),
+    "past weather: a failed night written": (PAST_WEATHER, "        if read.failed:\n", "        if False:\n"),
+    "past weather: a night's file written in place": (PAST_WEATHER, "        part.write_bytes(body)\n        part.replace(path)\n", "        path.write_bytes(body)\n"),
+    "past weather: a night on disk asked for again": (PAST_WEATHER, "        if run in on_disk:\n", "        if False:\n"),
+    "past weather: past the day's limit": (PAST_WEATHER, "        if calls + len(night.airports) > DAY_CALLS:\n", "        if calls > DAY_CALLS:\n"),
+    "past weather: every night asks for the last list's airports": (PAST_WEATHER, "datetime.combine(night, weather.BOARD))", "last)"),
+    "past weather: an airport with no position asked for": (PAST_WEATHER, "tuple(code for code in codes if code in POSITIONS)", "tuple(codes)"),
+    "past weather: --since not read": (PAST_WEATHER, "    first = max(FIRST, since)\n", "    first = FIRST\n"),
+    "past weather: uploads without the go": (PAST_WEATHER, "    if not go:\n", "    if False:\n"),
+    "past weather: uploads to any bucket": (PAST_WEATHER, "    if bucket.read(STATE_KEY) is None:\n", "    if False:\n"),
+    "past weather: a file that cannot be read uploaded": (PAST_WEATHER, "[night.run for night in night_files(folder)]", "folder.weather_runs()"),
+    "past weather: a damaged file taken for a night on disk": (PAST_WEATHER, "[night.run for night in night_files(Folder(args.out))]", "Folder(args.out).weather_runs()"),
+    "past weather: a lost night asked to its end": (PAST_WEATHER, "        if code == weather.HOME and code not in read_weather(_body(night, replies)).arrived:\n", "        if False:\n"),
+    "past weather: goes on when nobody answers": (PAST_WEATHER, "        if len(silent) == LOST_NIGHTS:\n", "        if False:\n"),
+    "past weather: failed nights apart end the run": (PAST_WEATHER, "            silent.clear()\n", ""),
+    "past weather: runs with no weather in them called no answer": (PAST_WEATHER, " if any(silent)\n", " if True\n"),
+    "past weather: the nights that failed before left out": (PAST_WEATHER, 'if failed else "")', 'if False else "")'),
+    "past weather: the folder made after the first calls": (PAST_WEATHER, "        (args.out / WEATHER).mkdir(parents=True, exist_ok=True)  # a folder that cannot be made costs no call\n", ""),
+    "limits: 1 in 5 itself is above": (WEATHER_LIMITS, "5 * self.flagged > self.flights", "5 * self.flagged >= self.flights"),
+    "limits: every airport steps at once": (WEATHER_LIMITS, "        limits = limits._replace(**{field: getattr(limits, field) + by})\n", "        for _ in high:\n            limits = limits._replace(**{field: getattr(limits, field) + by})\n"),
+    "limits: a fourth step": (WEATHER_LIMITS, " == MOST_STEPS:\n", " == MOST_STEPS + 1:\n"),
+    "limits: airports under 20 flights counted": (WEATHER_LIMITS, "        if len(known) >= LEAST:\n", "        if known:\n"),
+    "limits: weather not known counted as good": (WEATHER_LIMITS, "[bad for plane in own if (bad := weather.reads(plane.hours, plane.due, limits)) is not None]", "[bool(weather.reads(plane.hours, plane.due, limits)) for plane in own]"),
+    "limits: a tie takes snow": (WEATHER_LIMITS, "max(STEPS, key", "max(reversed(STEPS), key"),
+    "limits: the lowest share goes first": (WEATHER_LIMITS, "        airport = high[0]\n", "        airport = high[-1]\n"),
+    "limits: a flight's result read": (WEATHER_LIMITS, '[replace(f, closed=True, result="operated")\n', "[f\n"),
+    "limits: every flight read by the newest run": (WEATHER_LIMITS, "weathers.get(weather.run_of(weather.night_of(c.t)))", "weathers.get(max(weathers))"),
+    "limits: a filler not named": (WEATHER_LIMITS, "            if filler is not None and max(known) > filler:\n", "            if False:\n"),
     # the weather fetch
     "forecast: calls go on after a refusal": (OPEN_METEO, "        if refusals:\n", "        if False:\n"),
     "forecast: a refusal asked again": (OPEN_METEO, "            reply = get(url(position, run), min(CALL_S, seconds))\n", "            reply = get(url(position, run), min(CALL_S, seconds))\n            if refusal(reply) is not None:\n                reply = get(url(position, run), min(CALL_S, seconds))\n"),
