@@ -710,6 +710,11 @@ Every AWS command uses `--profile flights-sam --region il-central-1`, after `aws
 18. **`chances.night` puts a night's chances together** (the moment, each half's past flights with its own weights, the figures), in the held file; Task 6 had these lines in the free `forecast.py`, which now only opens the files and passes them on.
 19. **The past-weather fetch stops by itself when nobody answers** (Task 9): it leaves a night once Ben Gurion's reply is lost, and ends after three failed nights in a row, the design's own number for the nightly alarm. As first built it would have made every one of 3,327 calls to a silent service. The upload refuses a bucket that does not hold the publisher's state file.
 
+**2026-12-23, after the reviews of Tasks 7 and 11.**
+
+20. **`failed_in_a_row` is empty, not 0, when there is no weather file for tonight** (Task 7): a dry run before the night would otherwise read as "all well". Task 13 settles what it says once the fetch has ended.
+21. **A verdict's figures are cut to 12 significant digits before anything is decided by them** (Task 11), not only when they are stored: the stored answers are then the ones the stored figures give. The 42 and 60 days are days of 24 hours, as the frozen record's gate counts its own, so a test that ends after the clocks change on 26 March 2027 can close at 01:00 in Israel. A second program, written from the design's words alone, gave the same verdicts on about 4,000 made-up trials.
+
 ## Questions for the owner
 
 1. **Should the new steps run for some nights before the rules are frozen?** Recommended: yes, until five nights in a row are clean, whatever that takes. It costs about a quarter of a cent a night and moves the start by those nights. Without it the first real night is also the first time AWS calls the weather service and writes a chance file, and a fault then found in a held file costs a whole version. During those nights "How this works" still says "The site doesn't look at the weather or the news": true of every chance it shows, though the site is already fetching weather. If you would rather change it first, W-how-8's first line names no tag and can go live with M4. If you say no to the rehearsal, Task 26 shrinks to its deploy, drill, dry run and proof.
