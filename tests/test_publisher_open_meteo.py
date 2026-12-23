@@ -125,6 +125,8 @@ def test_a_call_under_way_at_a_refusal_is_kept():
     (Reply(400, JSON, b'["reason"]'), "HTTP 400"),
     (Reply(400, JSON, b'{"reason": 7}'), "HTTP 400"),
     (Reply(400, JSON, b'{"reason": ""}'), "HTTP 400"),
+    (Reply(403, JSON, b"[" * 200_000), "HTTP 403"),  # nested past what json.loads can follow
+    (Reply(400, JSON, b'{"reason": "a\\ud800b"}'), "HTTP 400: a?b"),  # half a character: no UTF-8 file could hold it
     (HTML, "HTTP 200, not JSON but 'text/html'"),
     (Reply(200, "", BODY.encode()), "HTTP 200, not JSON but ''"),
     (Reply(200, "text/plain", b'{"reason": "Paused."}'), "HTTP 200, not JSON but 'text/plain': Paused."),
@@ -156,6 +158,12 @@ def test_a_timeout_a_broken_connection_and_a_500_lose_one_airport(answer, why):
     found = fetch(RUN, PLACES, answering({"ATH": answer}, calls), Clock(), workers=1)
     assert [code for code, _ in calls] == ["TLV", "ATH", "LHR"]  # asked once each
     assert found == Fetched({"TLV": BODY, "LHR": BODY}, None, {"ATH": why})
+
+
+def test_an_errors_text_is_cut():
+    junk = http.client.BadStatusLine("x" * 60_000)
+    found = fetch(RUN, PLACES[:1], answering({"TLV": junk}, []), Clock())
+    assert found.missing == {"TLV": "BadStatusLine: " + "x" * 200}
 
 
 def test_an_empty_body_is_kept_as_it_came():
@@ -233,6 +241,8 @@ def test_the_90_seconds_end_when_nothing_answers(monkeypatch):
 # --- get(), against a server on 127.0.0.1 ----------------------------------------------------------------------------
 
 DRIPS, DRIP_S = 300, 0.05  # a drip lasts 15 s in all, unless the reader hangs up
+CHUNK = f"{len(BODY):x}\r\n{BODY}\r\n".encode()
+CHUNKED = {"/chunked": CHUNK * 2 + b"0\r\n\r\n", "/chunked-cut-short": CHUNK}  # the second has no last chunk
 
 
 @pytest.fixture
@@ -242,24 +252,31 @@ def server():
     let_go = threading.Event()
 
     class Handler(BaseHTTPRequestHandler):
+        wbufsize = -1  # headers and body leave in one write, so a busy machine cannot part a refusal from its reason
+
         def do_GET(self):
             seen["paths"].append(self.path)
             seen["headers"] = dict(self.headers.items())
-            status = {"/moved": 302, "/refused-cut-short": 403, "/down": 503}.get(self.path, 200)
+            status = {"/moved": 302, "/down": 503}.get(self.path, 403 if self.path.startswith("/refused") else 200)
             self.send_response(status)
             self.send_header("Content-Type", "application/json")
             if self.path == "/moved":
                 self.send_header("Location", "/ok")
-            length = {"/drip": DRIPS, "/cut-short": 100, "/refused-cut-short": 100}.get(self.path, len(BODY))
-            self.send_header("Content-Length", str(length))
+            drip = self.path.endswith("drip")
+            if self.path in CHUNKED:
+                self.send_header("Transfer-Encoding", "chunked")
+            else:
+                self.send_header("Content-Length", str(
+                    DRIPS if drip else 100 if self.path.endswith("cut-short") else len(BODY)))
             self.end_headers()
-            if self.path == "/drip":
+            if drip:
                 for _ in range(DRIPS):
                     self.wfile.write(b" ")
+                    self.wfile.flush()
                     let_go.wait(DRIP_S)
                 seen["drips"] += 1
             else:
-                self.wfile.write(BODY.encode())
+                self.wfile.write(CHUNKED.get(self.path, BODY.encode()))
 
         def log_message(self, *args):
             pass
@@ -296,6 +313,8 @@ def test_every_status_comes_back_as_a_reply(server):
     base, _ = server
     assert open_meteo._read(f"{base}/ok", HANG_S) == Reply(200, "application/json", BODY.encode())
     assert open_meteo._read(f"{base}/down", HANG_S) == Reply(503, "application/json", BODY.encode())
+    assert open_meteo._read(f"{base}/refused", HANG_S) == Reply(403, "application/json", BODY.encode())
+    assert open_meteo._read(f"{base}/chunked", HANG_S) == Reply(200, "application/json", BODY.encode() * 2)
 
 
 def test_a_slow_drip_ends_at_its_deadline(server):
@@ -309,8 +328,9 @@ def test_a_slow_drip_ends_at_its_deadline(server):
 
 def test_a_reply_cut_short_or_too_large_is_none(server, monkeypatch):
     base, _ = server
-    with pytest.raises(http.client.IncompleteRead):
-        open_meteo._read(f"{base}/cut-short", HANG_S)
+    for path in ("/cut-short", "/chunked-cut-short"):
+        with pytest.raises(http.client.IncompleteRead):
+            open_meteo._read(f"{base}{path}", HANG_S)
     monkeypatch.setattr(open_meteo, "MAX_BYTES", len(BODY))
     assert open_meteo._read(f"{base}/ok", HANG_S).body == BODY.encode()
     monkeypatch.setattr(open_meteo, "MAX_BYTES", len(BODY) - 1)
@@ -321,6 +341,12 @@ def test_a_reply_cut_short_or_too_large_is_none(server, monkeypatch):
 def test_a_refusal_whose_body_breaks_is_still_a_refusal(server):
     base, _ = server
     assert refusal(open_meteo._read(f"{base}/refused-cut-short", HANG_S)) == "HTTP 403"
+
+
+def test_a_refusal_whose_body_drips_is_not_waited_for(server):
+    base, _ = server
+    # left within moments: read on, as its 30 s allow, the body would be there whole after 15 s
+    assert open_meteo._read(f"{base}/refused-drip", HANG_S) == Reply(403, "application/json", b"")
 
 
 def test_the_user_agent_names_nobody(server):

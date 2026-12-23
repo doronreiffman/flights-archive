@@ -22,9 +22,10 @@ from typing import Callable, NamedTuple, Sequence
 HOST = "single-runs-api.open-meteo.com"
 USER_AGENT = "flights-archive"  # it names no person, address or email
 TOTAL_S, CALL_S, WORKERS = 90, 10, 8  # seconds for the whole fetch, seconds for one call, calls at once
+REFUSED_S = 0.2  # seconds for the body of a refusal: it holds only the reason, and the other calls go on meanwhile
 MAX_BYTES = 1024 * 1024  # a reply is a few KB; one past this is not a forecast
 PIECE_BYTES = 64 * 1024
-SHOWN = 200  # the characters of the service's own words a reason holds
+SHOWN = 200  # the characters of the service's own words, or of an error's, that a reason holds
 
 NOT_ASKED = "not asked: the service had refused a call"
 LATE = f"no reply within the {TOTAL_S} s of the whole fetch"
@@ -63,10 +64,13 @@ def refusal(reply: Reply) -> str | None:
         return None
     try:
         doc = json.loads(reply.body)
-    except ValueError:  # not JSON
+    except (ValueError, RecursionError):  # not JSON, or nested past what Python can follow
         return why
     said = doc.get("reason") if isinstance(doc, dict) else None
-    return f"{why}: {said[:SHOWN]}" if isinstance(said, str) and said else why
+    if not isinstance(said, str) or not said:
+        return why
+    # JSON can hold half a character ("\ud800"), which no UTF-8 file or log can: it becomes "?"
+    return f"{why}: {said[:SHOWN]}".encode("utf-8", errors="replace").decode("utf-8")
 
 
 # Built by hand from these two alone, so no redirect is followed, no proxy is used, and every status comes back as a
@@ -85,18 +89,24 @@ def get(url: str, timeout: float) -> Reply:
 
 
 def _read(url: str, timeout: float) -> Reply:
-    """get(), of any host. `timeout` limits each wait for the server, and the pieces of the body together: a slow drip
-    ends at the deadline, and a server that falls silent just before it, one wait later."""
+    """get(), of any host. The call has one deadline, `timeout` from its start, and REFUSED_S for the body once the
+    first lines say no. It is checked after each piece of the body, so a slow drip ends there. It does not cover the
+    connection and the headers, where `timeout` limits each wait and not their sum, nor a drip inside the line of a
+    chunked reply that gives a chunk's size, nor one last wait for a server that falls silent: a call can outlast
+    `timeout`, and a silent refusal REFUSED_S. fetch()'s TOTAL_S holds all the same."""
     ends = time.monotonic() + timeout
     request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, "Accept": "application/json"})
     with _OPENER.open(request, timeout=timeout) as response:
         reply = Reply(response.status, response.headers.get("Content-Type", ""), b"")
+        refused = refusal(reply) is not None  # by its first lines: that must stop the calls, whatever its body does
+        if refused:
+            ends = min(ends, time.monotonic() + REFUSED_S)
         try:
             return reply._replace(body=_body(response, ends))
         except (OSError, http.client.HTTPException):
-            if refusal(reply) is None:
-                raise
-            return reply  # its first lines already say no: that must stop the calls, whatever became of the rest
+            if refused:
+                return reply
+            raise
 
 
 def _body(response: http.client.HTTPResponse, ends: float) -> bytes:
@@ -131,7 +141,7 @@ def fetch(run: datetime, places: Sequence[tuple[str, tuple[float, float]]], get:
         try:
             reply = get(url(position, run), min(CALL_S, seconds))
         except (OSError, http.client.HTTPException) as err:
-            return None, f"{type(err).__name__}: {err}"
+            return None, f"{type(err).__name__}: {str(err)[:SHOWN]}"
         why = refusal(reply)
         if why is not None:
             refusals.append(why)
