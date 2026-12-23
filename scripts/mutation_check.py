@@ -1557,6 +1557,7 @@ COLLECTOR_MUTATIONS = {
     "learn: the last list that showed it flown": (LEARN, "min((s.from_at for fid in f.numbers", "max((s.from_at for fid in f.numbers"),
     "learn: a flight that never flew in a record": (LEARN, "for f in flights_ if f.result == \"operated\"}", "for f in flights_}"),
     "learn: airport's share not closed": (LEARN, " and p.flight.key[2] <= closed_until]) for d in", "]) for d in"),
+    "learn: the airport's share takes flights not shown yet": (LEARN, "for p in shown\n                              if p.flight.key[0] == d", "for p in facts\n                              if p.flight.key[0] == d"),
     "learn: the model's airline both ways": (LEARN, "pooled._tally(((p.flight.airline, p.flight.key[0]), p.y) for p in shown)", "pooled._tally(((p.flight.airline, d), p.y) for p in shown for d in \"DA\")"),
     "learn: the day's own night": (LEARN, "weather.night_of(c.t)", "c.t.date()"),
     "learn: a flight not in the 24-hour row scored": (LEARN, "if c.h == ROW and c.flight.key in facts:", "if c.h == 12 and c.flight.key in facts:"),

@@ -10,6 +10,8 @@ average squared gap between chance and what happened wins. The owner reads the r
 into recipe.py by hand: nothing here changes a page.
 
 Two things are read at the end and not as they stood: which numbers make one flight, and a result that changed late.
+A few flights are scored here that the public test never would score, those first listed after the 01:30 list of their
+night. They stay in: leaving them out would mean reading when a flight was first listed, which is a sign's ground.
 Part of the recipe. Only the delay half is built. All times are naive UTC; no random numbers and no clock.
 """
 from __future__ import annotations

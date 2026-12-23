@@ -87,7 +87,8 @@ def test_a_night_knows_only_what_the_list_had_shown(israeli_machine):
     known = [flown("a", T(10, 1), 60.0, shown=T(10, 1, 29)), flown("b", T(10, 0), shown=T(10, 1, 30)),
              flown("c", T(9, 5), 60.0, direction="A"),
              flown("d", T(8, 1, 30), airline="W6", flight_no="9"),  # 48 hours before 01:30 to the second: closed
-             flown("e", T(8, 1, 31), 60.0, airline="W6", flight_no="9")]  # a minute after it: not
+             flown("e", T(8, 1, 31), 60.0, airline="W6", flight_no="9"),  # a minute after it: not
+             flown("k", T(7, 5), 60.0, shown=T(10, 1, 31))]  # closed, and not shown DEPARTED yet: in no record
     minute_late = flown("f", T(10, 1, 5), 60.0, shown=T(10, 1, 31))
     later = [minute_late, *(flown(f"z{d}", T(d, 12), 60.0) for d in range(11, 16)),
              not_flown("g", T(7, 7), "canceled"), not_flown("h", T(7, 8), "vanished")]
@@ -101,8 +102,10 @@ def test_a_night_knows_only_what_the_list_had_shown(israeli_machine):
     assert {a: (t.delayed, t.flew) for a, t in blended.airlines.items()} == {"LY": (2, 3), "W6": (1, 2)}  # both ways
     # what the list showed from 01:31 on changes nothing of that night, nor does a flight that never flew
     assert rebuilt(night, *known, *later) == (ours, blended)
-    # and the night after knows it
-    assert rebuilt(date(2026, 11, 11), *known, minute_late)[0].numbers["delays"][LY1] == Count(2, 3)
+    # and the night after knows both that showed at 01:31, f and k
+    after, _ = rebuilt(date(2026, 11, 11), *known, minute_late)
+    assert after.numbers["delays"][LY1] == Count(3, 4)
+    assert (after.airport.delay["D"].cancelled, after.airport.delay["D"].flights) == (2, 3)  # d, e and k
     # there is nothing in them to work out a chance of cancelling from
     assert blend.cancel_chance(blend.EMPTY, blend.EMPTY, blended.airport, 24) is None
 
