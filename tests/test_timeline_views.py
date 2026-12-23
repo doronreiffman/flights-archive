@@ -19,7 +19,7 @@ from test_blend import AP, made
 from test_timeline_flights import CLEAN, LAST_FETCH, RESUMES, ey_ly, first, flight, lh, local, os_pair, then, utc
 from test_timeline_words import TO3459_OBS
 from test_timeline_words import israeli_machine  # noqa: F401  (a fixture: run as on the owner's Mac)
-from timeline import blend, build, check, counting, display, flights, forecast, names, views, words
+from timeline import blend, build, chances, check, counting, display, flights, forecast, names, views, words
 from timeline.blend import Tally
 from timeline.flights import DayInfo
 from timeline.inputs import Folder
@@ -68,7 +68,8 @@ def page_of(*fs, obs=None, only=None, updated=LAST_FETCH, records=None):
     own = [r for r in every if keep is None or r.flight_id in keep]
     records, flights_ = records or records_of(table, updated), counting.flights(table, updated)
     ahead = build.days_ahead({own[0].page: own}, {own[0].page: flights_}, updated)
-    worked_out = forecast.work_out(table, [], board(updated), flights_, records, ahead, Folder(None), OFF)
+    now = chances.moment(table, [], board(updated))._replace(blended=records)
+    worked_out = forecast.work_out(now, ahead, Folder(None), OFF)
     shown = forecast.page(worked_out, build.key(own[0]), views.page_flight(own, updated, flights_).airline)
     return views.flight_page(own, flights.partners(listed, table), flights.others(listed), updated, records, flights_,
                              {f["flight_id"]: f for f in table}, shown)

@@ -61,6 +61,7 @@ VIEWS = ("src/timeline/views.py", ["tests/test_timeline_views.py"])
 VIEWS_SITE = ("src/timeline/views.py", ["tests/test_timeline_build.py"])  # read on every page of a built site
 WORDS_VIEWS = ("src/timeline/words.py", ["tests/test_timeline_views.py"])  # a page's words, pinned on the page
 SITE = ("src/timeline/build.py", ["tests/test_timeline_build.py"])
+CHANCES_SITE = ("src/timeline/chances.py", ["tests/test_timeline_build.py"])  # the records the pages and the chances share
 SEARCH = ("src/timeline/static/search.js", ["tests/test_timeline_search.py"])
 FROMHERE = ("src/timeline/static/fromhere.js", ["tests/test_timeline_fromhere.py"])
 STYLE = ("src/timeline/static/style.css", ["tests/test_timeline_style.py"])
@@ -258,6 +259,7 @@ FORECAST = ("src/timeline/forecast.py", FORECAST_BUILD)
 FORECAST_SITE = ("src/timeline/build.py", FORECAST_BUILD)
 FORECAST_VIEWS = ("src/timeline/views.py", FORECAST_BUILD)
 FREE_SITE = ("src/timeline/build.py", FREE_RULES)
+FREE_INPUTS = ("src/timeline/inputs.py", FREE_RULES)
 # Which day ahead carries which chance was once the flight page's own rule: broken where it is decided now, and still
 # caught on the page.
 CHANCES_VIEWS = ("src/timeline/chances.py", ["tests/test_timeline_views.py"])
@@ -403,7 +405,7 @@ COLLECTOR_MUTATIONS = {
     "site: unique check skipped": (SITE, "    flights.check_unique(rows)\n", ""),
     "site: featured without the censored flags": (SITE, 'censored = {f["flight_id"]: f["cancel_lead_censored"] for f in table}', 'censored = {f["flight_id"]: False for f in table}'),
     "site: fromhere.js not written": (SITE, '    for name in ("search.js", "fromhere.js", "style.css"):', '    for name in ("search.js", "style.css"):'),
-    "site: total from flights whose time has passed": (SITE, "    records = blend.records(table, obs, snaps)\n", '    records = blend.records(table, obs, [*snaps[:-1], {**snaps[-1], "confirmed_until": last_check + timedelta(hours=48)}])\n'),
+    "site: total from flights whose time has passed": (CHANCES_SITE, "blend.records(table, obs, snaps))", 'blend.records(table, obs, [*snaps[:-1], {**snaps[-1], "confirmed_until": last + timedelta(hours=48)}]))'),
     "site: chart counted from numbers": (SITE, '    shown = [i for i in infos if i.state != "ahead"][-CHART_DAYS:]\n    chart_days = shown + [i for i in infos if i.state == "ahead"]', '    by_number = flights.day_infos([flights.ListFlight((r,), r.label, r.delayed, r, r.day, r.sched_utc_final, r.sched_utc_final) for r in rows], last_check, {i.day for i in infos if i.partial})\n    shown = [i for i in by_number if i.state != "ahead"][-CHART_DAYS:]\n    chart_days = shown + [i for i in by_number if i.state == "ahead"]'),
     "site: day counts from numbers": (SITE, "    infos = flights.day_infos(flights_, last_check,", "    infos = flights.day_infos([flights.ListFlight((r,), r.label, r.delayed, r, r.day, r.sched_utc_final, r.sched_utc_final) for r in rows], last_check,"),
     "site: chart cancelled from the counting result": (SITE, '    chart_days = shown + [i for i in infos if i.state == "ahead"]', '    chart_days = [flights.DayInfo(i.day, i.total, sum(f.day == i.day and f.result == "cancelled" for f in counting.flights(table, last_check)), i.unknown, i.state, i.partial) for i in shown + [i for i in infos if i.state == "ahead"]]'),
@@ -688,7 +690,7 @@ COLLECTOR_MUTATIONS = {
     "style: Find your flight smaller than the total": (STYLE, ".find-l { display: block; font-size: 5.25rem;", ".find-l { display: block; font-size: 4.75rem;"),
     "style: a cancelled line in a list of changes in ink": (STYLE, "li.is-cancel .w { color: var(--red); }\n", ""),
     "site: gap sentence from the store, not the last sighting": (LOAD, "SELECT fetched_at, confirmed_until, lag(confirmed_until) OVER (ORDER BY snap_rn) AS prev, gap_before_s", "SELECT fetched_at, confirmed_until, lag(fetched_at) OVER (ORDER BY snap_rn) AS prev, gap_before_s"),
-    "site: last updated from the store, not the last sighting": (SITE, 'first_check, last_check = snaps[0]["fetched_at"], counting.last_sighting(snaps)', 'first_check, last_check = snaps[0]["fetched_at"], snaps[-1]["fetched_at"]'),
+    "site: last updated from the store, not the last sighting": (SITE, 'records = snaps[0]["fetched_at"], now.last,', 'records = snaps[0]["fetched_at"], snaps[-1]["fetched_at"],'),
     "report: gap from the store, not the last sighting": (REPORT, "lag(confirmed_until) OVER (ORDER BY snap_rn) AS prev FROM snapshots", "lag(fetched_at) OVER (ORDER BY snap_rn) AS prev FROM snapshots"),
     # the counting rule's number-level "as of" reading (docs/flight-lookup.md, C6), and the frozen rule's import guard
     "counting: a number's last stretch ends at its last sighting": (COUNTING, 'end = f["last_seen_at"] + timedelta(seconds=1)', 'end = f["last_seen_at"]'),
@@ -1802,7 +1804,7 @@ COLLECTOR_MUTATIONS = {
     "forecast: a path that is no folder read as an empty one": (FORECAST_SITE, "    if inputs_dir is not None and not inputs_dir.is_dir():\n", "    if False:\n"),
     "forecast: the command drops its inputs": (FORECAST_SITE, "build(args.model, args.out, args.inputs, recipe=recipe)", "build(args.model, args.out, recipe=recipe)"),
     # a night's part of the forecast: its order, what each fault stops, and the third night without weather
-    "forecast: the past flights' weather left out": (CHANCES_BUILD, "past_flights(table, obs, snaps, flights_, hours, recipe)\n", "past_flights(table, obs, snaps, flights_, lambda run: None, recipe)\n"),
+    "forecast: the past flights' weather left out": (CHANCES_BUILD, "past_flights(now.table, now.obs, now.snaps, now.flights, hours, recipe)\n", "past_flights(now.table, now.obs, now.snaps, now.flights, lambda run: None, recipe)\n"),
     "forecast: chance file after the upload": (FORECAST_HANDLER, "    if recipe.on:  # before the first page: a chance is stored before it is shown, and scored from the file alone\n        written = _utc_now(clock).replace(tzinfo=None, microsecond=0)  # one reading, for its name and what it says\n        chances = inputs.chances_key(written)\n        state.put_new(chances, built.forecast.body(written, build_id, cfg.commit))\n    with _timed(seconds, \"upload\"):\n        began = clock()\n        upload.upload(site, out, the_plan)\n        upload.verify(site, files)  # the listing after the last file: name for name, size for size\n        published = clock()\n", "    with _timed(seconds, \"upload\"):\n        began = clock()\n        upload.upload(site, out, the_plan)\n        upload.verify(site, files)  # the listing after the last file: name for name, size for size\n        published = clock()\n    if recipe.on:  # before the first page: a chance is stored before it is shown, and scored from the file alone\n        written = _utc_now(clock).replace(tzinfo=None, microsecond=0)  # one reading, for its name and what it says\n        chances = inputs.chances_key(written)\n        state.put_new(chances, built.forecast.body(written, build_id, cfg.commit))\n"),
     "forecast: a stored run fetched again": (FORECAST_FILES, "source, body = \"stored\", _stored(state, key)", "source, body = \"stored\", None"),
     "forecast: an empty weather night not stored": (FORECAST_FILES, "            state.put_new(key, body)\n", "            if inputs.read_weather(body).arrived:\n                state.put_new(key, body)\n"),
@@ -1840,6 +1842,11 @@ COLLECTOR_MUTATIONS = {
     "forecast: a later night's weather counted": (FORECAST_FILES, "reversed(folder.weather_runs()) if stored <= run]", "reversed(folder.weather_runs())]"),
     "forecast: failed nights counted past a good one": (FORECAST_FILES, "takewhile(lambda stored: folder.weather(stored).failed, runs)", "filter(lambda stored: folder.weather(stored).failed, runs)"),
     "forecast: the alarm names the oldest runs": (FORECAST_FILES, "[:BAD_NIGHTS]", "[-BAD_NIGHTS:]"),
+    "forecast: a day already past given a row": (CHANCES, "        if a.sched_utc <= now.last:\n", "        if False:\n"),
+    "forecast: a day due at the last sighting given a row": (CHANCES, "if a.sched_utc <= now.last:", "if a.sched_utc < now.last:"),
+    "forecast: a chance file from before the start downloaded": (FREE_INPUTS, "else named >= recipe.start", "else True"),
+    "forecast: a chance file written at the start left behind": (FREE_INPUTS, "named >= recipe.start", "named > recipe.start"),
+    "forecast: another version's verdict downloaded": (FREE_INPUTS, "return key in verdicts if prefix == VERDICTS", "return True if prefix == VERDICTS"),
 }
 
 MUTATIONS = {name: (MODEL, old, new) for name, (old, new) in MODEL_MUTATIONS.items()} | COLLECTOR_MUTATIONS

@@ -125,7 +125,8 @@ def read_weather(body: bytes) -> Weather:
 
 def needed(keys: Iterable[str], recipe: Recipe) -> list[str]:
     """Of the stored files' keys, those a night downloads: every weather file and, once there is a start, the chance
-    files written since then and this version's verdicts. InputError naming a key in no known form."""
+    files written since then and this version's verdicts. InputError naming a key in no known form. A free rule that
+    decides what the test can see, held by what it returns (tests/test_forecast_free_rules.py)."""
     verdicts = {verdict_key(half, recipe.version) for half in HALVES}
 
     def wanted(key: str) -> bool:

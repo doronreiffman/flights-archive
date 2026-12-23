@@ -140,26 +140,43 @@ def past_flights(table: list[dict], obs: list[dict], snaps: list[dict], flights_
     return past
 
 
+class Moment(NamedTuple):
+    """The model `load` returns, its last sighting, and its flights and the blend's records as of then. Made by `moment`
+    and handed on whole, so that nobody sets the records of one moment against the flights or the days of another."""
+    table: list[dict]
+    obs: list[dict]
+    snaps: list[dict]
+    last: datetime
+    flights: list[counting.Flight]  # C1's
+    blended: blend.Records
+
+
+def moment(table: list[dict], obs: list[dict], snaps: list[dict]) -> Moment:
+    """The one place a night's moment is chosen: the last time the list was seen, not when it was first stored."""
+    last = counting.last_sighting(snaps)
+    return Moment(table, obs, snaps, last, counting.flights(table, last), blend.records(table, obs, snaps))
+
+
 class Night(NamedTuple):
-    """A night's chances and what they were worked out from, all of one moment."""
+    """A night's chances and what they were worked out from."""
     days: tuple[Day, ...]  # in the order given
     figures: dict[str, Figures]  # by half; empty while the recipe is off
     pooled_: pooled.Records | None  # None while the recipe is off
-    last: datetime  # the moment: the last sighting
 
 
-def night(table: list[dict], obs: list[dict], snaps: list[dict], flights_: list[counting.Flight],
-          blended: blend.Records, ahead: Sequence[DayAhead], hours: Readings, recipe: Recipe) -> Night:
-    """The chances of every day in `ahead`, on the model `load` returns, as of its last sighting: `flights_`, `blended`
-    and `ahead` are of that moment too. Each half's level and weather numbers come from its own past flights, by its
-    own weights. While the recipe is off no past flight is read."""
-    last = counting.last_sighting(snaps)
+def night(now: Moment, ahead: Sequence[DayAhead], hours: Readings, recipe: Recipe) -> Night:
+    """The chances of every day in `ahead`. Each half's level and weather numbers come from its own past flights, by its
+    own weights. While the recipe is off no past flight is read. ValueError naming a day that is not after the moment's
+    last sighting: a chance is for a day still to come."""
+    for a in ahead:
+        if a.sched_utc <= now.last:
+            raise ValueError(f"{a.flight_id} is not ahead of the last sighting, so it can have no chance")
     pooled_, figures = None, {}
     if recipe.on:
-        pooled_ = pooled.records(table, flights_, blended, last)
-        past = past_flights(table, obs, snaps, flights_, hours, recipe)
+        pooled_ = pooled.records(now.table, now.flights, now.blended, now.last)
+        past = past_flights(now.table, now.obs, now.snaps, now.flights, hours, recipe)
         figures = {half: pooled.figures(half, pooled_, past[half], recipe.weights[half]) for half in HALVES}
-    return Night(work_out(ahead, last, blended, pooled_, figures, hours, recipe), figures, pooled_, last)
+    return Night(work_out(ahead, now.last, now.blended, pooled_, figures, hours, recipe), figures, pooled_)
 
 
 # --- the chance file ---------------------------------------------------------------------------------

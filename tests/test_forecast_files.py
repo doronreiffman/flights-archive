@@ -539,10 +539,11 @@ def test_a_night_is_put_together_as_of_the_last_sighting(places):
         cancelled("f", noon - 23 * HOUR, **lo), cancelled("g", noon - 47 * HOUR, **lo))
     snaps, days = board((LAST - 6 * HOUR, LAST)), [ahead("soon", 4), ahead("stormy", 30, delayed=True)]
     flights_, blended = counting.flights(table, LAST), blend.records(table, obs, snaps)
-    storm = forecast(noon, LAST + 30 * HOUR)
+    now, storm = chances.moment(table, obs, snaps), forecast(noon, LAST + 30 * HOUR)
+    assert now == chances.Moment(table, obs, snaps, LAST, flights_, blended)
 
     def put_together(recipe: Recipe):
-        return chances.night(table, obs, snaps, flights_, blended, days, lambda run: storm, recipe)
+        return chances.night(now, days, lambda run: storm, recipe)
 
     records = pooled.records(table, flights_, blended, LAST)
     past = past_flights(table, obs, snaps, flights_, lambda run: storm, RECIPE)
@@ -551,13 +552,23 @@ def test_a_night_is_put_together_as_of_the_last_sighting(places):
                                                Weights(airline=50, number=20))}
     found = put_together(RECIPE)
     assert found == chances.Night(work_out(days, LAST, blended, records, figures, lambda run: storm, RECIPE), figures,
-                                  records, LAST)
+                                  records)
     assert records.numbers["cancellations"][LY1] == Count(1, 4) and records.numbers["delays"][LY1] == Count(1, 3)
     assert figures["delays"].level != 1 != figures["cancellations"].level
     assert [list(day.cancel) for day in found.days] == [[6, 3], [48, 24, 12, 6, 3]]  # by the hours left at LAST
     # with the recipe off, the blend's chances alone
-    assert put_together(OFF) == chances.Night(work_out(days, LAST, blended, None, {}, lambda run: storm, OFF), {}, None,
-                                              LAST)
+    assert put_together(OFF) == chances.Night(work_out(days, LAST, blended, None, {}, lambda run: storm, OFF), {}, None)
+
+
+@pytest.mark.parametrize("recipe", [RECIPE, OFF], ids=["on", "off"])
+def test_a_day_already_past_stops_the_night(recipe):
+    """It has no time left to give a chance for, and its row would be stored."""
+    now = chances.moment(*made_model(listed("a", LAST - 50 * HOUR)))
+    soon = ahead("in a second", 1 / 3600)
+    assert [day.ahead for day in chances.night(now, [soon], lambda run: None, recipe).days] == [soon]
+    for hours in (0, -1 / 3600, -30):
+        with pytest.raises(ValueError, match="day 217 is not ahead"):
+            chances.night(now, [soon, ahead("day 217", hours)], lambda run: None, recipe)
 
 
 # --- a page with no flight ahead -------------------------------------------------------------------

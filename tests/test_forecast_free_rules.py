@@ -1,18 +1,22 @@
 """The free rules the forecast model's recipe uses, held by what they return on a small made-up model
 (docs/forecast-model.md, "The freeze"): a flight's label in lists, the hour rule, a number's own label, a page's
-rows, the flight whose airline a page takes and the days ahead the chances are worked out for. The files they live in
-may change; these results may not while the version is scored or shown. Expected values by hand; a label by its name in
-words.py, whose wording may change.
+rows, the flight whose airline a page takes, the days ahead the chances are worked out for, and which stored files a
+night downloads and so its test can see. The files they live in may change; these results may not while the version is
+scored or shown. Expected values by hand; a label by its name in words.py, whose wording may change.
 
 The last sighting is LAST. Two numbers of one flight (counting rule C1) share their time, direction, airport, terminal,
 desks and expected time here. All times are naive UTC, two hours behind Israel's.
 """
 from datetime import datetime, timedelta
 
+import pytest
+
 from counting_helpers import T, number
 from test_timeline_words import israeli_machine  # noqa: F401  (a fixture: run as on the owner's Mac)
 from timeline import build, counting, display, flights, views, words
-from timeline.chances import DayAhead
+from timeline.chances import DayAhead, InputError
+from timeline.inputs import needed
+from timeline.recipe import LIMITS, Recipe, Weights
 from timeline.words import CANCELLED, DEPARTED, LANDED, NO_NEWS_YET, UNKNOWN, UPCOMING
 
 LAST = T(10, 12)  # the last sighting
@@ -194,3 +198,23 @@ def test_the_days_ahead_on_the_made_up_model(israeli_machine):
         DayAhead("ly9259 12th", ("LY", "9259", "D"), "LO", "WAW", T(12, 8), upcoming=True, delayed=False),
         DayAhead("ly9261 b", ("LY", "9261", "D"), "LO", "BUS", T(11, 9), upcoming=True, delayed=False),
         DayAhead("ly9261 a", ("LY", "9261", "D"), "LO", "KUT", T(11, 9), upcoming=True, delayed=False)]
+
+
+def test_the_stored_files_a_night_downloads(israeli_machine):
+    """The trial sees no chance file but these: from the start on, to the second."""
+    weights = dict.fromkeys(("delays", "cancellations"), Weights(airline=100, number=14))
+    weather = ["weather/20261027T1200Z.json.gz", "weather/20270131T1200Z.json.gz", "weather/20270201T1200Z.json.gz"]
+    before, at_the_start, later = ("chances/20270131T215959Z.json.gz", "chances/20270131T220000Z.json.gz",
+                                   "chances/20270315T020105Z.json.gz")
+    own = ["chances/verdicts/forecast-v1-cancellations.json", "chances/verdicts/forecast-v1-delays.json"]
+    others = ["chances/verdicts/forecast-v2-delays.json", "chances/verdicts/rehearsal-delays.json"]
+    keys = [before, at_the_start, later, *own, *others, *weather]
+    started = Recipe(weights, LIMITS, datetime(2027, 1, 31, 22))  # 1 February 2027, 00:00 in Israel
+    for no_start in (Recipe({}, LIMITS, None), Recipe(weights, LIMITS, None)):
+        assert needed(keys, no_start) == weather
+    assert needed(keys, started) == [at_the_start, later, *own, *weather]
+    for stray in ("chances/20270315T0201Z.json.gz", "weather/notes.txt", "chances/verdicts/forecast-v1-weather.json",
+                  "state/published.json"):
+        for recipe in (started, Recipe(weights, LIMITS, None)):
+            with pytest.raises(InputError, match=stray):
+                needed([*keys, stray], recipe)

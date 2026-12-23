@@ -148,8 +148,7 @@ def by_hand(monkeypatch, model: tuple) -> dict[str, str | bytes]:
         return PageChances(days, {"cancellations": cancel(70), "delays": delay}, dict.fromkeys(HALVES, "blend"))
 
     with monkeypatch.context() as patch:
-        patch.setattr(forecast, "work_out", lambda table, obs, snaps, flights_, blended, ahead, folder, recipe: (
-            blended, ahead, counting.last_sighting(snaps)))
+        patch.setattr(forecast, "work_out", lambda now, ahead, folder, recipe: (now.blended, ahead, now.last))
         patch.setattr(forecast, "page", page)
         return render(model, recipe=OFF).files
 

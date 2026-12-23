@@ -113,7 +113,11 @@ def render(table: list[dict], obs: list[dict], snaps: list[dict], *, inputs: Fol
     if undated:
         raise ValueError(f"{len(undated)} flights have no final scheduled time ({undated[:10]}); "
                          "every flight must land on a day page")
-    first_check, last_check = snaps[0]["fetched_at"], counting.last_sighting(snaps)
+    # The records once, for the front page's rates and the flight pages' chances, and the counting rule's flights (C1),
+    # as of the last sighting. The forecast's recipe chooses that moment (chances.moment), since every stored chance is
+    # made from it; this file only passes it on.
+    now = chances.moment(table, obs, snaps)
+    first_check, last_check, c1_flights, records = snaps[0]["fetched_at"], now.last, now.flights, now.blended
     gaps = counting.holes(snaps)  # the counting rule's own holes, so the pages and the figures read the same gaps
     # A first record in the records' first list or the first list after a hole reads "Already on the list": a record's
     # observed_at is its snapshot's fetched_at, the time each of these is (tests/test_timeline_build.py).
@@ -129,11 +133,8 @@ def render(table: list[dict], obs: list[dict], snaps: list[dict], *, inputs: Fol
     for r in rows:
         by_page.setdefault(r.page, []).append(r)
 
-    # The records once, for the front page's rates and the flight pages' chances; the build stops when the
-    # delay line's "It's about the same however soon you fly." no longer holds, or one of the four sentences the
-    # sentence checks guard. The counting rule's flights (C1), at the last sighting, once for both.
-    c1_flights = counting.flights(table, last_check)
-    records = blend.records(table, obs, snaps)
+    # The build stops when the delay line's "It's about the same however soon you fly." no longer holds, or one of the
+    # four sentences the sentence checks guard.
     blend.flat_delays(table, obs, snaps, records.airport)
     readings: tuple[sentences.Reading, ...] = ()
     if check_sentences:
@@ -163,8 +164,7 @@ def render(table: list[dict], obs: list[dict], snaps: list[dict], *, inputs: Fol
     fallback = sorted({airline for page, page_rows in by_page.items()
                        for airline in [views.page_flight(page_rows, last_check, page_flights[page]).airline]
                        if airline != page_rows[0].airline and names.spoken(airline) is None})
-    worked_out = forecast.work_out(table, obs, snaps, c1_flights, records,
-                                   days_ahead(by_page, page_flights, last_check),
+    worked_out = forecast.work_out(now, days_ahead(by_page, page_flights, last_check),
                                    inputs if recipe.on else Folder(None), recipe)
     for page, page_rows in sorted(by_page.items()):
         airline = views.page_flight(page_rows, last_check, page_flights[page]).airline

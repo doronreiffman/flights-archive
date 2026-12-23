@@ -1,9 +1,10 @@
 """One night's chances, worked out once in the site build (docs/forecast-model.md, "As it stood then", rule 1): the
 pages and the stored chance file both read the Result made here, so the two cannot differ.
 
-Not part of the recipe, so it stays free to change, and it holds no rule: what a chance is, which flights count, what a
-flag says and how the night is put together are chances.py's and the files it calls. This file opens the stored files
-through inputs.Folder, hands them on, and keeps what comes back. All times are naive UTC; no clock.
+Not part of the recipe, so it stays free to change, and it holds no rule: what a chance is, which flights count, as of
+which moment, what a flag says and how the night is put together are chances.py's and the files it calls. This file
+opens the stored files through inputs.Folder, hands them on, and keeps what comes back. All times are naive UTC; no
+clock.
 """
 from __future__ import annotations
 
@@ -12,7 +13,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import NamedTuple
 
-from . import airports, blend, chances, counting, pooled, weather
+from . import airports, blend, chances, pooled, weather
 from .inputs import Folder
 from .recipe import HALVES, Recipe
 from .weather import Hours
@@ -41,19 +42,18 @@ class Result:
                             figures=self.figures, recipe=self.recipe)
 
 
-def work_out(table: list[dict], obs: list[dict], snaps: list[dict], flights_: list[counting.Flight],
-             blended: blend.Records, ahead: Sequence[chances.DayAhead], folder: Folder, recipe: Recipe) -> Result:
+def work_out(now: chances.Moment, ahead: Sequence[chances.DayAhead], folder: Folder, recipe: Recipe) -> Result:
     """The night's chances of every day in `ahead` (chances.night), with the stored weather in `folder`."""
     def hours(run: datetime) -> Mapping[str, Hours] | None:
         stored = folder.weather(run)
         return None if stored is None else stored.hours
 
-    night = chances.night(table, obs, snaps, flights_, blended, ahead, hours, recipe)
-    tonight = weather.tonights_run(night.last)
+    night = chances.night(now, ahead, hours, recipe)
+    tonight = weather.tonights_run(now.last)
     return Result(days={day.ahead.flight_id: day for day in night.days}, figures=night.figures,
                   run=tonight if tonight in folder.weather_runs() else None,
                   no_position=tuple(sorted({weather.HOME, *(a.airport for a in ahead)} - airports.POSITIONS.keys())),
-                  last=night.last, blended=blended, pooled_=night.pooled_, recipe=recipe)
+                  last=now.last, blended=now.blended, pooled_=night.pooled_, recipe=recipe)
 
 
 # --- what a page is given --------------------------------------------------------------------------
