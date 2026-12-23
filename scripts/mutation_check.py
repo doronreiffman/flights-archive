@@ -230,6 +230,7 @@ FREE_FLIGHTS = ("src/timeline/flights.py", FREE_RULES)
 FREE_VIEWS = ("src/timeline/views.py", FREE_RULES)
 FREE_WORDS = ("src/timeline/words.py", FREE_RULES)
 WEATHER = ("src/timeline/weather.py", ["tests/test_forecast_weather.py"])
+POOLED = ("src/timeline/pooled.py", ["tests/test_forecast_pooled.py"])
 
 # name -> (file, text as it stands, the broken replacement) ; model entries use MODEL below
 MODEL_MUTATIONS = {
@@ -1557,6 +1558,24 @@ COLLECTOR_MUTATIONS = {
     "forecast: a filler of -999 read as a figure": (WEATHER, "return float(value) if 0 <= value <= MOST else None", "return float(value) if value <= MOST else None"),
     "forecast: a repeated hour accepted": (WEATHER, "if len(set(times)) < len(times):", "if False:"),
     "forecast: seconds left in the hour": (WEATHER, "when.replace(minute=0, second=0, microsecond=0)", "when.replace(minute=0)"),
+    "forecast: weights swapped": (POOLED, "start.k / start.n, w.airline)\n    return blend.pull(number.k, number.n, airlines_share, w.number)", "start.k / start.n, w.number)\n    return blend.pull(number.k, number.n, airlines_share, w.airline)"),
+    "forecast: airline's delays both ways": (POOLED, "((f.airline, f.key[0]), k) for f, k in flew)", '((f.airline, d), k) for f, k in flew for d in "DA")'),
+    "forecast: a delay record waits two days": (POOLED, 'for f in flights_ if f.result == "operated"]', 'for f in flights_ if f.closed and f.result == "operated"]'),
+    "forecast: airport's share not closed": (POOLED, "        airport=blended.airport,\n", '        airport=blend.Airport(blended.airport.total, blended.airport.rows, {d: rates.rate(\n            [rates.Counted(k, f.airline, f.day) for f, k in flew if f.key[0] == d]) for d in "DA"}),\n'),
+    "forecast: a cancellation counted early": (POOLED, 'if f.closed and f.result != "unknown"]', 'if f.result != "unknown"]'),
+    "forecast: an unknown result counted": (POOLED, 'if f.closed and f.result != "unknown"]', "if f.closed]"),
+    "forecast: the curve left out": (POOLED, "return share if factor is None else share * factor", "return share"),
+    "forecast: a chance with none cancelled": (POOLED, "    if not start.k:\n", "    if False:\n"),
+    "forecast: the curve at 70 hours for the level": (POOLED, "raw(half, r, p.key, p.airline, ROW, w)", "raw(half, r, p.key, p.airline, 70, w)"),
+    "forecast: a zero level": (POOLED, "if happened and expected else 1.0", "if expected else 1.0"),
+    "forecast: capped inside expected": (POOLED, "math.fsum(x for _, x in given)", "math.fsum(min(CAP, x) for _, x in given)"),
+    "forecast: weather on below the floor": (POOLED, '    if not rates.rate([rates.Counted(p.y, p.airline, p.day) for p, _ in flagged["yes"]]).clears_floor:\n', "    if False:\n"),
+    "forecast: figure not held at 2": (POOLED, "min(HIGHEST, max(LOWEST, (happened + ADDED) / (expected + ADDED)))", "max(LOWEST, (happened + ADDED) / (expected + ADDED))"),
+    "forecast: figure not held at 0.5": (POOLED, "max(LOWEST, (happened + ADDED) / (expected + ADDED))", "(happened + ADDED) / (expected + ADDED)"),
+    "forecast: nothing added to each side": (POOLED, "(happened + ADDED) / (expected + ADDED)", "(happened / expected if expected else 1.0)"),
+    "forecast: weather figure without the level": (POOLED, "level * math.fsum(x for _, x in side)", "math.fsum(x for _, x in side)"),
+    "forecast: unknown takes the no number": (POOLED, '"unknown": 1.0}', '"unknown": f.no}'),
+    "forecast: no cap": (POOLED, "return min(CAP, raw_ * f.level * number)", "return raw_ * f.level * number"),
 }
 
 MUTATIONS = {name: (MODEL, old, new) for name, (old, new) in MODEL_MUTATIONS.items()} | COLLECTOR_MUTATIONS
