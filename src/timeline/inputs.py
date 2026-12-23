@@ -11,7 +11,7 @@ from __future__ import annotations
 import gzip
 import json
 import re
-from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -162,22 +162,17 @@ class Folder:
         except InputError as err:
             raise InputError(f"{key}: {err}") from None
 
-    def _weather(self, run: datetime) -> Weather:
-        found = self._read(weather_key(run), read_weather)
-        if found.run != run:  # its hours would be taken for another night's
-            raise InputError(f"{weather_key(run)}: a weather file of another run than its name's")
-        return found
-
     def weather_runs(self) -> list[datetime]:
         """The runs on file by their names alone, oldest first."""
         return self._times(WEATHER)
 
-    def weathers(self) -> Iterator[Weather]:
-        """Every weather file, oldest first, each read when it is asked for."""
-        return (self._weather(run) for run in self.weather_runs())
-
     def weather(self, run: datetime) -> Weather | None:
-        return self._weather(run) if self._has(weather_key(run)) else None
+        if not self._has(weather_key(run)):
+            return None
+        found = self._read(weather_key(run), read_weather)
+        if found.run != run:  # its hours would be taken for another night's
+            raise InputError(f"{weather_key(run)}: a weather file of another run than its name's")
+        return found
 
     def chance_times(self) -> list[datetime]:
         """When each chance file was written, by their names, oldest first."""

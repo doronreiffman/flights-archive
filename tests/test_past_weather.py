@@ -163,7 +163,8 @@ def test_each_past_night_gets_its_file(fetch, tmp_path, israeli_machine):  # noq
     assert service.asked() == every()  # Ben Gurion first, and the airports as the list stood that night
     folder = Folder(tmp_path / "inputs")
     assert folder.weather_runs() == RUNS
-    for night, asked in zip(folder.weathers(), ASKED):
+    for run, asked in zip(RUNS, ASKED):
+        night = folder.weather(run)
         assert night.asked == night.arrived == asked and night.refused is None and not night.failed
     assert (tmp_path / "inputs" / weather_key(RUNS[0])).read_bytes() == weather_body(
         RUNS[0], ASKED[0], dict.fromkeys(ASKED[0], GOOD), None)  # the text that arrived
@@ -276,7 +277,7 @@ def test_a_fault_loses_its_airport_alone(fetch, tmp_path, fault, why):
     service = Service({"ATH": fault})
     code, said = fetch(service, "--go")
     assert code == 0 and service.asked() == every()
-    assert [night.arrived for night in Folder(tmp_path / "inputs").weathers()] == [
+    assert [Folder(tmp_path / "inputs").weather(run).arrived for run in RUNS] == [
         ("TLV", "LHR"), ("TLV", "LHR", "VIE"), ("TLV", "VIE")]
     assert f"2026-10-29: written. 3 of 4 airports answered. The first that did not: ATH ({why}" in said
 

@@ -1847,6 +1847,8 @@ COLLECTOR_MUTATIONS = {
     "forecast: a chance file from before the start downloaded": (FREE_INPUTS, "else named >= recipe.start", "else True"),
     "forecast: a chance file written at the start left behind": (FREE_INPUTS, "named >= recipe.start", "named > recipe.start"),
     "forecast: another version's verdict downloaded": (FREE_INPUTS, "return key in verdicts if prefix == VERDICTS", "return True if prefix == VERDICTS"),
+    "forecast: the next flight by the number's own airline": (FORECAST, "result.figures, key, airline,", "result.figures, key, key[0] if key[0] in result.blended.airlines else airline,"),
+    "trial: the delay read from the lead number alone": (TRIAL, "blend.delayed(c.flight, by_id)", 'blend.delayed(counting.Flight(**vars(c.flight) | {"numbers": (lead,)}), by_id)'),
 }
 
 MUTATIONS = {name: (MODEL, old, new) for name, (old, new) in MODEL_MUTATIONS.items()} | COLLECTOR_MUTATIONS

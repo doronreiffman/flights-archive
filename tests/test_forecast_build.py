@@ -37,7 +37,8 @@ LAST = datetime(2026, 11, 10)  # the last sighting of busy_model
 RUN = datetime(2026, 11, 9, 12)  # the run of the weather that night reads
 WRITTEN = datetime(2026, 11, 10, 2, 1, 5)
 AB100 = "flight/AB100-D.html"
-SOLD_BY = {("LY", "9102", "D"): "AD", ("LY", "9614", "D"): "EY", ("LY", "8090", "D"): "UA"}  # the pages under a partner
+SOLD_BY = {("LY", "9102", "D"): "AD", ("AH", "9103", "D"): "AD",  # the pages under a partner
+           ("LY", "9614", "D"): "EY", ("LY", "8090", "D"): "UA"}
 CANCELLED = dict(outcome="canceled", cancel_lead_min=600.0, cancel_lead_max_min=616.0, cancel_lead_censored=False)
 
 
@@ -45,7 +46,8 @@ def busy_model() -> tuple[list[dict], list[dict], list[dict]]:
     """delay_model's 200 flown flights, an hour late in one of ten, with 60 more of its departures on time and 24
     cancelled, half of them ten hours before they were due, so that the time left counts; and days ahead of LAST: AB 100
     in 30 hours, and in 60 already an hour late; AC 101 cancelled in 20 hours, and in 40 on to an airport with no
-    position; and one flight in 10 hours of two numbers, LY 9102 and AD 102."""
+    position; and AD 102, sold in 10 hours as LY 9102, whose airline has no flight of its own here, and in 34 as AH
+    9103, whose airline has many."""
     table, obs, _ = delay_model(0)
 
     def add(fid: str, sched: datetime, **kw) -> dict:
@@ -72,6 +74,8 @@ def busy_model() -> tuple[list[dict], list[dict], list[dict]]:
     add("nowhere", LAST + 40 * HOUR, outcome="open", **ac | {"airport": "ZZZ"})
     add("sold as", LAST + 10 * HOUR, outcome="open", airline="LY", flight_no="9102")
     add("sold", LAST + 10 * HOUR, outcome="open", airline="AD", flight_no="102")
+    add("sold again as", LAST + 34 * HOUR, outcome="open", airline="AH", flight_no="9103")
+    add("sold again", LAST + 34 * HOUR, outcome="open", airline="AD", flight_no="102")
     return table, obs, board(LAST)
 
 
@@ -159,7 +163,7 @@ def with_chances(files: dict) -> tuple[int, int]:
     return sum("Chance its next flight is" in page for page in pages), sum('class="chances"' in page for page in pages)
 
 
-@pytest.mark.parametrize("name, pages", [("closing", (10, 1)), ("delays", (200, 0)), ("busy", (201, 4))])
+@pytest.mark.parametrize("name, pages", [("closing", (10, 1)), ("delays", (200, 0)), ("busy", (202, 5))])
 def test_with_the_recipe_off_every_page_is_as_before(models, monkeypatch, name, pages):
     expected = by_hand(monkeypatch, models[name])
     assert with_chances(expected) == pages
@@ -168,7 +172,7 @@ def test_with_the_recipe_off_every_page_is_as_before(models, monkeypatch, name, 
     assert site.forecast.pooled_ is None and site.forecast.figures == {}  # the model's records are not worked out
 
 
-@pytest.mark.parametrize("name, pages", [("closing", (10, 1)), ("busy", (201, 4))])
+@pytest.mark.parametrize("name, pages", [("closing", (10, 1)), ("busy", (202, 5))])
 def test_with_weights_and_no_start_every_page_is_as_before(models, stored, monkeypatch, name, pages):
     expected = by_hand(monkeypatch, models[name])
     assert with_chances(expected) == pages
@@ -259,7 +263,8 @@ def test_the_result_is_of_the_last_sighting(models, stored, israeli_machine):  #
     assert (doc["board_time"], doc["written"]) == ("2026-11-10T06:00:00Z", "2026-11-10T02:01:05Z")
     assert (doc["model_build"], doc["commit"]) == ("20261110T014013Z-0123abcd", "c56fe7f")
     assert (doc["weather_run"], doc["version"]) == ("2026-11-09T12:00:00Z", "rehearsal")
-    assert list(doc["rows"]) == list(result.days) == ["stormy", "late", "off", "nowhere", "sold", "sold as"]
+    assert list(doc["rows"]) == list(result.days) == [
+        "stormy", "late", "off", "nowhere", "sold", "sold again", "sold again as", "sold as"]
 
 
 # --- the stored weather ------------------------------------------------------------------------------
@@ -269,7 +274,8 @@ def test_a_missing_weather_file_gives_unknown(models, stored, tmp_path):
     assert there.run == RUN
     assert {fid: day.flag for fid, day in there.days.items()} == {
         "stormy": Flag("yes", ("TLV",)), "late": Flag("no", ()), "off": Flag("no", ()), "nowhere": Flag("unknown", ()),
-        "sold": Flag("no", ()), "sold as": Flag("no", ())}
+        "sold": Flag("no", ()), "sold as": Flag("no", ()), "sold again": Flag("no", ()),
+        "sold again as": Flag("no", ())}
     for folder in (store(tmp_path / "all but tonight's", *RUNS[:-1]), None):
         result = render(models["busy"], folder).forecast
         assert result.run is None and {day.flag for day in result.days.values()} == {Flag("unknown", ())}

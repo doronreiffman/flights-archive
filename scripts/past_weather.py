@@ -30,7 +30,6 @@ limit); 2 when it cannot start, or an error of this Mac or of AWS stopped it; 13
 from __future__ import annotations
 
 import argparse
-import http.client
 import math
 import sys
 import time
@@ -146,7 +145,7 @@ def ask(night: Night, get: Callable[[str, float], open_meteo.Reply], pace: Pace)
         pace.wait()
         try:
             reply = get(open_meteo.url(POSITIONS[code], night.run), open_meteo.CALL_S)
-        except (OSError, http.client.HTTPException) as err:
+        except open_meteo.FAULTS as err:
             faults[code] = f"{type(err).__name__}: {str(err)[:open_meteo.SHOWN]}"
         else:
             why = open_meteo.refusal(reply)

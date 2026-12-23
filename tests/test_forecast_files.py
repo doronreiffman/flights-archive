@@ -232,7 +232,7 @@ def test_the_folder(tmp_path, any_machine):  # noqa: F811
         put(tmp_path, chances_key(written), stored(written=written))
     put(tmp_path, verdict_key("delays"), b"the verdict")
     folder = Folder(tmp_path)
-    assert folder.weather_runs() == runs and [w.run for w in folder.weathers()] == runs
+    assert folder.weather_runs() == runs and [folder.weather(run).run for run in runs] == runs
     assert folder.weather(RUN) == Weather(RUN, ("TLV",), {}, None)
     assert folder.weather(datetime(2026, 12, 8, 12)) is None
     assert folder.chance_times() == [WRITTEN - timedelta(days=1), WRITTEN]
@@ -242,27 +242,23 @@ def test_the_folder(tmp_path, any_machine):  # noqa: F811
 
 def test_an_empty_folder(tmp_path):
     for folder in (Folder(None), Folder(tmp_path)):
-        assert folder.weather_runs() == folder.chance_times() == list(folder.weathers()) == []
+        assert folder.weather_runs() == folder.chance_times() == []
         assert folder.weather(RUN) is None and folder.verdict("delays") is None
 
 
-def test_the_folder_reads_one_file_at_a_time_and_names_the_one_it_cannot_read(tmp_path):
-    first, second = weather_key(RUN), weather_key(RUN + timedelta(days=1))
-    put(tmp_path, first, weather_body(RUN, ["TLV"], {}, None))
-    put(tmp_path, second, b"61 of 217")
+def test_the_folder_names_the_file_it_cannot_read(tmp_path):
+    put(tmp_path, weather_key(RUN), b"61 of 217")
     put(tmp_path, chances_key(WRITTEN), b"61 of 217")
     folder = Folder(tmp_path)
-    assert len(folder.weather_runs()) == 2  # by the names alone
-    files = folder.weathers()
-    assert next(files).run == RUN  # the second is not read yet
-    for key, use in ((second, lambda: next(files)), (chances_key(WRITTEN), lambda: folder.chance_file(WRITTEN)),
-                     (second, lambda: folder.weather(RUN + timedelta(days=1)))):
+    assert folder.weather_runs() == [RUN]  # by the names alone
+    for key, use in ((weather_key(RUN), lambda: folder.weather(RUN)),
+                     (chances_key(WRITTEN), lambda: folder.chance_file(WRITTEN))):
         with pytest.raises(InputError) as stop:
             use()
         assert str(stop.value).startswith(key) and "217" not in str(stop.value)
     for name in ("weather/.DS_Store", "chances/.DS_Store"):  # the Mac's own, in any folder it has shown
         put(tmp_path, name, b"")
-    assert len(folder.weather_runs()) == 2 and folder.chance_times() == [WRITTEN]
+    assert folder.weather_runs() == [RUN] and folder.chance_times() == [WRITTEN]
     put(tmp_path, "weather/notes.txt", b"")
     with pytest.raises(InputError, match="weather/notes.txt"):
         folder.weather_runs()
@@ -272,9 +268,8 @@ def test_a_weather_file_under_another_runs_name_is_refused(tmp_path):
     """Read as it stands, it would flag a night's flights by another night's weather."""
     name = weather_key(RUN)
     put(tmp_path, name, weather_body(RUN - timedelta(days=1), ["TLV"], {}, None))
-    for use in (lambda: Folder(tmp_path).weather(RUN), lambda: next(Folder(tmp_path).weathers())):
-        with pytest.raises(InputError, match=name):
-            use()
+    with pytest.raises(InputError, match=name):
+        Folder(tmp_path).weather(RUN)
 
 
 # --- tonight's chances -----------------------------------------------------------------------------
