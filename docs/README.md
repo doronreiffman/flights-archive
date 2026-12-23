@@ -11,6 +11,7 @@ Written while building the project: each note says what was decided and why, the
 - [terms.md](terms.md): the data.gov.il terms, quoted, and what they ask of the project.
 - [publishing.md](publishing.md): hosting the site on S3 and CloudFront, the upload checks, and the cost.
 - [flight-lookup.md](flight-lookup.md): the design that put a traveller's own flight first: the counting rules, the table by how soon you fly, the blend behind each flight's chance (q27), and the signs and the gate that keep a sign off the site until it passes its test.
+- [forecast-model.md](forecast-model.md): the design of the tested model that is to replace the blend (q28), not built: the formula, the one weather factor, the freeze, the bar it must pass on flights it has not seen, and the public accuracy record.
 - [flight-lookup-figures.md](flight-lookup-figures.md): the queries and results behind that design's figures, cited in it as (A1), (A2) and so on.
 - [flight-lookup-plan.md](flight-lookup-plan.md): the plan that built it, task by task, with the deviations found along the way.
 - [will-it-fly-plan.md](will-it-fly-plan.md): the plan that built "Will It Fly?" (q27), task by task, with the deviations found along the way and the back-test of the blend.
