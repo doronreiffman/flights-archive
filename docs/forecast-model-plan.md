@@ -717,7 +717,7 @@ Every AWS command uses `--profile flights-sam --region il-central-1`, after `aws
 
 **2026-12-23, after the whole-branch review of the first merge** (Fable; ready with fixes, no serious fault found).
 
-22. **`chances.moment` alone chooses the moment of a night's chances:** the last sighting, the flights and the blend's records as of it, with the three tables, in one object. `chances.night` takes that object, and so does `forecast.work_out`, whose arguments are now `(now, ahead, folder, recipe)`. Until then the free `build.py` chose it, and only a free test held it.
+22. **`chances.moment` alone chooses the moment of a night's chances:** the last sighting, the flights and the blend's records as of it, with the three tables, in one object. `chances.night` takes that object, and so does `forecast.work_out`, whose arguments are now `(now, ahead, folder, recipe)`. Until then the free `build.py` chose it, and only a free test held it. `inputs.Folder.weathers`, which nothing used, is gone.
 23. **Which stored files a night downloads** (`inputs.needed`) is held by its result in `tests/test_forecast_free_rules.py`, beside the other free rules: a wrong cut would score a flight from an older file without an error.
 24. **Notes for later tasks.** Task 13 puts `scored`, `waiting`, `closes_at` and `take` together in one function of `trial.py`, not in `forecast.py`, and adds a test of two nights through the handler, from a stored file to a verdict. After Task 21's look at the real replies, lower ceilings for gusts and snow than 1,000,000 are considered in `weather.py` (the count script marks 500 km/h and 100 cm as fillers).
 

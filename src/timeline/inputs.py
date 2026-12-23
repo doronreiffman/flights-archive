@@ -3,8 +3,8 @@ night asks the weather for, the weather file, written and read back, what a nigh
 downloaded to.
 
 Not part of the recipe, so it stays free to change, and nothing here decides a chance or which flights are scored: that
-is chances.py's and the files it calls. How a reply is read is weather.hours_of's. All times are naive UTC; no clock. An
-error names a file or a format, never what a file holds.
+is chances.py's and the files it calls. The one exception is `needed`, held by what it returns. How a reply is read is
+weather.hours_of's. All times are naive UTC; no clock. An error names a file or a format, never what a file holds.
 """
 from __future__ import annotations
 
