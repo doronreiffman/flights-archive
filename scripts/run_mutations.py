@@ -6,19 +6,25 @@ the repository root:
     .venv/bin/python scripts/run_mutations.py src/model/rules.py            # the entries that break these files
     .venv/bin/python scripts/run_mutations.py --names "words: " "site: "    # those whose name contains one of these
 
+With both, the files go first: --names takes every word after it. A file or a name that matches no entry stops the run.
+
 The checkout is never edited, so other work can go on in it meanwhile. Each copy is a detached git worktree in a
-temporary folder, with the uncommitted changes laid over it as they stand when the run starts. The copies are removed at
-the end, after a Ctrl-C or an error too, and nothing else is.
+temporary folder, with the uncommitted changes laid over it, read once as the run starts. They must be ordinary files:
+a link among them, or a folder where a file was, stops the run. The copies are removed at the end, after a Ctrl-C or an
+error too, and nothing else is.
 
 What it does, in order:
 
 1. Looks for each chosen entry's text; a stale entry stops the run before any copy is made.
-2. Runs the entries' test files unbroken, in the copies. A test that fails without a break would make every break
-   "caught", so a failure here stops the run.
+2. Runs the same tests unbroken in the copies, in the same groups as the entries do. A test that fails without a break
+   would make every break "caught", so a failure here stops the run.
 3. Runs the entries, each in a process of its own: one that dies takes only its own verdict with it.
 4. Runs alone, one after another, the "runner: " entries, whose tests hold one-second limits; then, again, every entry
    that ran past the time limit beside others (a busy machine can do that, and mutation_check counts it as caught)
    and every LOST one, whose process ended without a verdict.
+
+Nothing else is run again. A test with a short time limit of its own can fail only because the machine was slow, and its
+entry then reads as caught: run this on a quiet machine, and leave the last word to CI.
 
 It prints each entry that was not caught, where every entry's own line is kept, and the totals. Exit 0 only when every
 chosen entry was caught. One that runs past the limit alone too is not caught here, though mutation_check counts it.
@@ -29,6 +35,7 @@ import os
 import queue
 import shutil
 import signal
+import stat
 import subprocess
 import sys
 import tempfile
@@ -38,7 +45,7 @@ from itertools import repeat
 from pathlib import Path
 
 import mutation_check
-from run_suite import ENDINGS, Children, on_signals, run_file
+from run_suite import ENDINGS, Children, on_signals, run_tests
 
 ROOT = Path(__file__).resolve().parent.parent
 ALONE = "runner: "
@@ -58,11 +65,15 @@ def choose(files: list[str], names: list[str]) -> list[str]:
             if not (files or names) or broken in files or any(name in entry for name in names)]
 
 
+def ordinary(path: Path) -> bool:
+    """A file, reached through no link: what is written through one lands wherever it leads, in the checkout itself."""
+    return path.is_file() and path.resolve() == path
+
+
 def stale(entry: str) -> bool:
     """Whether the entry's text to break is not in its file exactly once, as mutation_check asks."""
     (broken, _), old, _ = mutation_check.MUTATIONS[entry]
-    path = ROOT / broken
-    return not path.is_file() or path.read_text().count(old) != 1
+    return not ordinary(ROOT / broken) or (ROOT / broken).read_text().count(old) != 1
 
 
 def git(*args: str) -> str:
@@ -82,19 +93,36 @@ def signals_held():
         signal.pthread_sigmask(signal.SIG_SETMASK, before)
 
 
-def make_copy(copy: Path, commit: str) -> None:
-    """The checkout as it stands, at `copy`: a detached worktree of `commit`, and over it every file changed since, new
-    or gone. (--no-renames: a renamed file is one gone and one new.)"""
-    with signals_held():
-        git("worktree", "add", "--quiet", "--detach", str(copy), commit)
+def changes(commit: str) -> tuple[dict[str, tuple[bytes, int] | None], list[str]]:
+    """Each file changed since `commit`, new ones too, by name: its bytes and its mode, None for one that is gone. Then
+    the changes that are not an ordinary file's. (--no-renames: a renamed file is one gone and one new.)"""
     changed = git("diff", "--name-only", "--no-renames", "-z", commit)
     new = git("ls-files", "--others", "--exclude-standard", "-z")
+    files, others = {}, []
     for name in filter(None, (changed + new).split("\0")):
-        if (ROOT / name).is_file():
-            (copy / name).parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(ROOT / name, copy / name)
-        else:
-            (copy / name).unlink(missing_ok=True)
+        path = ROOT / name
+        there = next(place for place in (path, *path.parents) if os.path.lexists(place))
+        if ordinary(path):
+            files[name] = path.read_bytes(), stat.S_IMODE(path.stat().st_mode)
+        elif there != path and there.is_dir():
+            files[name] = None
+        else:  # a link, a folder where a file was, or a file where its folder was
+            others.append(name)
+    return files, others
+
+
+def make_copy(copy: Path, commit: str, files: dict[str, tuple[bytes, int] | None]) -> None:
+    """A detached worktree of `commit` at `copy`, and over it the checkout's `files`, as `changes` read them."""
+    with signals_held():
+        git("worktree", "add", "--quiet", "--detach", str(copy), commit)
+    for name, file in files.items():
+        path = copy / name
+        path.unlink(missing_ok=True)  # and not written over: the commit may hold a link here
+        if file:
+            content, mode = file
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(content)
+            path.chmod(mode)
 
 
 def remove_copies(copies: list[Path], tmp: Path) -> None:
@@ -137,8 +165,8 @@ def run_entries(chosen: list[str], copies: list[Path], tmp: Path) -> dict[str, s
             free.put(copy)
 
     with ThreadPoolExecutor(len(copies)) as pool, Children() as children:  # left in turn: the children end first
-        def unbroken(copy: Path, file: str):
-            return run_file(children, file, tmp, copy)
+        def unbroken(copy: Path, tests: tuple[str, ...]):
+            return run_tests(children, list(tests), tmp, copy)
 
         def broken(copy: Path, entry: str):
             return judge(children, copy, entry)
@@ -146,11 +174,11 @@ def run_entries(chosen: list[str], copies: list[Path], tmp: Path) -> dict[str, s
         def alone(entry: str) -> str:
             return pool.submit(in_a_copy, broken, entry).result()
 
-        tests = sorted({test.partition("::")[0] for entry in chosen for test in mutation_check.MUTATIONS[entry][0][1]})
-        failed = [ran for ran in pool.map(in_a_copy, repeat(unbroken), tests) if not ran.ok]
+        groups = sorted({tuple(mutation_check.MUTATIONS[entry][0][1]) for entry in chosen})
+        failed = [ran for ran in pool.map(in_a_copy, repeat(unbroken), groups) if not ran.ok]
         if failed:
             print(*failed, sep="\n")
-            print("no entry was tried, since these do not pass unbroken: " + ", ".join(ran.file for ran in failed))
+            print("no entry was tried, since these do not pass unbroken: " + ", ".join(ran.tests for ran in failed))
             return None
 
         beside = [entry for entry in chosen if not entry.startswith(ALONE)]
@@ -166,20 +194,27 @@ def run_entries(chosen: list[str], copies: list[Path], tmp: Path) -> dict[str, s
 
 
 def main(argv: list[str]) -> int:
-    parser = argparse.ArgumentParser(description="The mutation check in parts at once.")
+    parser = argparse.ArgumentParser(description="The mutation check in parts at once.",
+                                     usage="%(prog)s [--workers 4] [src/a.py scripts/b.sh ...] [--names N ...]")
     parser.add_argument("--workers", type=int, default=4, help="how many entries run at once, each in a copy (4)")
-    parser.add_argument("--names", nargs="*", default=[], metavar="N", help="entries whose name contains one of these")
-    parser.add_argument("files", nargs="*", help="src/a.py scripts/b.sh ...: the entries that break these files")
+    parser.add_argument("--names", nargs="*", default=[], metavar="N",
+                        help="entries whose name contains one of these: every word after it, so files go before it")
+    parser.add_argument("files", nargs="*", help="the entries that break these files; with no argument, every entry")
     args = parser.parse_args(argv)
+    unknown = [f for f in args.files if not choose([f], [])] + [n for n in args.names if not choose([], [n])]
+    if unknown:
+        print(f"nothing was run, no entry is chosen by: {', '.join(unknown)} (files go before --names, which takes"
+              " every word after it)")
+        return 2
     chosen = choose(args.files, args.names)
-    for unknown in [f for f in args.files if not choose([f], [])] + [n for n in args.names if not choose([], [n])]:
-        print(f"no entry for {unknown}")
-    if not chosen:
-        print("nothing to run")
-        return 1
     if out_of_date := [entry for entry in chosen if stale(entry)]:
-        print("STALE, the text to break is not in its file exactly once (update scripts/mutation_check.py): "
+        print("STALE, the text to break is not exactly once in an ordinary file (update scripts/mutation_check.py): "
               + ", ".join(out_of_date))
+        return 1
+    commit = git("rev-parse", "HEAD").strip()
+    files, others = changes(commit)
+    if others:
+        print(f"nothing was run: only ordinary files can be copied, and these changes are not: {', '.join(others)}")
         return 1
 
     on_signals(signal.default_int_handler)
@@ -187,9 +222,8 @@ def main(argv: list[str]) -> int:
     tmp = Path(tempfile.mkdtemp(prefix="run-mutations-"))
     copies = [tmp / f"copy{n}" for n in range(min(args.workers, len(chosen)))]
     try:
-        commit = git("rev-parse", "HEAD").strip()
         for copy in copies:
-            make_copy(copy, commit)
+            make_copy(copy, commit, files)
         lines = run_entries(chosen, copies, tmp)
     finally:
         remove_copies(copies, tmp)

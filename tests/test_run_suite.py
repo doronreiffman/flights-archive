@@ -61,13 +61,15 @@ def run(repo: Path, *args: str, start: tuple = ()) -> tuple[int, list[str]]:
 
 
 def test_every_file_passes_and_the_totals_add_up(repo):
-    """A file skipped as a whole (as the Node tests are without Node) and one whose tests are all skipped both pass."""
-    write(repo, good=GOOD, more="def test_h():\n    pass\n", whole=SKIPPED_WHOLE, each=SKIPPED_EACH)
+    """A file skipped as a whole (as the Node tests are without Node) and one whose tests are all skipped both pass.
+    Test files are those pytest itself would find, by either form of name, each once."""
+    write(repo, good=GOOD, whole=SKIPPED_WHOLE, each=SKIPPED_EACH, both_test="def test_h():\n    pass\n")
+    (repo / "tests" / "deeper").mkdir()
+    (repo / "tests" / "deeper" / "more_test.py").write_text("def test_i():\n    pass\n")
     code, lines = run(repo)
     assert code == 0
-    assert re.fullmatch(r"4 files: 3 passed, 2 skipped in \d+ s", lines[0])
-    assert lines[1].startswith("slowest: tests/test_")
-    assert lines[2:] == ["every file passed"]
+    assert re.fullmatch(r"5 files: 4 passed, 2 skipped in \d+ s", lines[0])
+    assert lines[1:] == ["every file passed"]
 
 
 @pytest.mark.parametrize("text, code, shown", [

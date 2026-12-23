@@ -37,12 +37,12 @@ PACKAGES = ("collector", "model", "nightly", "timeline", "publisher", "recorder"
 LEAST_COVERAGE = 95
 # pytest's last line under -q: "12 passed, 1 skipped in 0.34s"; "no tests ran in 0.01s" where it collected nothing.
 SUMMARY = re.compile(r"^\d+ \w+(?:, \d+ \w+)* in [\d.]+s", re.MULTILINE)
-ENDINGS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)  # Ctrl-C, a stop from outside, a closed terminal
+ENDINGS = (signal.SIGINT, signal.SIGTERM)  # Ctrl-C, and a stop from outside (a time limit)
 GRACE_SECONDS = 30  # how long a process has to end by itself once told to, before it is killed
 
 
 def on_signals(action) -> None:
-    """Answer each of ENDINGS with `action`. With signal.default_int_handler they all end the run as Ctrl-C does,
+    """Answer each of ENDINGS with `action`. With signal.default_int_handler they both end the run as Ctrl-C does,
     through its clean-up. That is set even where Ctrl-C arrives ignored, as in a shell's background job: a process
     started from here would inherit it, and the tests that press Ctrl-C fail under it."""
     for ending in ENDINGS:
@@ -95,8 +95,8 @@ class Children:
 
 @dataclass(frozen=True)
 class Ran:
-    """How one test file's run ended."""
-    file: str
+    """How one pytest process ended, and which tests it was given."""
+    tests: str
     code: int
     output: str
     seconds: float
@@ -115,20 +115,21 @@ class Ran:
         return self.code in (ExitCode.OK, ExitCode.NO_TESTS_COLLECTED) and ran
 
     def __str__(self) -> str:
-        return f"--- {self.file} (exit {self.code})\n{self.output}"
+        return f"--- {self.tests} (exit {self.code})\n{self.output}"
 
 
-def run_file(children: Children, file: str, tmp: Path, root: Path = ROOT, measure: bool = False) -> Ran:
-    """Run one test file from `root`, its own temporary files, and with `measure` its coverage, in a folder in `tmp`."""
+def run_tests(children: Children, tests: list[str], tmp: Path, root: Path = ROOT, measure: bool = False) -> Ran:
+    """Run `tests` in one pytest process from `root`, its own temporary files, and with `measure` its coverage, in a
+    folder in `tmp`."""
     folder = Path(tempfile.mkdtemp(dir=tmp))
     # -o addopts=: the project's own -q and this one would together hide the last line
     args = [sys.executable, "-m", "pytest", "-o", "addopts=", "-q", "--color=no", "-p", "no:cacheprovider",
-            "--basetemp", str(folder / "t"), file]
+            "--basetemp", str(folder / "t"), *tests]
     if measure:
         args += [*(f"--cov={package}" for package in PACKAGES), "--cov-report="]
     began = time.monotonic()
     ran = children.run(args, cwd=root, env=os.environ | {"COVERAGE_FILE": str(folder / ".coverage")})
-    return Ran(file, ran.returncode, ran.stdout + ran.stderr, time.monotonic() - began)
+    return Ran(" ".join(tests), ran.returncode, ran.stdout + ran.stderr, time.monotonic() - began)
 
 
 def covered(tmp: Path) -> bool:
@@ -142,6 +143,12 @@ def covered(tmp: Path) -> bool:
             print(said)
         fine = fine and ran.returncode == 0
     return fine
+
+
+def test_files() -> list[str]:
+    """Every test file, by the names pytest itself looks for (its default python_files)."""
+    found = (path for name in ("test_*.py", "*_test.py") for path in (ROOT / "tests").rglob(name))
+    return sorted({str(path.relative_to(ROOT)) for path in found})
 
 
 def slowest_first(files: list[str], times: dict[str, float]) -> list[str]:
@@ -167,24 +174,22 @@ def main(argv: list[str]) -> int:
     parser.add_argument("files", nargs="*", help="tests/test_x.py ...; without any, every test file")
     args = parser.parse_args(argv)
     times = json.loads(TIMES.read_text()) if TIMES.exists() else {}
-    every = (str(path.relative_to(ROOT)) for path in (ROOT / "tests").rglob("test_*.py"))
-    files = slowest_first(list(dict.fromkeys(args.files or every)), times)
+    files = slowest_first(list(dict.fromkeys(args.files)) or test_files(), times)
     on_signals(signal.default_int_handler)
     began = time.monotonic()
     with tempfile.TemporaryDirectory(prefix="run-suite-", ignore_cleanup_errors=True) as folder:
         tmp, failed, total = Path(folder), [], Counter()
         with ThreadPoolExecutor(args.workers) as pool, Children() as children:  # left in turn: the children end first
-            for ran in pool.map(lambda file: run_file(children, file, tmp, measure=args.cov), files):
-                times[ran.file] = round(ran.seconds, 1)
+            for ran in pool.map(lambda file: run_tests(children, [file], tmp, measure=args.cov), files):
+                times[ran.tests] = round(ran.seconds, 1)
                 total += ran.counts
                 if not ran.ok:
-                    failed.append(ran.file)
+                    failed.append(ran.tests)
                     print(ran)
         keep(times)
         fully = covered(tmp) if args.cov else True
     print(f"{len(files)} files: " + ", ".join(f"{n} {word}" for word, n in sorted(total.items()))
           + f" in {time.monotonic() - began:.0f} s")
-    print("slowest: " + ", ".join(f"{file} {times[file]:.0f} s" for file in slowest_first(files, times)[:4]))
     if failed:
         print("FAILED: " + ", ".join(failed))
     elif not total["passed"]:

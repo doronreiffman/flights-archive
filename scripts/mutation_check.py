@@ -1086,11 +1086,13 @@ COLLECTOR_MUTATIONS = {
     # the two helpers that run the tests and this check in parts at once: what fails, what is run again, what is left behind
     "suite: a failed file passes": (SUITE_IN_PARTS, "self.code in (ExitCode.OK, ExitCode.NO_TESTS_COLLECTED) and ran", "ran"),
     "suite: a file that ran nothing passes": (SUITE_IN_PARTS, "ExitCode.NO_TESTS_COLLECTED) and ran", "ExitCode.NO_TESTS_COLLECTED)"),
-    "mutations: unbroken tests not run first": (MUTATIONS_IN_PARTS, "repeat(unbroken), tests)", "repeat(unbroken), [])"),
+    "mutations: unbroken tests not run first": (MUTATIONS_IN_PARTS, "repeat(unbroken), groups)", "repeat(unbroken), [])"),
     "mutations: a timed-out entry not run again": (MUTATIONS_IN_PARTS, 'lines[entry].startswith("TIMEOUT ") and entry in beside]', "False]"),
     "mutations: a lost verdict ignored": (MUTATIONS_IN_PARTS, 'if line != f"CAUGHT {entry}"]', 'if line != f"CAUGHT {entry}" and not line.startswith("LOST ")]'),
     "mutations: copies left behind": (MUTATIONS_IN_PARTS, 'git("worktree", "remove", "--force", str(copy))', "pass"),
     "mutations: uncommitted changes left out": (MUTATIONS_IN_PARTS, 'filter(None, (changed + new).split("\\0"))', "()"),
+    "mutations: an argument that matches nothing passed over": (MUTATIONS_IN_PARTS, "    if unknown:\n", "    if False:\n"),
+    "mutations: changes written through a link": (MUTATIONS_IN_PARTS, "        path.unlink(missing_ok=True)  # and not written over: the commit may hold a link here\n        if file:\n", "        if not file:\n            path.unlink(missing_ok=True)\n        else:\n"),
     # the nightly build's S3 calls: write-once and conditional uploads, every page listed, checksums asked for
     "nightly: write-once condition dropped": (NIGHTLY_BUCKET, 'IfNoneMatch="*",', ""),
     "nightly: pointer condition dropped": (NIGHTLY_BUCKET, "IfMatch=etag,", ""),

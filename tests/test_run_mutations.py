@@ -50,6 +50,10 @@ def run_limited(args, limit, **popen):
 '''
 
 
+PRESS = "kill -INT 0"  # Ctrl-C at a terminal: to every process of the group, the one that runs this too
+STOPPED = "stopped before the end: this run says nothing about the entries, and its copies are removed\n"
+
+
 def breaks(name: str, old: str = "LIMIT = 5", new: str = "LIMIT = 6") -> tuple:
     return ("src/rule.py", ["tests/test_rule.py"]), old, f"{new}  # {name}"
 
@@ -71,10 +75,11 @@ class Repo:
         self.write("tests/test_rule.py", TEST)
         self.entries()
         self.git("init", "--quiet")
-        # each worktree git makes runs this hook, in the worktree: "made" lists them, and says which one is to fail
+        # git runs this hook in each worktree it makes, before it ends: "made" lists them, and `at` adds to it
         hook = self.path / ".git" / "hooks" / "post-checkout"
         hook.parent.mkdir(exist_ok=True)
-        hook.write_text(f'#!/bin/sh\npwd >> "{self.log}/made"\n! [ -e "{self.log}/fail-$(basename "$PWD")" ]\n')
+        hook.write_text(f'#!/bin/sh\npwd >> "{self.log}/made"\nat="{self.log}/at-$(basename "$PWD")"\n'
+                        'if [ -e "$at" ]; then . "$at"; fi\n')
         hook.chmod(0o755)
 
     def write(self, name: str, text: str) -> None:
@@ -83,6 +88,10 @@ class Repo:
     def entries(self, **named: tuple) -> None:
         text = (SCRIPTS / "mutation_check.py").read_text()
         self.write("scripts/mutation_check.py", text + BUSY.format(log=str(self.log), entries=named))
+
+    def at(self, copy: str, does: str) -> None:
+        """Have the shell do this while git is making `copy`."""
+        (self.log / f"at-{copy}").write_text(does + "\n")
 
     def git(self, *args: str) -> str:
         return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.com", *args], cwd=self.path,
@@ -105,21 +114,26 @@ class Repo:
         return [Path(line).name for line in made.read_text().splitlines()] if made.exists() else []
 
     def start(self, *args: str) -> subprocess.Popen:
+        """The script in a process group of its own, as a terminal starts it: PRESS reaches it and the git it runs."""
         return subprocess.Popen([sys.executable, "scripts/run_mutations.py", *args], cwd=self.path, env=self.env,
-                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True)
 
-    def run(self, *args: str) -> tuple[int, list[str]]:
-        """The script's exit code and the lines it printed. However it ended, the checkout and git's worktrees are as
-        they were, and no copy is left."""
-        before = self.state()
-        with self.start(*args) as process:
+    def finish(self, process: subprocess.Popen) -> tuple[int, list[str]]:
+        """The script's exit code and the lines it printed. However it ended, no copy is left."""
+        with process:
             try:
                 stdout, self.stderr = process.communicate(timeout=LIMIT)
             finally:
                 process.kill()
-        assert self.state() == before
         assert [path for path in self.temp.iterdir() if path.is_dir()] == []
         return process.returncode, stdout.splitlines()
+
+    def run(self, *args: str) -> tuple[int, list[str]]:
+        """The same, and the checkout and git's worktrees are as they were."""
+        before = self.state()
+        ended = self.finish(self.start(*args))
+        assert self.state() == before
+        return ended
 
 
 @pytest.fixture
@@ -187,10 +201,12 @@ def test_what_is_not_caught_fails_and_what_a_busy_machine_spoiled_is_run_again_a
 def test_an_entry_that_died_leaves_no_break_behind_for_the_next_one(repo):
     """Both run in the one copy. With the first one's break still in place the test would fail for it, and the second,
     which no test notices, would read as caught."""
-    repo.entries(**{"dies once": breaks("dies once"), "missed": breaks("missed", "MORE = 1", "MORE = 2")})
+    repo.entries(**{"dies once": breaks("dies once"), "missed": breaks("missed", "MORE = 1", "MORE = 2"),
+                    "another": breaks("another")})
     repo.commit()
-    code, lines = repo.run("--workers", "1")
+    code, lines = repo.run("--workers", "1", "--names", "dies", "miss")
     assert (code, lines[1]) == (1, "MISSED missed")
+    assert lines[-1].startswith("2 entries: 1 CAUGHT, 1 not, in ")
     assert repo.made() == ["copy0"]
 
 
@@ -205,37 +221,163 @@ def test_tests_that_fail_unbroken_stop_the_run(repo):
     assert not (repo.log / "order").exists()
 
 
+def test_test_files_that_fail_only_together_stop_the_run(repo):
+    """An entry runs its test files in one process, where one can spoil the next: each passes alone, but together they
+    fail with no break at all, and every break would read as caught."""
+    repo.write("tests/test_first.py", "import rule\n\n\ndef test_it():\n    rule.LIMIT = 9\n")
+    (broken, _), old, new = breaks("one")
+    repo.entries(one=((broken, ["tests/test_first.py", "tests/test_rule.py"]), old, new))
+    repo.commit()
+    code, lines = repo.run()
+    assert (code, lines[-1]) == (1, "no entry was tried, since these do not pass unbroken: "
+                                    "tests/test_first.py tests/test_rule.py")
+
+
 @pytest.mark.parametrize("entry", [
     breaks("old", old="LIMIT = 4"),  # not there
     breaks("old", old=" = "),  # there twice
     (("src/moved.py", ["tests/test_rule.py"]), "LIMIT = 5", "LIMIT = 6"),
-], ids=["no such text", "text found twice", "no such file"])
+    (("src/link.py", ["tests/test_rule.py"]), "LIMIT = 5", "LIMIT = 6"),  # the break would go where the link leads
+], ids=["no such text", "text found twice", "no such file", "a link"])
 def test_a_stale_entry_stops_the_run_before_any_copy_is_made(repo, entry):
+    (repo.path / "src" / "link.py").symlink_to(repo.path / "src" / "rule.py")
     repo.entries(one=breaks("one"), old=entry)
     repo.commit()
     code, lines = repo.run()
-    assert (code, lines) == (1, ["STALE, the text to break is not in its file exactly once (update"
+    assert (code, lines) == (1, ["STALE, the text to break is not exactly once in an ordinary file (update"
                                  " scripts/mutation_check.py): old"])
     assert repo.made() == []
 
 
-def test_nothing_chosen_is_an_error(repo):
+@pytest.mark.parametrize("args, unknown", [
+    (["src/rule.py", "src/rul.py"], "src/rul.py"),
+    (["--names", "one", "src/rule.py"], "src/rule.py"),  # taken as a name, so its entries would not run
+    (["src/other.py", "--names", "one", "two"], "src/other.py, two"),
+], ids=["a mistyped file beside a good one", "a file after --names", "a file and a name"])
+def test_an_argument_that_matches_no_entry_stops_the_run(repo, args, unknown):
+    repo.entries(one=breaks("one"), other=breaks("other"))
+    repo.commit()
+    assert repo.run(*args) == (2, [f"nothing was run, no entry is chosen by: {unknown} (files go before --names, which"
+                                   " takes every word after it)"])
+    assert repo.made() == []
+
+
+def test_a_link_replaced_by_a_file_is_not_written_through(repo):
+    """The commit holds a link into the checkout itself. In a copy the link is there first, and what is written to it
+    would land in the checkout's own file. The new file's mode goes with it."""
+    repo.write("own.txt", "the checkout's own\n")
+    link = repo.path / "src" / "words.txt"
+    link.symlink_to(repo.path / "own.txt")
+    repo.write("tests/test_rule.py", TEST + "\n\ndef test_words():\n    import os\n    from pathlib import Path\n"
+                                            "    words = Path('src/words.txt')\n"
+                                            "    assert not words.is_symlink() and words.read_text() == 'a file now'\n"
+                                            "    assert os.access(words, os.X_OK)\n")
     repo.entries(one=breaks("one"))
     repo.commit()
-    assert repo.run("src/other.py", "--names", "two") == (1, ["no entry for src/other.py", "no entry for two",
-                                                              "nothing to run"])
+    link.unlink()
+    link.write_text("a file now")
+    link.chmod(0o755)
+    code, lines = repo.run()
+    assert code == 0, lines
+    assert (repo.path / "own.txt").read_text() == "the checkout's own\n"
+
+
+def a_new_link(repo):
+    (repo.path / "src" / "new.py").symlink_to("rule.py")
+    return "src/new.py"
+
+
+def a_file_now_a_link(repo):
+    (repo.path / "src" / "a.py").unlink()
+    (repo.path / "src" / "a.py").symlink_to("rule.py")
+    return "src/a.py"
+
+
+def a_file_now_a_folder(repo):
+    (repo.path / "src" / "a.py").unlink()
+    (repo.path / "src" / "a.py").mkdir()
+    (repo.path / "src" / "a.py" / "b.py").write_text("")
+    return "src/a.py"
+
+
+def a_link_now_a_folder(repo):
+    """Its new file has no link of its own to be taken away first: the link is the folder it is in."""
+    (repo.path / "src" / "linked").unlink()
+    (repo.path / "src" / "linked").mkdir()
+    repo.write("src/linked/c.py", "new")
+    return "src/linked"
+
+
+def a_folder_now_a_file(repo):
+    shutil.rmtree(repo.path / "src" / "folder")
+    repo.write("src/folder", "")
+    return "src/folder/c.py"
+
+
+@pytest.mark.parametrize("change", [a_new_link, a_file_now_a_link, a_file_now_a_folder, a_link_now_a_folder,
+                                    a_folder_now_a_file])
+def test_a_change_that_is_not_an_ordinary_file_stops_the_run_before_any_copy(repo, change):
+    repo.entries(one=breaks("one"))
+    repo.write("src/a.py", "")
+    (repo.path / "src" / "folder").mkdir()
+    repo.write("src/folder/c.py", "")
+    (repo.path / "src" / "linked").symlink_to(repo.path / "src" / "folder")
+    repo.commit()
+    path = change(repo)
+    assert repo.run() == (1, [f"nothing was run: only ordinary files can be copied, and these changes are not: {path}"])
     assert repo.made() == []
+
+
+def test_the_changes_are_read_once_before_the_first_copy(repo):
+    """Someone goes on working in the checkout: what they write while git makes the copies is in none of them."""
+    repo.write("src/rule.py", "LIMIT = 4\n")
+    repo.entries(one=breaks("one"), two=breaks("two"))
+    repo.commit()
+    repo.write("src/rule.py", RULE)
+    repo.at("copy0", f"echo 'LIMIT = 9' > '{repo.path}/src/rule.py'")
+    code, lines = repo.finish(repo.start())
+    assert code == 0, lines
+    assert (repo.path / "src" / "rule.py").read_text() == "LIMIT = 9\n"
 
 
 def test_an_error_half_way_removes_the_copies_too(repo):
     """git made the second worktree, then failed (its hook did)."""
     repo.entries(one=breaks("one"), two=breaks("two"))
     repo.commit()
-    (repo.log / "fail-copy1").touch()
+    repo.at("copy1", "false")
     code, lines = repo.run()
     assert (code, lines) == (1, [])
     assert "CalledProcessError" in repo.stderr
     assert repo.made() == ["copy0", "copy1"]
+
+
+def test_a_ctrl_c_while_git_makes_a_copy_waits_for_it_to_end(repo):
+    """Then it counts: no second copy is begun. The hook writes its last word only if the signal did not end it."""
+    repo.entries(one=breaks("one"), two=breaks("two"))
+    repo.commit()
+    repo.at("copy0", f"{PRESS}\ntouch '{repo.log}/went-on'")
+    assert repo.run() == (1, [])
+    assert repo.stderr == STOPPED
+    assert (repo.log / "went-on").exists()
+    assert repo.made() == ["copy0"]
+
+
+def test_a_second_ctrl_c_does_not_cut_the_clean_up_short(repo):
+    """The first comes while git makes the second copy; another each time git is about to remove one, by a stand-in for
+    git that presses it and then runs the real one."""
+    repo.entries(one=breaks("one"), two=breaks("two"))
+    repo.commit()
+    repo.at("copy1", PRESS)
+    stand_in = repo.log / "bin" / "git"
+    stand_in.parent.mkdir()
+    stand_in.write_text('#!/bin/sh\ncase "$*" in\n'
+                        f'*"worktree remove"*) {PRESS}; echo pressed >> "{repo.log}/pressed" ;;\nesac\n'
+                        f'exec "{shutil.which("git")}" "$@"\n')
+    stand_in.chmod(0o755)
+    repo.env["PATH"] = f"{stand_in.parent}{os.pathsep}{repo.env['PATH']}"
+    assert repo.run() == (1, [])
+    assert repo.stderr == STOPPED
+    assert (repo.log / "pressed").read_text().split() == ["pressed", "pressed"]
 
 
 def gone(pid: int) -> bool:
@@ -272,7 +414,7 @@ def test_a_run_cut_short_leaves_nothing_behind(repo, ending):
         process.send_signal(ending)
         stdout, stderr = process.communicate(timeout=LIMIT)
         assert (process.returncode, stdout) == (1, "")
-        assert stderr == "stopped before the end: this run says nothing about the entries, and its copies are removed\n"
+        assert stderr == STOPPED
         wait_until(lambda: gone(int(pid.read_text())))
         assert repo.state() == before
         assert list(repo.temp.iterdir()) == []
