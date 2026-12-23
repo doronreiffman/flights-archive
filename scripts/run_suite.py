@@ -173,6 +173,9 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--workers", type=int, default=4, help="how many test files run at once (4)")
     parser.add_argument("files", nargs="*", help="tests/test_x.py ...; without any, every test file")
     args = parser.parse_args(argv)
+    if args.workers < 1:
+        print("nothing was run: --workers must be 1 or more")
+        return 2
     times = json.loads(TIMES.read_text()) if TIMES.exists() else {}
     files = slowest_first(list(dict.fromkeys(args.files)) or test_files(), times)
     on_signals(signal.default_int_handler)

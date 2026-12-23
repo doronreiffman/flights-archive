@@ -102,6 +102,12 @@ def test_a_run_where_everything_is_skipped_does_not_pass(repo):
     assert (code, lines[-1]) == (1, "NOT PASSED: no test ran")
 
 
+@pytest.mark.parametrize("workers", ["0", "-1"])
+def test_fewer_than_one_worker_is_refused(repo, workers):
+    write(repo, good=GOOD)
+    assert run(repo, "--workers", workers) == (2, ["nothing was run: --workers must be 1 or more"])
+
+
 def test_only_the_files_named_run(repo):
     write(repo, good=GOOD, bad=FAILS)
     code, lines = run(repo, "tests/test_good.py")

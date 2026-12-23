@@ -6,7 +6,8 @@ the repository root:
     .venv/bin/python scripts/run_mutations.py src/model/rules.py            # the entries that break these files
     .venv/bin/python scripts/run_mutations.py --names "words: " "site: "    # those whose name contains one of these
 
-With both, the files go first: --names takes every word after it. A file or a name that matches no entry stops the run.
+With both, the files go first: --names takes every word after it, and given twice it adds up. A file or a name that
+matches no entry stops the run.
 
 The checkout is never edited, so other work can go on in it meanwhile. Each copy is a detached git worktree in a
 temporary folder, with the uncommitted changes laid over it, read once as the run starts. They must be ordinary files:
@@ -197,10 +198,13 @@ def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description="The mutation check in parts at once.",
                                      usage="%(prog)s [--workers 4] [src/a.py scripts/b.sh ...] [--names N ...]")
     parser.add_argument("--workers", type=int, default=4, help="how many entries run at once, each in a copy (4)")
-    parser.add_argument("--names", nargs="*", default=[], metavar="N",
+    parser.add_argument("--names", nargs="+", action="extend", default=[], metavar="N",
                         help="entries whose name contains one of these: every word after it, so files go before it")
     parser.add_argument("files", nargs="*", help="the entries that break these files; with no argument, every entry")
     args = parser.parse_args(argv)
+    if args.workers < 1:
+        print("nothing was run: --workers must be 1 or more")
+        return 2
     unknown = [f for f in args.files if not choose([f], [])] + [n for n in args.names if not choose([], [n])]
     if unknown:
         print(f"nothing was run, no entry is chosen by: {', '.join(unknown)} (files go before --names, which takes"

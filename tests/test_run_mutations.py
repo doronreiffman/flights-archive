@@ -253,12 +253,40 @@ def test_a_stale_entry_stops_the_run_before_any_copy_is_made(repo, entry):
     (["src/rule.py", "src/rul.py"], "src/rul.py"),
     (["--names", "one", "src/rule.py"], "src/rule.py"),  # taken as a name, so its entries would not run
     (["src/other.py", "--names", "one", "two"], "src/other.py, two"),
-], ids=["a mistyped file beside a good one", "a file after --names", "a file and a name"])
+    (["--names", "two", "--names", "one"], "two"),
+], ids=["a mistyped file beside a good one", "a file after --names", "a file and a name", "a name in the first of two"])
 def test_an_argument_that_matches_no_entry_stops_the_run(repo, args, unknown):
     repo.entries(one=breaks("one"), other=breaks("other"))
     repo.commit()
     assert repo.run(*args) == (2, [f"nothing was run, no entry is chosen by: {unknown} (files go before --names, which"
                                    " takes every word after it)"])
+    assert repo.made() == []
+
+
+def test_names_given_twice_add_up(repo):
+    repo.entries(one=breaks("one"), two=breaks("two"), three=breaks("three"), four=breaks("four"))
+    repo.commit()
+    code, lines = repo.run("--names", "one", "two", "--names", "three")
+    assert code == 0, lines
+    kept = Path(lines[0].removeprefix("every entry's line: ")).read_text().splitlines()
+    assert kept == ["CAUGHT one", "CAUGHT two", "CAUGHT three"]
+
+
+def test_names_with_no_word_after_it_is_an_error(repo):
+    """Read as no choice at all, it would run every entry."""
+    repo.entries(one=breaks("one"))
+    repo.commit()
+    assert repo.run("--names") == (2, [])
+    assert repo.stderr.endswith("error: argument --names: expected at least one argument\n")
+    assert repo.made() == []
+
+
+@pytest.mark.parametrize("workers", ["0", "-1"])
+def test_fewer_than_one_worker_is_refused(repo, workers):
+    repo.entries(one=breaks("one"))
+    repo.commit()
+    assert repo.run("--workers", workers) == (2, ["nothing was run: --workers must be 1 or more"])
+    assert repo.stderr == ""
     assert repo.made() == []
 
 
