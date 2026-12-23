@@ -182,7 +182,8 @@ def body(days: Sequence[Day], *, written: datetime, build_id: str, board_time: d
                        "delayed": {direction: _rate(r) for direction, r in airport.delay.items()}},
            "figures": {half: f._asdict() for half, f in figures.items()},
            "rows": {day.ahead.flight_id: row(day) for day in days}}
-    return gzip.compress(json.dumps(doc, separators=(",", ":")).encode(), mtime=0)
+    # a figure that is no number is refused here: `read` would refuse the file on every later night
+    return gzip.compress(json.dumps(doc, separators=(",", ":"), allow_nan=False).encode(), mtime=0)
 
 
 class Stored(NamedTuple):
@@ -212,7 +213,9 @@ def _read_three(value: object) -> Three:
 
 
 def _read_row(row: dict) -> dict:
-    """One row as `body` was given it. When it is not in the shape `body` writes, one of the errors `read` catches."""
+    """One row as `body` was given it. One of the errors `read` catches when a field is missing, when the number, the
+    flag or a chance has another length than `body` gives it, when the time or a checkpoint is none, or when a chance
+    holds anything but figures and nulls. The texts and the counts are taken as the file has them."""
     flag, at = _listed(row["flag"], 2)
     return {"number": tuple(_listed(row["number"], 3)), "airline": row["airline"], "airport": row["airport"],
             "sched_utc": datetime.fromisoformat(row["sched_utc"][:-1]),  # without its Z, so that it stays naive

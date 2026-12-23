@@ -584,6 +584,17 @@ def test_a_figure_reads_back_whatever_its_digits():
     assert row["cancel"] == given.cancel and row["delay"] == Three(0.1, None, None)
 
 
+@pytest.mark.parametrize("figure", [float("nan"), float("inf")])
+def test_a_chance_that_is_no_number_is_not_stored(figure):
+    """It stops the night that made it. Stored, it would stop every later night that reads the file."""
+    day, = tonight(ahead("a", 30))
+    for days, figures in (([replace(day, delay=day.delay._replace(model=figure))], FIGURES),
+                          ([replace(day, cancel=day.cancel | {24: Three(figure, None, None)})], FIGURES),
+                          ([day], FIGURES | {"delays": FIGURES["delays"]._replace(level=figure)})):
+        with pytest.raises(ValueError):
+            stored(days, figures=figures)
+
+
 def test_the_chance_file_holds_what_its_chances_were_worked_out_from(places):
     doc = json.loads(gzip.decompress(stored(tonight(*DAYS, readings=forecast(LAST + 30 * HOUR)))))
     rows = doc.pop("rows")

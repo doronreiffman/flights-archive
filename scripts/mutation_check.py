@@ -1647,6 +1647,7 @@ COLLECTOR_MUTATIONS = {
     "forecast: another version's chance file read": (CHANCES, '    if version not in OWN:\n', '    if False:\n'),
     "forecast: a row of another shape read": (CHANCES, '{flight_id: _read_row(row) for flight_id, row in doc["rows"].items()}', 'doc["rows"]'),
     "forecast: a weather file under another run's name read": (INPUTS, "        if found.run != run:", "        if False:"),
+    "forecast: a chance that is no number stored": (CHANCES, ', allow_nan=False)', ')'),
 }
 
 MUTATIONS = {name: (MODEL, old, new) for name, (old, new) in MODEL_MUTATIONS.items()} | COLLECTOR_MUTATIONS
