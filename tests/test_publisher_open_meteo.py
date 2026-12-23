@@ -1,0 +1,331 @@
+"""The one module that calls the weather service (src/publisher/open_meteo.py; docs/forecast-model.md, "Where it
+runs"): the address, what a refusal is and that it stops the calls, what loses one airport alone, the 90 seconds of
+the whole fetch, and get() against a server on 127.0.0.1. Nothing here calls the service: fetch() is given a made-up
+get, and get() itself is only ever run with its own reader replaced."""
+from __future__ import annotations
+
+import http.client
+import json
+import threading
+import time
+import urllib.error
+from datetime import datetime
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+import pytest
+
+from publisher import open_meteo
+from publisher.open_meteo import Fetched, Reply, fetch, refusal
+from test_timeline_words import israeli_machine  # noqa: F401  (a fixture: run as on the owner's Mac)
+
+RUN = datetime(2026, 12, 10, 12)  # naive UTC
+PLACES = [("TLV", (32.0, 34.9)), ("ATH", (38.0, 24.0)), ("LHR", (51.5, -0.5))]  # made-up positions
+BODY = '{"utc_offset_seconds": 0, "hourly": {}}'
+JSON = "application/json; charset=utf-8"
+GOOD = Reply(200, JSON, BODY.encode())
+HANG_S = 30  # how long a call that hangs would last: a test that waited for it fails, however busy the machine
+
+
+def answering(answers: dict, calls: list, places=PLACES):
+    """A made-up get: each airport's answer from `answers` (a Reply, an error to raise, or a function that gives
+    either; a good reply when it has none), with its code and its time limit added to `calls`."""
+    codes = {open_meteo.url(position, RUN): code for code, position in places}
+
+    def get(url: str, timeout: float) -> Reply:
+        calls.append((codes[url], timeout))
+        answer = answers.get(codes[url], GOOD)
+        if callable(answer):
+            answer = answer()
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+    return get
+
+
+class Clock:
+    """A made-up clock: it stands still until a test moves it."""
+
+    def __init__(self) -> None:
+        self.now = 1000.0
+
+    def __call__(self) -> float:
+        return self.now
+
+
+# --- the address -----------------------------------------------------------------------------------------------------
+
+def test_the_address(israeli_machine):
+    assert open_meteo.url((32.0, 34.9), RUN) == (
+        "https://single-runs-api.open-meteo.com/v1/forecast?latitude=32.0&longitude=34.9&run=2026-12-10T12:00"
+        "&hourly=wind_gusts_10m,visibility,snowfall&models=ecmwf_ifs&forecast_days=5")
+
+
+def test_the_airports_are_called_in_the_order_given():
+    calls = []
+    found = fetch(RUN, PLACES, answering({}, calls), Clock(), workers=1)
+    assert [code for code, _ in calls] == ["TLV", "ATH", "LHR"]  # Ben Gurion first: the caller puts it there
+    assert found == Fetched({"TLV": BODY, "ATH": BODY, "LHR": BODY}, None, {})
+
+
+def test_eight_calls_at_once():
+    places = [(f"A{i:02}", (float(i), 0.0)) for i in range(16)]
+    eight, counting, now, most = threading.Barrier(8), threading.Lock(), 0, 0
+
+    def get(url: str, timeout: float) -> Reply:
+        nonlocal now, most
+        with counting:
+            now += 1
+            most = max(most, now)
+        eight.wait(HANG_S)  # broken, and the test with it, unless eight calls are under way together
+        with counting:
+            now -= 1
+        return GOOD
+    assert len(fetch(RUN, places, get).replies) == 16
+    assert most == 8
+
+
+# --- a refusal -------------------------------------------------------------------------------------------------------
+
+HTML = Reply(200, "text/html", b"<html>Security Violation</html>")
+
+
+@pytest.mark.parametrize("refused", [
+    *(Reply(status, JSON, b'{"error": true, "reason": "Daily API request limit exceeded."}')
+      for status in (400, 401, 403, 404, 429, 499)), HTML], ids=lambda reply: f"{reply.status} {reply.content_type}")
+def test_a_refusal_stops_the_calls(refused):
+    calls = []
+    found = fetch(RUN, PLACES, answering({"ATH": refused}, calls), Clock(), workers=1)
+    assert [code for code, _ in calls] == ["TLV", "ATH"]  # the refused one asked once, the third never
+    assert found.replies == {"TLV": BODY}
+    assert found.refused.startswith(f"HTTP {refused.status}")
+    assert found.missing == {"ATH": found.refused, "LHR": open_meteo.NOT_ASKED}
+
+
+def test_a_call_under_way_at_a_refusal_is_kept():
+    begun, refused = threading.Event(), threading.Event()
+
+    def refuse() -> Reply:
+        assert begun.wait(HANG_S)
+        refused.set()
+        return Reply(403, "text/html", b"")
+
+    def answer_after() -> Reply:
+        begun.set()
+        assert refused.wait(HANG_S)
+        return GOOD
+    found = fetch(RUN, PLACES[:2], answering({"TLV": answer_after, "ATH": refuse}, []), Clock(), workers=2)
+    assert found == Fetched({"TLV": BODY}, "HTTP 403", {"ATH": "HTTP 403"})
+
+
+@pytest.mark.parametrize("reply, why", [
+    (Reply(429, JSON, b'{"error": true, "reason": "Daily limit exceeded."}'), "HTTP 429: Daily limit exceeded."),
+    (Reply(400, JSON, json.dumps({"reason": "x" * 500}).encode()), "HTTP 400: " + "x" * 200),
+    (Reply(403, "text/html", b"<html>Security Violation</html>"), "HTTP 403"),
+    (Reply(403, "", b"\xff\xfe"), "HTTP 403"),
+    (Reply(400, JSON, b'["reason"]'), "HTTP 400"),
+    (Reply(400, JSON, b'{"reason": 7}'), "HTTP 400"),
+    (Reply(400, JSON, b'{"reason": ""}'), "HTTP 400"),
+    (HTML, "HTTP 200, not JSON but 'text/html'"),
+    (Reply(200, "", BODY.encode()), "HTTP 200, not JSON but ''"),
+    (Reply(200, "text/plain", b'{"reason": "Paused."}'), "HTTP 200, not JSON but 'text/plain': Paused."),
+    (Reply(200, "x" * 500, b""), f"HTTP 200, not JSON but '{'x' * 200}'"),
+    (GOOD, None),
+    (Reply(200, "Application/JSON", b""), None),
+    (Reply(200, JSON, b"<html>"), None),  # by its content type alone: the reader of the hours finds none in it
+    (Reply(302, "text/html", b""), None),
+    (Reply(399, "text/html", b""), None),
+    (Reply(500, "text/html", b""), None),
+])
+def test_what_a_refusal_is_and_the_reason_it_gives(reply, why):
+    assert refusal(reply) == why
+
+
+# --- one airport lost ------------------------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("answer, why", [
+    (TimeoutError("timed out"), "TimeoutError: timed out"),
+    (urllib.error.URLError("no route"), "URLError: <urlopen error no route>"),
+    (ConnectionResetError("reset"), "ConnectionResetError: reset"),
+    (http.client.IncompleteRead(b"12", 5), "IncompleteRead: IncompleteRead(2 bytes read, 5 more expected)"),
+    (Reply(302, "text/html", b""), "HTTP 302"),
+    (Reply(500, "text/html", b"<html>"), "HTTP 500"),
+    (Reply(503, JSON, b'{"reason": "Overloaded."}'), "HTTP 503"),
+], ids=lambda value: value if isinstance(value, str) else "")
+def test_a_timeout_a_broken_connection_and_a_500_lose_one_airport(answer, why):
+    calls = []
+    found = fetch(RUN, PLACES, answering({"ATH": answer}, calls), Clock(), workers=1)
+    assert [code for code, _ in calls] == ["TLV", "ATH", "LHR"]  # asked once each
+    assert found == Fetched({"TLV": BODY, "LHR": BODY}, None, {"ATH": why})
+
+
+def test_an_empty_body_is_kept_as_it_came():
+    found = fetch(RUN, PLACES[:1], answering({"TLV": Reply(200, JSON, b"")}, []), Clock())
+    assert found == Fetched({"TLV": ""}, None, {})
+
+
+def test_a_byte_that_is_not_utf_8_ends_nothing():
+    found = fetch(RUN, PLACES[:1], answering({"TLV": Reply(200, JSON, b'{"a": "\xff"}')}, []), Clock())
+    assert found == Fetched({"TLV": '{"a": "\ufffd"}'}, None, {})
+
+
+def test_a_fault_of_the_code_is_no_lost_airport():
+    with pytest.raises(KeyError):
+        fetch(RUN, PLACES, answering({"ATH": KeyError("x")}, []), Clock())
+
+
+# --- the 90 seconds --------------------------------------------------------------------------------------------------
+
+def test_the_90_seconds():
+    clock, calls = Clock(), []
+
+    def slow() -> Reply:
+        clock.now += 85
+        return GOOD
+
+    def no_answer() -> Reply:
+        clock.now += 5
+        raise TimeoutError("timed out")
+    found = fetch(RUN, PLACES, answering({"TLV": slow, "ATH": no_answer}, calls), clock, workers=1)
+    assert calls == [("TLV", 10), ("ATH", 5)]  # begun at 0 s and at 85 s; at 90 s nothing starts
+    assert found.replies == {"TLV": BODY} and found.refused is None
+    # ATH's call and the fetch end at the same second: either may be the first to say so
+    assert list(found.missing) == ["ATH", "LHR"] and found.missing["LHR"] == open_meteo.LATE
+
+
+def test_the_90_seconds_wait_for_no_call_that_hangs():
+    clock, begun, let_go, ended = Clock(), threading.Event(), threading.Event(), []
+
+    def hang() -> Reply:
+        begun.set()
+        let_go.wait(HANG_S)
+        ended.append("TLV")
+        return GOOD
+
+    def no_answer() -> Reply:
+        assert begun.wait(HANG_S)
+        clock.now += 90
+        raise TimeoutError("timed out")
+    try:
+        found = fetch(RUN, PLACES, answering({"TLV": hang, "LHR": no_answer}, []), clock, workers=2)
+        assert ended == []
+    finally:
+        let_go.set()
+    assert found.replies == {"ATH": BODY}  # what had arrived is kept
+    assert list(found.missing) == ["TLV", "LHR"] and found.missing["TLV"] == open_meteo.LATE
+
+
+def test_the_90_seconds_end_when_nothing_answers(monkeypatch):
+    monkeypatch.setattr(open_meteo, "TOTAL_S", 0.2)  # on the real clock: nothing ends to wake the fetch
+    let_go, ended = threading.Event(), []
+
+    def hang() -> Reply:
+        let_go.wait(HANG_S)
+        ended.append("a call")
+        return GOOD
+    try:
+        found = fetch(RUN, PLACES, answering(dict.fromkeys(("TLV", "ATH", "LHR"), hang), []))
+        assert ended == []
+    finally:
+        let_go.set()
+    assert found == Fetched({}, None, dict.fromkeys(("TLV", "ATH", "LHR"), open_meteo.LATE))
+
+
+# --- get(), against a server on 127.0.0.1 ----------------------------------------------------------------------------
+
+DRIPS, DRIP_S = 300, 0.05  # a drip lasts 15 s in all, unless the reader hangs up
+
+
+@pytest.fixture
+def server():
+    """A server on 127.0.0.1: its address, and what it saw: each request's path and headers, and a drip read whole."""
+    seen = {"paths": [], "headers": {}, "drips": 0}
+    let_go = threading.Event()
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            seen["paths"].append(self.path)
+            seen["headers"] = dict(self.headers.items())
+            status = {"/moved": 302, "/refused-cut-short": 403, "/down": 503}.get(self.path, 200)
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json")
+            if self.path == "/moved":
+                self.send_header("Location", "/ok")
+            length = {"/drip": DRIPS, "/cut-short": 100, "/refused-cut-short": 100}.get(self.path, len(BODY))
+            self.send_header("Content-Length", str(length))
+            self.end_headers()
+            if self.path == "/drip":
+                for _ in range(DRIPS):
+                    self.wfile.write(b" ")
+                    let_go.wait(DRIP_S)
+                seen["drips"] += 1
+            else:
+                self.wfile.write(BODY.encode())
+
+        def log_message(self, *args):
+            pass
+
+    class QuietServer(ThreadingHTTPServer):
+        def handle_error(self, request, client_address):
+            pass  # the drip's reader hangs up on purpose; don't print the broken pipe
+
+    httpd = QuietServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=httpd.serve_forever, args=(0.02,), daemon=True).start()  # 0.02 s: a quick shutdown
+    yield f"http://127.0.0.1:{httpd.server_port}", seen
+    let_go.set()
+    httpd.shutdown()
+    httpd.server_close()
+
+
+def test_get_refuses_another_host_and_a_redirect(server, monkeypatch):
+    base, seen = server
+    moved = open_meteo._read(f"{base}/moved", HANG_S)
+    assert moved.status == 302 and seen["paths"] == ["/moved"]  # a reply like another, and not followed
+    asked = []
+    monkeypatch.setattr(open_meteo, "_read", lambda url, timeout: asked.append((url, timeout)) or GOOD)
+    for url in (f"{base}/ok", "https://example.org/v1/forecast", f"http://{open_meteo.HOST}/v1/forecast",
+                f"https://{open_meteo.HOST}.example.org/v1/forecast", f"https://{open_meteo.HOST}@example.org/",
+                f"https://{open_meteo.HOST}:8443/v1/forecast"):
+        with pytest.raises(ValueError, match="is not an address of single-runs-api.open-meteo.com"):
+            open_meteo.get(url, 7)
+    assert asked == []
+    address = open_meteo.url((32.0, 34.9), RUN)
+    assert open_meteo.get(address, 7) == GOOD and asked == [(address, 7)]
+
+
+def test_every_status_comes_back_as_a_reply(server):
+    base, _ = server
+    assert open_meteo._read(f"{base}/ok", HANG_S) == Reply(200, "application/json", BODY.encode())
+    assert open_meteo._read(f"{base}/down", HANG_S) == Reply(503, "application/json", BODY.encode())
+
+
+def test_a_slow_drip_ends_at_its_deadline(server):
+    base, seen = server
+    began = time.monotonic()
+    with pytest.raises(OSError):  # TimeoutError; a URLError when the machine is too busy to connect in a second
+        open_meteo._read(f"{base}/drip", 1)
+    assert time.monotonic() - began >= 1
+    assert seen["drips"] == 0  # its reader left before the end
+
+
+def test_a_reply_cut_short_or_too_large_is_none(server, monkeypatch):
+    base, _ = server
+    with pytest.raises(http.client.IncompleteRead):
+        open_meteo._read(f"{base}/cut-short", HANG_S)
+    monkeypatch.setattr(open_meteo, "MAX_BYTES", len(BODY))
+    assert open_meteo._read(f"{base}/ok", HANG_S).body == BODY.encode()
+    monkeypatch.setattr(open_meteo, "MAX_BYTES", len(BODY) - 1)
+    with pytest.raises(http.client.HTTPException, match="larger than"):
+        open_meteo._read(f"{base}/ok", HANG_S)
+
+
+def test_a_refusal_whose_body_breaks_is_still_a_refusal(server):
+    base, _ = server
+    assert refusal(open_meteo._read(f"{base}/refused-cut-short", HANG_S)) == "HTTP 403"
+
+
+def test_the_user_agent_names_nobody(server):
+    base, seen = server
+    open_meteo._read(f"{base}/ok", HANG_S)
+    assert seen["headers"] == {"User-Agent": "flights-archive", "Accept": "application/json",
+                               "Accept-Encoding": "identity", "Host": base.removeprefix("http://"),
+                               "Connection": "close"}
