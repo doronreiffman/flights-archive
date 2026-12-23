@@ -9,6 +9,7 @@ import shutil
 
 import pytest
 
+from timeline.build import MARKER, write_site
 from timeline.words import ESTIMATES, SOURCE_SHORT, UNOFFICIAL
 
 SCRIPT = Path(__file__).parent.parent / "scripts" / "publish.sh"
@@ -21,9 +22,11 @@ AWS_FLAGS = ["--profile", "flights-sam", "--region", "il-central-1"]
 UPLOADS = [("*.html", "text/html; charset=utf-8"), ("*.css", "text/css; charset=utf-8"),
            ("*.js", "text/javascript; charset=utf-8"), ("*.woff2", "font/woff2"), ("*.txt", "text/plain; charset=utf-8")]
 
+OLD_MARKER = "Made by timeline.build; replaced whole on every build.\n"  # as a build before the second folder wrote it
+
 
 def make_site(tmp_path, page="<p>So far, 2 of 40 flights with a known outcome were listed as cancelled.</p>",
-              marker=True, name="site"):
+              marker=OLD_MARKER + "inputs: 47 files\n", name="site"):
     site = tmp_path / name
     (site / "day").mkdir(parents=True)
     footer = f"<footer><p>{SOURCE_SHORT} {UNOFFICIAL}</p><p>{ESTIMATES}</p></footer>"
@@ -35,8 +38,8 @@ def make_site(tmp_path, page="<p>So far, 2 of 40 flights with a known outcome we
     (site / "fonts" / "sans-cond-400.woff2").write_bytes(b"wOF2\x00\x01\xff\xfe")  # not UTF-8: the check must skip it
     (site / "fonts" / "LICENSE.txt").write_bytes(b"Copyright \xc2\xa9 IBM Corp.\r\n")
     (site / ".DS_Store").write_text("finder")
-    if marker:
-        (site / ".timeline-site").write_text("Made by timeline.build; replaced whole on every build.\n")
+    if marker is not None:
+        (site / ".timeline-site").write_text(marker)
     return site
 
 
@@ -99,9 +102,32 @@ def test_another_account_uploads_nothing(tmp_path):
 
 
 def test_a_folder_without_the_build_marker_uploads_nothing(tmp_path):
-    done, calls = run_publish(tmp_path, make_site(tmp_path, marker=False))
-    assert done.returncode != 0 and "marker" in done.stderr
+    site = make_site(tmp_path, marker=None)
+    done, calls = run_publish(tmp_path, site)
+    assert done.returncode != 0
+    assert done.stderr == f"{site} has no .timeline-site marker, so it is not a timeline build; nothing uploaded\n"
     assert writes(calls) == [] and [c[0] for c in calls] == ["sts"]
+
+
+@pytest.mark.parametrize("marker", [OLD_MARKER, "", "Made by timeline.build, inputs: 47 files\n"],
+                         ids=["an old build's", "an empty one", "not at a line's start"])
+def test_a_folder_from_before_the_inputs_uploads_nothing(tmp_path, marker):
+    """Built by the code before the stored weather and chance files, it would put the old pages back."""
+    site = make_site(tmp_path, marker=marker)
+    done, calls = run_publish(tmp_path, site)
+    assert done.returncode != 0
+    assert done.stderr == (f"{site} is from an older version of the site's code and would put old pages back: build it "
+                           "again first; nothing uploaded\n")
+    assert writes(calls) == [] and [c[0] for c in calls] == ["sts"]
+
+
+@pytest.mark.parametrize("inputs", ["none", "47 files"])
+def test_the_marker_the_build_writes_is_taken(tmp_path, inputs):
+    """With the forecast off, and with it on."""
+    write_site({}, tmp_path / "built", inputs)
+    done, calls = run_publish(tmp_path, make_site(tmp_path, marker=(tmp_path / "built" / MARKER).read_text()))
+    assert done.returncode == 0, done.stderr
+    assert len(writes(calls)) == len(UPLOADS) + 1
 
 
 def test_a_banned_phrase_uploads_nothing(tmp_path):

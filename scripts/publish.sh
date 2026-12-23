@@ -27,6 +27,12 @@ if [ ! -f "$SITE/.timeline-site" ]; then
   echo "$SITE has no .timeline-site marker, so it is not a timeline build; nothing uploaded" >&2
   exit 1
 fi
+# The marker's second line, "inputs: ...", says whether the site was built with stored weather and chance files. A
+# folder without that line was built by the code before it took them.
+if ! grep -q '^inputs: ' "$SITE/.timeline-site"; then
+  echo "$SITE is from an older version of the site's code and would put old pages back: build it again first; nothing uploaded" >&2
+  exit 1
+fi
 # aws s3 sync matches its filters against the full local path with fnmatch: a [ ] pair in the folder's
 # path makes the allowlist below match nothing, and unmatched files are uploaded. ? and * would still
 # match themselves; they are refused too, to be safe.

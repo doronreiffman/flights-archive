@@ -2,16 +2,21 @@
 role"): a dry run's file list, as the function writes it, against a build on this machine of the same model, file by
 file, by key, size, SHA-256 and content type, with both code fingerprints checked first.
 
-The function's side here is what the function writes: Task 8's run() in dry-run mode, with the site build's sentence
-checks off (the small model is too small for them), on the small model, into in-memory buckets. Each test gets a copy
-of the model bucket and the state bucket the dry run left, and the script builds with the same quiet build.
+The function's side here is what the function writes: run() in dry-run mode, with the site build's sentence checks off
+(the small model is too small for them), on the small model, into in-memory buckets; once with the forecast's recipe
+off, and once with a made-up recipe on (docs/forecast-model.md, "Where it runs"), after a night that stored its weather
+and its chances. Each test gets a copy of the model bucket and the state bucket the dry run left, and the script builds
+with the same build. Nothing here calls the weather service or AWS.
 """
 from __future__ import annotations
 
+import functools
 import hashlib
 import importlib.util
 import inspect
 import json
+from collections.abc import Iterator
+from datetime import timedelta
 from pathlib import Path
 
 import pytest
@@ -24,8 +29,13 @@ from publisher.bucket import MemorySiteBucket
 from publisher.handler import run
 from publisher.site import SITE_CODE_SHA256, site_files
 from publisher.source import TABLES as THREE
-from publisher_helpers import (BUILD, COMMIT, MODEL_BUCKET, NOW, RUNTIME, STATE_BUCKET, add_build, config,
+from publisher_helpers import (BUILD, COMMIT, MODEL_BUCKET, NOW, OFF, RUNTIME, STATE_BUCKET, add_build, config,
                                model_bucket, quiet_build, small_model)
+from test_forecast_build import ON
+from test_publisher_forecast import CHANCES, PLACES, START, WEATHER, Service, never
+from test_publisher_handler import World
+from timeline import airports
+from timeline.recipe import LIMITS, Recipe
 
 ROOT = Path(__file__).parent.parent
 SCRIPT = ROOT / "scripts" / "publish_check.py"
@@ -33,6 +43,11 @@ DRY_RUN = "dry-run/20261211T020015Z.json"  # the dry run's file, written at NOW
 EARLIER = "dry-run/20261210T020015Z.json"  # one written a day before
 MANIFEST = f"models/{BUILD}/manifest.json"
 SECOND = "20261212T014015Z-1a2b3c4d"  # a later model build
+MINUTE = timedelta(minutes=1)
+NEXT = "dry-run/20261211T020115Z.json"  # the dry run's file, written a minute after NOW
+LATER = "chances/20261211T023015Z.json.gz"  # a chance file written after the dry run
+STARTED = Recipe(ON.weights, LIMITS, START)  # its test has started, so a build reads the chance files too
+started_build = functools.partial(timeline.build.build, check_sentences=False, recipe=STARTED)
 
 
 @pytest.fixture(scope="module")
@@ -49,9 +64,24 @@ def function_side(tmp_path_factory) -> tuple[dict[str, bytes], dict[str, bytes]]
     root = tmp_path_factory.mktemp("function")
     models, state = model_bucket(small_model(root)), MemoryBucket(STATE_BUCKET)
     summary = run(config(root), models, MemorySiteBucket(), state, RUNTIME, lambda: NOW, lambda url, message: None,
-                  lambda subject, body: None, mode="dry_run", build=quiet_build, extensions=lambda: [])
+                  lambda subject, body: None, mode="dry_run", build=quiet_build, extensions=lambda: [], fetch=never,
+                  recipe=OFF)
     assert summary["dry_run"] == DRY_RUN and list(state.objects) == [DRY_RUN]
     return dict(models.objects), dict(state.objects)
+
+
+@pytest.fixture(scope="module")
+def forecast_side(tmp_path_factory) -> Iterator[tuple[dict[str, bytes], dict[str, bytes]]]:
+    """The same with the recipe on: a night at NOW, which stored its weather and its chances, then a dry run a minute
+    later. The made-up positions stay for the builds of the tests that ask for this."""
+    root = tmp_path_factory.mktemp("forecast")
+    with pytest.MonkeyPatch.context() as placed:
+        for code, position in PLACES.items():
+            placed.setitem(airports.POSITIONS, code, position)
+        world = World(config(root), model_bucket(small_model(root)), MemorySiteBucket(), MemoryBucket(STATE_BUCKET))
+        world.night(started_build, fetch=Service(), recipe=STARTED)
+        world.night(started_build, fetch=never, recipe=STARTED, mode="dry_run", clock=lambda: NOW + MINUTE)
+        yield dict(world.models.objects), dict(world.state.objects)
 
 
 @pytest.fixture
@@ -64,15 +94,30 @@ def state(function_side) -> MemoryBucket:
     return MemoryBucket(STATE_BUCKET, function_side[1])
 
 
+@pytest.fixture
+def forecast_models(forecast_side) -> MemoryBucket:
+    return MemoryBucket(MODEL_BUCKET, forecast_side[0])
+
+
+@pytest.fixture
+def forecast_state(forecast_side) -> MemoryBucket:
+    return MemoryBucket(STATE_BUCKET, forecast_side[1])
+
+
 class Recording:
-    """The quiet build, recording each (model folder, site folder) it was given."""
+    """A build, the quiet one unless told, recording the three folders of each call: model, site and stored files."""
 
-    def __init__(self):
-        self.calls: list[tuple[Path, Path]] = []
+    def __init__(self, build=quiet_build):
+        self.build = build
+        self.calls: list[tuple[Path, Path, Path | None]] = []
 
-    def __call__(self, model_dir: Path, out_dir: Path, inputs_dir: Path | None = None):
-        self.calls.append((model_dir, out_dir))
-        return quiet_build(model_dir, out_dir, inputs_dir)
+    def __call__(self, model_dir: Path, out_dir: Path, inputs_dir: Path | None):
+        self.calls.append((model_dir, out_dir, inputs_dir))
+        return self.build(model_dir, out_dir, inputs_dir)
+
+
+def files_in(folder: Path) -> dict[str, bytes]:
+    return {p.relative_to(folder).as_posix(): p.read_bytes() for p in folder.rglob("*") if p.is_file()}
 
 
 def run_main(check, capsys, state: MemoryBucket, models: MemoryBucket, work: Path, build=None,
@@ -125,7 +170,7 @@ def test_the_same_model_and_code_compare_identical(check, state, models, tmp_pat
         check.IDENTICAL,
     ]
     assert err == ""
-    assert build.calls == [(work / "model", work / "mac")]
+    assert build.calls == [(work / "model", work / "mac", None)]
     assert sorted(p.name for p in work.iterdir()) == ["mac", "model"]
     assert [file._asdict() for file in site_files(work / "mac")] == doc["files"]
     for table in THREE:  # the tables fetched are the ones the dry run read
@@ -293,6 +338,75 @@ def test_an_empty_work_folder_is_used(check, state, models, tmp_path, capsys):
     code, out, err = run_main(check, capsys, state, models, work)
     assert code == 0, out + err
     assert out.splitlines()[-1] == check.IDENTICAL
+
+
+# --- the stored weather and chance files ---------------------------------------------------------------------------
+
+def test_the_proof_builds_from_the_listed_inputs(check, forecast_state, forecast_models, tmp_path, capsys):
+    """Exactly the files the dry run lists, at the paths their keys give, whatever the bucket holds by now."""
+    stored = {key: forecast_state.objects[key] for key in (WEATHER, CHANCES)}
+    assert [file["key"] for file in dry_run(forecast_state, NEXT)["inputs"]] == list(stored)
+    forecast_state.force(LATER, stored[CHANCES])
+    work, build = tmp_path / "work", Recording(started_build)
+    code, out, err = run_main(check, capsys, forecast_state, forecast_models, work, build)
+    assert code == 0, out + err
+    assert build.calls == [(work / "model", work / "mac", work / "inputs")]
+    assert files_in(work / "inputs") == stored
+    assert out.splitlines()[0] == f"dry run {NEXT}, read from {STATE_BUCKET}"
+    assert "stored weather and chance files read by both: 2" in out.splitlines()
+    assert out.splitlines()[-1] == check.IDENTICAL and err == ""
+    assert forecast_state.ops == [("list", "dry-run/"), ("read", NEXT), ("read", WEATHER), ("read", CHANCES)]
+
+
+CHANGED = "has changed since the dry run read it"
+
+
+@pytest.mark.parametrize("key", [WEATHER, CHANCES])
+@pytest.mark.parametrize("change, words", [
+    (lambda state, key, item: state.force(key, state.objects[key][:-1] + b"?"), CHANGED),
+    (lambda state, key, item: item.update(size=item["size"] + 1), CHANGED),
+    (lambda state, key, item: state.objects.pop(key), "is gone, though the dry run read it"),
+], ids=["one byte changed", "another size", "gone"])
+def test_a_stored_file_that_is_not_the_listed_one_is_refused(check, forecast_state, forecast_models, tmp_path, capsys,
+                                                             key, change, words):
+    doc = dry_run(forecast_state, NEXT)
+    [item] = [item for item in doc["inputs"] if item["key"] == key]
+    change(forecast_state, key, item)
+    set_dry_run(forecast_state, doc, NEXT)
+    work, build = tmp_path / "work", Recording(started_build)
+    code, out, err = run_main(check, capsys, forecast_state, forecast_models, work, build)
+    assert code == 2, out + err
+    assert err == (f"{key} in {STATE_BUCKET} {words}.\n"
+                   "A stored file is written once and never changed or removed, so something is wrong.\n"
+                   "Nothing was compared: stop, and tell the session.\n")
+    assert out == "" and build.calls == [] and not (work / "mac").exists()
+
+
+def test_a_dry_run_with_no_stored_file_builds_from_an_empty_folder(check, forecast_state, forecast_models, tmp_path,
+                                                                   capsys):
+    """The first dry run with the recipe on, before any weather is stored: the build still wants the folder."""
+    doc = dry_run(forecast_state, NEXT) | {"inputs": []}
+    set_dry_run(forecast_state, doc, NEXT)
+    work, build = tmp_path / "work", Recording(started_build)
+    code, out, err = run_main(check, capsys, forecast_state, forecast_models, work, build)
+    assert build.calls == [(work / "model", work / "mac", work / "inputs")]
+    assert (work / "inputs").is_dir() and files_in(work / "inputs") == {}
+    assert "stored weather and chance files read by both: 0" in out.splitlines() and err == ""
+    assert forecast_state.ops == [("list", "dry-run/"), ("read", NEXT)]
+
+
+def test_a_dry_run_without_inputs_compares_as_before(check, state, models, tmp_path, capsys):
+    """With the recipe off the dry run's file names no stored files: none is read, whatever the bucket holds, and the
+    build is given no folder."""
+    assert "inputs" not in dry_run(state)
+    state.force(WEATHER, b"a stored file")
+    work, build = tmp_path / "work", Recording()
+    code, out, err = run_main(check, capsys, state, models, work, build)
+    assert code == 0, out + err
+    assert build.calls == [(work / "model", work / "mac", None)]
+    assert sorted(p.name for p in work.iterdir()) == ["mac", "model"]
+    assert "stored" not in out and err == ""
+    assert state.ops == [("list", "dry-run/"), ("read", DRY_RUN)]
 
 
 def test_the_proof_builds_with_the_sentence_checks_on(check):

@@ -1,15 +1,16 @@
 """The proof of the nightly site publish: the site a dry run of the function built against a build on this machine of
-the same model (docs/nightly-site.md, "Deploy and prove", steps 5 and 6; "The Mac's role"). Same code, same model;
-what could still differ is the machine.
+the same model and the same stored files (docs/nightly-site.md, "Deploy and prove", steps 5 and 6; "The Mac's role";
+docs/forecast-model.md, "Where it runs"). Same code, same input; what could still differ is the machine.
 
 It reads the newest dry run's file under dry-run/ in the state bucket, read-only, and refuses unless this checkout's
 site code fingerprint (publisher.site.SITE_CODE_SHA256) and model code fingerprint (model.stage.fingerprint()) are the
 ones the function ran, naming the commit to check out. It reads the manifest of the model build the dry run read,
 models/<build id>/manifest.json, not latest.json, which may have moved since; it downloads the three tables the site
-reads, refusing any whose bytes or SHA-256 differ from the manifest's. It builds the site from them with
-timeline.build.build, every check on, as this machine builds it, and compares the two sites file by file: each key on
-one side only, each file whose size or SHA-256 differs, and each content type that differs. Run from the repository
-root:
+reads, refusing any whose bytes or SHA-256 differ from the manifest's. When the dry run names the stored weather and
+chance files it was built from, it downloads exactly those, not what the bucket holds by now, refusing one that is gone
+or whose size or SHA-256 is another. It builds the site from them with timeline.build.build, every check on, as this
+machine builds it, and compares the two sites file by file: each key on one side only, each file whose size or SHA-256
+differs, and each content type that differs. Run from the repository root:
 
     PYTHONPATH=src .venv/bin/python scripts/publish_check.py --state-bucket <StateBucketName> \
         --model-bucket <ModelBucketName> --work DIR
@@ -17,16 +18,17 @@ root:
 --state-bucket and --model-bucket are the publish stack's StateBucketName and the model stack's ModelBucketName
 outputs, both read as profile flights-sam, which must be arn:aws:iam::137953273942:user/doron-admin (the function can
 only write its dry runs; this reads them under the owner's own login). Nothing is written to either bucket. --work is
-a new or empty folder, checked before any AWS call: the tables go to model/, the site to mac/. Exit 0 when identical;
-1 on any difference, or on an unexpected error, with its traceback; 2 when it refuses to compare, or on a usage error
-(argparse's).
+a new or empty folder, checked before any AWS call: the tables go to model/, the stored files to inputs/, the site to
+mac/. Exit 0 when identical; 1 on any difference, or on an unexpected error, with its traceback; 2 when it refuses to
+compare, or on a usage error (argparse's).
 """
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from pathlib import Path
 
 import timeline.build
@@ -44,6 +46,10 @@ if str(SCRIPTS) not in sys.path:
 from nightly_check import Refused, open_bucket  # noqa: E402
 
 IDENTICAL = "identical: every file's key, size, SHA-256 and content type"
+GONE = ("the model build the dry run read is gone (removed by the model's 30-day clean-up?); run a new dry run, and "
+        "this check on it")
+NEVER_CHANGED = ("A stored file is written once and never changed or removed, so something is wrong.\n"
+                 "Nothing was compared: stop, and tell the session.")
 
 
 def check_work(work: Path) -> None:
@@ -95,30 +101,59 @@ def differences(theirs: list[dict], ours: list[SiteFile]) -> list[str]:
     return lines
 
 
+def fetch_build(models: Bucket, build_id: str, dest: Path, gone: str) -> str:
+    """The three tables the site reads of one model build, by the build's own manifest, whose key it returns. Refused
+    with the words `gone` when the bucket does not hold the build; ModelError when a table is not the manifest's."""
+    key = f"models/{build_id}/manifest.json"
+    found = models.read(key)
+    if found is None:
+        raise Refused(f"{models.name} holds no {key}: {gone}")
+    fetch_tables(models, json.loads(found[0]), dest)
+    return key
+
+
+def fetch_listed(states: Bucket, items: Sequence[dict], dest: Path) -> None:
+    """The stored files a dry run lists ({"key", "size", "sha256"} each), at the paths under `dest` their keys give;
+    `dest` is made for an empty list too. Refused, naming the file, at one that is gone or whose size or SHA-256 is not
+    the listed one."""
+    dest.mkdir(parents=True, exist_ok=True)
+    for item in items:
+        key, found = item["key"], states.read(item["key"])
+        if found is None:
+            raise Refused(f"{key} in {states.name} is gone, though the dry run read it.\n{NEVER_CHANGED}")
+        body = found[0]
+        if len(body) != item["size"] or hashlib.sha256(body).hexdigest() != item["sha256"]:
+            raise Refused(f"{key} in {states.name} has changed since the dry run read it.\n{NEVER_CHANGED}")
+        path = dest / key
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(body)
+
+
 def compare(states: Bucket, models: Bucket, work: Path,
-            build: Callable[[Path, Path], object] = timeline.build.build) -> int:
-    """The newest dry run's file list against this machine's build of the same model, in work/. Prints what was
-    compared and IDENTICAL or each difference; returns 0 when identical, 1 on any difference. Refused when it cannot
-    compare."""
+            build: Callable[[Path, Path, Path | None], object] = timeline.build.build) -> int:
+    """The newest dry run's file list against this machine's build of the same model and the same stored files, in
+    work/. Prints what was compared and IDENTICAL or each difference; returns 0 when identical, 1 on any difference.
+    Refused when it cannot compare."""
     check_work(work)  # main has checked it before any AWS call; kept for a direct call
     key, doc = newest_dry_run(states)
     own = fingerprint()
     check_code(doc, own)
-    manifest_key = f"models/{doc['model_build_id']}/manifest.json"
-    found = models.read(manifest_key)
-    if found is None:
-        raise Refused(f"{models.name} holds no {manifest_key}: the model build the dry run read is gone (removed by "
-                      "the model's 30-day clean-up?); run a new dry run, and this check on it")
     try:
-        fetch_tables(models, json.loads(found[0]), work / "model")
+        manifest_key = fetch_build(models, doc["model_build_id"], work / "model", GONE)
     except ModelError as err:
         raise Refused(str(err)) from err
-    build(work / "model", work / "mac")
+    inputs = None
+    if "inputs" in doc:  # an empty list too: the build then wants the folder all the same
+        inputs = work / "inputs"
+        fetch_listed(states, doc["inputs"], inputs)
+    build(work / "model", work / "mac", inputs)
     ours = site_files(work / "mac")
     lines = differences(doc["files"], ours)
 
     print(f"dry run {key}, read from {states.name}")
     print(f"model build {doc['model_build_id']}, read from {manifest_key} in {models.name}")
+    if inputs is not None:
+        print(f"stored weather and chance files read by both: {len(doc['inputs']):,}")
     print(f"board time {doc['board_time']}")
     print(f"commit {doc['commit']}, the one the function was deployed from")
     print(f"site code SHA-256 {SITE_CODE_SHA256}: this checkout's equals the function's")
@@ -130,13 +165,14 @@ def compare(states: Bucket, models: Bucket, work: Path,
 
 
 def main(argv: list[str], opener: Callable[[str], Bucket] = open_bucket,
-         build: Callable[[Path, Path], object] = timeline.build.build) -> int:
+         build: Callable[[Path, Path, Path | None], object] = timeline.build.build) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--state-bucket", required=True,
                         help="the state bucket: the publish stack's StateBucketName output")
     parser.add_argument("--model-bucket", required=True,
                         help="the model bucket: the model stack's ModelBucketName output")
-    parser.add_argument("--work", type=Path, required=True, help="a new or empty folder, for the tables and the build")
+    parser.add_argument("--work", type=Path, required=True,
+                        help="a new or empty folder, for what is downloaded and the build")
     args = parser.parse_args(argv)
     try:
         check_work(args.work)  # a local refusal comes before the identity check
