@@ -1616,8 +1616,10 @@ COLLECTOR_MUTATIONS = {
     "forecast: a cancelled flight among the past delays": (CHANCES, '            if f.result == "operated":\n', '            if True:\n'),
     "forecast: a weather file read once a flight": (CHANCES, '        readings = hours(run)\n        for c in by_run[run]:\n', '        for c in by_run[run]:\n            readings = hours(run)\n'),
     "forecast: stored figures rounded": (CHANCES, 'return None if three == NO_CHANCE else three', 'return None if three == NO_CHANCE else Three(*(x and round(x, 12) for x in three))'),
-    "forecast: a chance file in another format read": (CHANCES, 'if doc.get("format") != FORMAT or not', 'if not'),
+    "forecast: a chance file in another format read": (CHANCES, '    if doc.get("format") != FORMAT:\n', '    if False:\n'),
     "forecast: another version's chance file read": (CHANCES, '    if version not in OWN:\n', '    if False:\n'),
+    "forecast: a row of another shape read": (CHANCES, '{flight_id: _read_row(row) for flight_id, row in doc["rows"].items()}', 'doc["rows"]'),
+    "forecast: a weather file under another run's name read": (INPUTS, "        if found.run != run:", "        if False:"),
 }
 
 MUTATIONS = {name: (MODEL, old, new) for name, (old, new) in MODEL_MUTATIONS.items()} | COLLECTOR_MUTATIONS

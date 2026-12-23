@@ -212,8 +212,9 @@ def test_what_a_night_needs(any_machine):  # noqa: F811
 
 @pytest.mark.parametrize("recipe", [RECIPE, Recipe(WEIGHTS, LIMITS, START)], ids=["a rehearsal", "with a start"])
 def test_a_stray_file_stops_the_night_by_name(recipe):
-    with pytest.raises(InputError, match="chances/notes.txt"):
-        needed([weather_key(RUN), "chances/notes.txt"], recipe)
+    for stray in ("chances/notes.txt", "weather/.DS_Store"):
+        with pytest.raises(InputError, match=stray):
+            needed([weather_key(RUN), stray], recipe)
 
 
 # --- the folder ------------------------------------------------------------------------------------
@@ -259,9 +260,21 @@ def test_the_folder_reads_one_file_at_a_time_and_names_the_one_it_cannot_read(tm
         with pytest.raises(InputError) as stop:
             use()
         assert str(stop.value).startswith(key) and "217" not in str(stop.value)
+    for name in ("weather/.DS_Store", "chances/.DS_Store"):  # the Mac's own, in any folder it has shown
+        put(tmp_path, name, b"")
+    assert len(folder.weather_runs()) == 2 and folder.chance_times() == [WRITTEN]
     put(tmp_path, "weather/notes.txt", b"")
     with pytest.raises(InputError, match="weather/notes.txt"):
         folder.weather_runs()
+
+
+def test_a_weather_file_under_another_runs_name_is_refused(tmp_path):
+    """Read as it stands, it would flag a night's flights by another night's weather."""
+    name = weather_key(RUN)
+    put(tmp_path, name, weather_body(RUN - timedelta(days=1), ["TLV"], {}, None))
+    for use in (lambda: Folder(tmp_path).weather(RUN), lambda: next(Folder(tmp_path).weathers())):
+        with pytest.raises(InputError, match=name):
+            use()
 
 
 # --- tonight's chances -----------------------------------------------------------------------------
@@ -361,7 +374,7 @@ def test_the_airline_is_the_pages():
     model = approx((2 + 14 * 0.05) / 22 * 1.1)
     assert day.delay == Three(approx((2 + 14 * 0.05) / 22), model, model)
     row = read(stored([day], blended=blended, pooled_=pooled_)).rows["a"]
-    assert row["airline"] == "LO" and row["number"] == ["LY", "1", "D"]
+    assert row["airline"] == "LO" and row["number"] == LY1
     assert row["counts"] == {"blend": [[2, 10, 2, 8], [0, 100, 0, 100]], "delays": [[2, 8], [0, 100]],
                              "cancellations": [[1, 8], [0, 100]]}
 
@@ -534,7 +547,7 @@ DAYS = (ahead("a-1", 30), ahead("a-2", 54.5), ahead("b", 7.25, delayed=True), ah
 
 
 def stored(days=None, **changes) -> bytes:
-    facts = {"version": "rehearsal", "written": WRITTEN, "build_id": "20261211T014013Z-0123abcd", "board_time": LAST,
+    facts = {"written": WRITTEN, "build_id": "20261211T014013Z-0123abcd", "board_time": LAST,
              "commit": "0f29c2e", "run": RUN, "blended": BLENDED, "pooled_": POOLED, "figures": FIGURES,
              "recipe": RECIPE}
     return chances.body(tonight(*DAYS) if days is None else days, **(facts | changes))
@@ -546,14 +559,18 @@ def test_a_chance_file_reads_back(places, any_machine):  # noqa: F811
     found = read(body)
     assert (found.version, found.written) == ("rehearsal", WRITTEN)
     assert list(found.rows) == [day.ahead.flight_id for day in days] == ["a-1", "a-2", "b", "c", "d"]
-    for day in days:  # exactly, to the last bit
-        row = found.rows[day.ahead.flight_id]
-        assert row["cancel"] == {str(h): list(three) for h, three in day.cancel.items()}
-        assert row["delay"] == (None if day.delay == NO_CHANCE else list(day.delay))
-        assert row["flag"] == [day.flag.value, list(day.flag.at)]
-    assert found.rows["a-1"]["flag"] == ["yes", ["TLV"]]
-    assert found.rows["b"]["delay"] is None and list(found.rows["b"]["cancel"]) == ["12", "6", "3"]
-    assert found.rows["c"]["delay"] is None and found.rows["c"]["cancel"] == {}
+    for day in days:  # exactly, to the last bit, and in the types it was given in
+        row, a = found.rows[day.ahead.flight_id], day.ahead
+        counts = row.pop("counts")
+        assert row == {"number": a.key, "airline": a.airline, "airport": a.airport, "sched_utc": a.sched_utc,
+                       "flag": day.flag, "cancel": day.cancel, "delay": day.delay}
+        assert set(counts) == {"blend", "delays", "cancellations"}
+        assert all(type(three) is Three for three in (row["delay"], *row["cancel"].values()))
+        assert type(row["flag"]) is Flag and type(row["number"]) is tuple
+    first, late, cancelled = (found.rows[fid] for fid in ("a-1", "b", "c"))
+    assert first["flag"].value == "yes" and first["cancel"][24].model == days[0].cancel[24].model > 0
+    assert late["delay"] == cancelled["delay"] == NO_CHANCE
+    assert list(late["cancel"]) == [12, 6, 3] and cancelled["cancel"] == {}
     assert body[4:8] == bytes(4) and stored(days) == body  # the same input, the same bytes
     assert read(stored(())).rows == {}
 
@@ -564,8 +581,7 @@ def test_a_figure_reads_back_whatever_its_digits():
     given = chances.Day(day.ahead, {h: Three(x, x / 3, x / 7) for h, x in zip(day.cancel, odd)}, Three(0.1, None, None),
                         day.flag)
     row = read(stored([given])).rows["a"]
-    assert row["cancel"] == {str(h): [x, x / 3, x / 7] for h, x in zip(day.cancel, odd)}
-    assert row["delay"] == [0.1, None, None]
+    assert row["cancel"] == given.cancel and row["delay"] == Three(0.1, None, None)
 
 
 def test_the_chance_file_holds_what_its_chances_were_worked_out_from(places):
@@ -585,11 +601,13 @@ def test_the_chance_file_holds_what_its_chances_were_worked_out_from(places):
         "figures": {"delays": {"level": 1.1, "yes": 1.5, "no": 0.9, "on": True},
                     "cancellations": {"level": 1.3, "yes": 1.8, "no": 0.7, "on": True}}}
     first = rows["a-1"]
-    assert {name: first[name] for name in ("number", "airline", "sched_utc", "flag", "counts")} == {
-        "number": ["LY", "1", "D"], "airline": "LY", "sched_utc": "2026-12-12T07:30:00Z", "flag": ["yes", ["TLV"]],
+    assert {name: value for name, value in first.items() if name not in ("cancel", "delay")} == {
+        "number": ["LY", "1", "D"], "airline": "LY", "airport": "ATH", "sched_utc": "2026-12-12T07:30:00Z",
+        "flag": ["yes", ["TLV"]],
         # the number's, then its airline's: for the blend cancelled, flights, delayed, flew; for each half k and n
         "counts": {"blend": [[2, 10, 2, 8], [3, 20, 4, 17]], "delays": [[2, 8], [3, 10]],
                    "cancellations": [[1, 8], [2, 18]]}}
+    assert rows["b"]["delay"] is rows["c"]["delay"] is None and rows["c"]["cancel"] == {}  # none to give: null
     assert rows["d"]["counts"] == {"blend": [[0, 0, 0, 0], [3, 20, 4, 17]], "delays": [[0, 0], [0, 0]],
                                    "cancellations": [[0, 0], [2, 18]]}
 
@@ -612,10 +630,10 @@ def test_the_time_in_a_chance_file_is_its_names(any_machine):  # noqa: F811
     assert read(stored(written=written)).written == WRITTEN == parse_key(chances_key(written))[1]
 
 
-@pytest.mark.parametrize("version", ["forecast-v1", "rehearsal"])
-def test_a_chance_file_in_another_format_is_refused(version):
-    body = stored(version=version)
-    assert read(body).version == version and len(read(body).rows) == 5
+@pytest.mark.parametrize("version, start", [("forecast-v1", START), ("rehearsal", None)])
+def test_a_chance_file_in_another_format_is_refused(version, start):
+    body = stored(recipe=Recipe(WEIGHTS, LIMITS, start))
+    assert read(body).version == version and len(read(body).rows) == 5  # the version is the recipe's own
     for other in (changed(body, format=2), changed(body, "format"), changed(body, format="1"), changed(body, "rows"),
                   changed(body, rows=[217])):
         with pytest.raises(InputError):
@@ -625,8 +643,9 @@ def test_a_chance_file_in_another_format_is_refused(version):
 @pytest.mark.parametrize("version", ["forecast-v2", "forecast-v0"])
 def test_another_versions_file_comes_back_with_no_rows(version):
     """Whatever its format: it is passed over, not read."""
-    body = stored(version=version)
-    for other in (body, changed(body, format=2), changed(body, "format"), changed(body, "rows")):
+    body = changed(stored(), version=version)
+    for other in (body, changed(body, format=2), changed(body, "format"), changed(body, "rows"),
+                  changed(body, rows={"x": None})):
         assert read(other) == chances.Stored(version, WRITTEN, {})
 
 
@@ -636,3 +655,28 @@ def test_another_versions_file_comes_back_with_no_rows(version):
     ids=[*UNREADABLE, "no version", "version a number", "no time", "time in words", "time a number"])
 def test_a_chance_file_in_another_form_is_refused_with_none_of_its_content(body):
     refused_in_silence(read, body)
+
+
+ROW = json.loads(gzip.decompress(stored()))["rows"]["a-1"]
+MISFITS = {f"no {name}": {field: value for field, value in ROW.items() if field != name} for name in ROW} | {
+    "no field": {}, "null": None, "a list": list(ROW), "cancel a list": ROW | {"cancel": [[0.217, 0.217, 0.217]]},
+    "another checkpoint": ROW | {"cancel": {"36": [0.217, 0.217, 0.217]}},
+    "a checkpoint in words": ROW | {"cancel": {"a day": [0.217, 0.217, 0.217]}},
+    "two parts of a number": ROW | {"number": ["LY", "217"]}, "a number in one text": ROW | {"number": "LY1"},
+    "a flag alone": ROW | {"flag": ["yes"]}, "a flag as text": ROW | {"flag": "no"},
+    "a time in words": ROW | {"sched_utc": "at 217"}, "a time as a number": ROW | {"sched_utc": 217},
+    "a time with an offset": ROW | {"sched_utc": "2026-12-12T07:30+02:00"}}
+CHANCES_OF_ANOTHER_SHAPE = {
+    "two figures": [0.217, 0.217], "four": [0.217] * 4, "one figure": 0.217, "text": "217", "an object": {},
+    "a text among them": [0.217, "0.217", None], "true": [0.217, True, None], "no number": [0.217, float("nan"), None],
+    "a number past any float": [0.217, 10 ** 400, None]}
+MISFITS |= {f"a delay of {name}": ROW | {"delay": value} for name, value in CHANCES_OF_ANOTHER_SHAPE.items()}
+MISFITS |= {f"a cancellation of {name}": ROW | {"cancel": ROW["cancel"] | {"24": value}}
+            for name, value in CHANCES_OF_ANOTHER_SHAPE.items()}
+
+
+@pytest.mark.parametrize("row", MISFITS.values(), ids=MISFITS.keys())
+def test_a_row_of_another_shape_is_refused(row):
+    """Read as it stands, it would leave its flight unscored in silence."""
+    assert read(changed(stored(), rows={"y": ROW})).rows["y"]["cancel"][24].blend == approx(BLEND_CANCEL * 0.5)
+    refused_in_silence(read, changed(stored(), rows={"y": ROW, "flight 217": row}))

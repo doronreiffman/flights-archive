@@ -148,10 +148,12 @@ class Folder:
         return self.path is not None and (self.path / key).is_file()
 
     def _times(self, prefix: str) -> list[datetime]:
-        """The times in the names of the files under `prefix`, oldest first."""
+        """The times in the names of the files under `prefix`, oldest first. A name that starts with a dot is not a
+        stored file's: the Mac leaves a .DS_Store in a folder it has shown."""
         if self.path is None or not (self.path / prefix).is_dir():
             return []
-        return sorted(parse_key(prefix + p.name)[1] for p in (self.path / prefix).iterdir() if p.is_file())
+        return sorted(parse_key(prefix + p.name)[1] for p in (self.path / prefix).iterdir()
+                      if p.is_file() and not p.name.startswith("."))
 
     def _read(self, key: str, read: Callable[[bytes], T]) -> T:
         try:
@@ -159,17 +161,22 @@ class Folder:
         except InputError as err:
             raise InputError(f"{key}: {err}") from None
 
+    def _weather(self, run: datetime) -> Weather:
+        found = self._read(weather_key(run), read_weather)
+        if found.run != run:  # its hours would be taken for another night's
+            raise InputError(f"{weather_key(run)}: a weather file of another run than its name's")
+        return found
+
     def weather_runs(self) -> list[datetime]:
         """The runs on file by their names alone, oldest first."""
         return self._times(WEATHER)
 
     def weathers(self) -> Iterator[Weather]:
         """Every weather file, oldest first, each read when it is asked for."""
-        return (self._read(weather_key(run), read_weather) for run in self.weather_runs())
+        return (self._weather(run) for run in self.weather_runs())
 
     def weather(self, run: datetime) -> Weather | None:
-        key = weather_key(run)
-        return self._read(key, read_weather) if self._has(key) else None
+        return self._weather(run) if self._has(weather_key(run)) else None
 
     def chance_times(self) -> list[datetime]:
         """When each chance file was written, by their names, oldest first."""

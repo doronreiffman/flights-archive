@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import gzip
 import json
+import math
 import zlib
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
@@ -26,6 +27,7 @@ FORMAT = 1
 OWN = (TAG, "rehearsal")  # Recipe.version: the versions whose files this code wrote, and so can read
 STAMP = "%Y-%m-%dT%H:%M:%SZ"  # a time in a stored file, to the second
 A_DAY_AHEAD = timedelta(hours=pooled.ROW)
+CHECKPOINTS = {str(h): h for _, _, h in blend.STRETCHES}  # by the text a JSON file has for each
 
 Readings = Callable[[datetime], Mapping[str, Hours] | None]  # one stored run's hours by airport; None: no such file
 
@@ -157,7 +159,7 @@ def _given(three: Three) -> Three | None:
     return None if three == NO_CHANCE else three
 
 
-def body(days: Sequence[Day], *, version: str, written: datetime, build_id: str, board_time: datetime, commit: str,
+def body(days: Sequence[Day], *, written: datetime, build_id: str, board_time: datetime, commit: str,
          run: datetime | None, blended: blend.Records, pooled_: pooled.Records, figures: Mapping[str, Figures],
          recipe: Recipe) -> bytes:
     """The night's chance file, for a night with the recipe on: every chance and what it was worked out from. `written`
@@ -168,12 +170,12 @@ def body(days: Sequence[Day], *, version: str, written: datetime, build_id: str,
         counts = {"blend": (_tally(blended.numbers[a.key]), _tally(blended.airlines[a.airline]))}
         for half in HALVES:
             counts[half] = pooled.counts(half, pooled_, a.key, a.airline)[:2]
-        return {"number": a.key, "airline": a.airline, "sched_utc": _utc(a.sched_utc), "flag": day.flag,
-                "counts": counts, "cancel": {h: _given(three) for h, three in day.cancel.items()},
-                "delay": _given(day.delay)}
+        return {"number": a.key, "airline": a.airline, "airport": a.airport, "sched_utc": _utc(a.sched_utc),
+                "flag": day.flag, "counts": counts,
+                "cancel": {h: _given(three) for h, three in day.cancel.items()}, "delay": _given(day.delay)}
 
     airport = pooled_.airport
-    doc = {"format": FORMAT, "version": version, "written": written.strftime(STAMP), "model_build": build_id,
+    doc = {"format": FORMAT, "version": recipe.version, "written": written.strftime(STAMP), "model_build": build_id,
            "board_time": _utc(board_time), "commit": commit, "weather_run": None if run is None else _utc(run),
            "weights": {half: w._asdict() for half, w in recipe.weights.items()}, "limits": recipe.limits._asdict(),
            "airport": {"cancelled": _rate(airport.total), "rows": {h: _rate(r) for h, r in airport.rows.items()},
@@ -184,12 +186,39 @@ def body(days: Sequence[Day], *, version: str, written: datetime, build_id: str,
 
 
 class Stored(NamedTuple):
-    """A chance file read back. Each row is as `body` wrote it, by flight_id: "delay" is [blend, model, plain] or null,
-    and "cancel" holds the same by checkpoint, whose name is text in a JSON file ("24"). A stretch that was no longer
-    ahead, and any stretch of a day with no chance, is not in it."""
+    """A chance file read back. `rows` holds one dict for each day ahead, by its flight_id, in the types `body` was
+    given: "number" (the DayAhead's key), "airline", "airport", "sched_utc", "flag" (a Flag), "cancel" (a Three by
+    checkpoint, 24 and not "24"; {} for a day with no chance) and "delay" (a Three, NO_CHANCE where there was none).
+    "counts" stays as the file has it, in lists: "blend", "delays" and "cancellations", each the number's and then its
+    airline's."""
     version: str
     written: datetime
     rows: dict[str, dict]
+
+
+def _listed(value: object, n: int) -> list:
+    if type(value) is not list or len(value) != n:
+        raise ValueError(f"not a list of {n}")
+    return value
+
+
+def _read_three(value: object) -> Three:
+    if value is None:
+        return NO_CHANCE
+    for figure in _listed(value, 3):
+        if figure is not None and (type(figure) not in (float, int) or not math.isfinite(figure)):
+            raise ValueError("not a figure")
+    return Three._make(value)
+
+
+def _read_row(row: dict) -> dict:
+    """One row as `body` was given it. When it is not in the shape `body` writes, one of the errors `read` catches."""
+    flag, at = _listed(row["flag"], 2)
+    return {"number": tuple(_listed(row["number"], 3)), "airline": row["airline"], "airport": row["airport"],
+            "sched_utc": datetime.fromisoformat(row["sched_utc"][:-1]),  # without its Z, so that it stays naive
+            "flag": Flag(flag, tuple(at)), "counts": row["counts"],
+            "cancel": {CHECKPOINTS[h]: _read_three(three) for h, three in row["cancel"].items()},
+            "delay": _read_three(row["delay"])}
 
 
 def opened(stored: bytes, what: str) -> dict:
@@ -216,6 +245,9 @@ def read(body: bytes) -> Stored:
         raise InputError("a chance file that does not say its version and its time")
     if version not in OWN:
         return Stored(version, written, {})
-    if doc.get("format") != FORMAT or not isinstance(doc.get("rows"), dict):
+    if doc.get("format") != FORMAT:
         raise InputError(f"a chance file of this version that is not in format {FORMAT}")
-    return Stored(version, written, doc["rows"])
+    try:
+        return Stored(version, written, {flight_id: _read_row(row) for flight_id, row in doc["rows"].items()})
+    except (AttributeError, KeyError, TypeError, ValueError, OverflowError):
+        raise InputError(f"a chance file whose rows are not in the shape of format {FORMAT}") from None
