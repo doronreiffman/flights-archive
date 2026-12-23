@@ -7,10 +7,11 @@ site code fingerprint (publisher.site.SITE_CODE_SHA256) and model code fingerpri
 ones the function ran, naming the commit to check out. It reads the manifest of the model build the dry run read,
 models/<build id>/manifest.json, not latest.json, which may have moved since; it downloads the three tables the site
 reads, refusing any whose bytes or SHA-256 differ from the manifest's. When the dry run names the stored weather and
-chance files it was built from, it downloads exactly those, not what the bucket holds by now, refusing one that is gone
-or whose size or SHA-256 is another. It builds the site from them with timeline.build.build, every check on, as this
-machine builds it, and compares the two sites file by file: each key on one side only, each file whose size or SHA-256
-differs, and each content type that differs. Run from the repository root:
+chance files it was built from, it downloads exactly those, not what the bucket holds by now, refusing one that is gone,
+whose size or SHA-256 is another, or whose key is no stored file's name. It builds the site from them with
+timeline.build.build, every check on, as this machine builds it, and compares the two sites file by file: each key on
+one side only, each file whose size or SHA-256 differs, and each content type that differs. Run from the repository
+root:
 
     PYTHONPATH=src .venv/bin/python scripts/publish_check.py --state-bucket <StateBucketName> \
         --model-bucket <ModelBucketName> --work DIR
@@ -31,12 +32,16 @@ import sys
 from collections.abc import Callable, Sequence
 from pathlib import Path
 
+from botocore.exceptions import ClientError
+
 import timeline.build
 from model.stage import fingerprint
-from nightly.bucket import Bucket
+from nightly.bucket import MISSING_CODES, Bucket
 from publisher.notes import DRY_RUNS
 from publisher.site import SITE_CODE_SHA256, SiteFile, site_files
 from publisher.source import ModelError, fetch_tables
+from timeline.chances import InputError
+from timeline.inputs import parse_key
 
 # scripts/nightly_check.py holds the identity check. It is imported from there, the script's own folder put on the
 # path, so that one check of who is reading guards both proofs: the model's and the site's.
@@ -48,8 +53,8 @@ from nightly_check import Refused, open_bucket  # noqa: E402
 IDENTICAL = "identical: every file's key, size, SHA-256 and content type"
 GONE = ("the model build the dry run read is gone (removed by the model's 30-day clean-up?); run a new dry run, and "
         "this check on it")
-NEVER_CHANGED = ("A stored file is written once and never changed or removed, so something is wrong.\n"
-                 "Nothing was compared: stop, and tell the session.")
+STOP = "Nothing was compared: stop, and tell the session."
+NEVER_CHANGED = f"A stored file is written once and never changed or removed, so something is wrong.\n{STOP}"
 
 
 def check_work(work: Path) -> None:
@@ -103,22 +108,39 @@ def differences(theirs: list[dict], ours: list[SiteFile]) -> list[str]:
 
 def fetch_build(models: Bucket, build_id: str, dest: Path, gone: str) -> str:
     """The three tables the site reads of one model build, by the build's own manifest, whose key it returns. Refused
-    with the words `gone` when the bucket does not hold the build; ModelError when a table is not the manifest's."""
+    with the words `gone` when the bucket holds no manifest of the build, or no longer every table it names, as when a
+    clean-up stopped on the way; ModelError when the manifest is no JSON object, or a table is not the manifest's."""
     key = f"models/{build_id}/manifest.json"
     found = models.read(key)
     if found is None:
         raise Refused(f"{models.name} holds no {key}: {gone}")
-    fetch_tables(models, json.loads(found[0]), dest)
+    try:
+        manifest = json.loads(found[0])
+    except ValueError:  # not JSON, or bytes that are no text
+        manifest = None
+    if not isinstance(manifest, dict):
+        raise ModelError(f"{key} in {models.name} is not a JSON object")
+    try:
+        fetch_tables(models, manifest, dest)
+    except ClientError as err:
+        if err.response.get("Error", {}).get("Code") not in MISSING_CODES:
+            raise
+        raise Refused(f"{models.name} holds {key}, but not every table it names: {gone}") from err
     return key
 
 
 def fetch_listed(states: Bucket, items: Sequence[dict], dest: Path) -> None:
     """The stored files a dry run lists ({"key", "size", "sha256"} each), at the paths under `dest` their keys give;
-    `dest` is made for an empty list too. Refused, naming the file, at one that is gone or whose size or SHA-256 is not
-    the listed one."""
+    `dest` is made for an empty list too. Refused, naming the file, at one whose key is no stored file's name (another
+    form could lead out of `dest`), that is gone, or whose size or SHA-256 is not the listed one."""
     dest.mkdir(parents=True, exist_ok=True)
     for item in items:
-        key, found = item["key"], states.read(item["key"])
+        key = item["key"]
+        try:
+            parse_key(key)
+        except InputError as err:
+            raise Refused(f"{err}, though the dry run lists it.\n{STOP}") from err
+        found = states.read(key)
         if found is None:
             raise Refused(f"{key} in {states.name} is gone, though the dry run read it.\n{NEVER_CHANGED}")
         body = found[0]

@@ -18,6 +18,7 @@ whole. Exit 0 when both folders are complete; 2 when it refuses, or an error of 
 from __future__ import annotations
 
 import argparse
+import shlex
 import shutil
 import sys
 from collections.abc import Callable
@@ -42,9 +43,9 @@ from publish_check import check_work, fetch_build  # noqa: E402
 
 GONE = ("the model of the last published site is gone.\n"
         "A model is removed after 30 days: run this again after the next night that publishes.\n"
-        "If the site was published in the last 30 days, this is the wrong bucket: use the model stack's "
-        "ModelBucketName output.\n"
-        "Nothing was fetched.")
+        "If the site was published in the last 30 days, check the bucket: it is the model stack's ModelBucketName "
+        "output.\n"
+        "Nothing was kept.")
 
 
 def fetch(states: Bucket, models: Bucket, out: Path, recipe: Recipe) -> None:
@@ -68,7 +69,9 @@ def fetch(states: Bucket, models: Bucket, out: Path, recipe: Recipe) -> None:
           f"{published['board_time']}.\n"
           f"Its model is in {model}\n"
           f"The stored weather and chance files are in {inputs} ({len(items):,})\n"
-          f"To build a site from them, give the build both folders: --model {model} --inputs {inputs}")
+          "To build a site from them:\n"
+          f"    PYTHONPATH=src .venv/bin/python -m timeline.build --model {shlex.quote(str(model))} "
+          f"--inputs {shlex.quote(str(inputs))} --out <a new folder>")
 
 
 def main(argv: list[str], opener: Callable[[str], Bucket] = open_bucket, recipe: Recipe = LIVE) -> int:

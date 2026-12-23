@@ -9,6 +9,7 @@ from __future__ import annotations
 import importlib.util
 import inspect
 import json
+import shlex
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -99,8 +100,9 @@ def test_the_published_model_and_its_stored_files(fetch, state, models, tmp_path
                     "2026-12-10T08:00:00Z.\n"
                     f"Its model is in {out}/model\n"
                     f"The stored weather and chance files are in {out}/inputs ({len(keys)})\n"
-                    f"To build a site from them, give the build both folders: --model {out}/model --inputs "
-                    f"{out}/inputs\n")
+                    "To build a site from them:\n"
+                    f"    PYTHONPATH=src .venv/bin/python -m timeline.build --model {out}/model --inputs {out}/inputs "
+                    "--out <a new folder>\n")
     # read-only, both buckets, and latest.json is never looked at
     assert {op for op, _ in state.ops + models.ops} == {"read", "list", "download"}
     assert models.ops[0] == ("read", MANIFEST) and ("read", "latest.json") not in models.ops
@@ -121,6 +123,12 @@ def test_with_no_file_stored_the_folder_is_there_and_empty(fetch, state, tmp_pat
     assert (tmp_path / "inputs").is_dir() and files_in(tmp_path / "inputs") == {}
 
 
+def test_the_command_it_prints_takes_a_folder_with_a_space_in_its_name(fetch, tmp_path):
+    out = tmp_path / "my files"
+    said = fetch(out)[1].splitlines()[-1]
+    assert shlex.split(said.partition(" --out ")[0])[-4:] == ["--model", f"{out}/model", "--inputs", f"{out}/inputs"]
+
+
 # --- what it refuses -----------------------------------------------------------------------------------------------
 
 def nothing_kept(out: Path) -> bool:
@@ -133,10 +141,26 @@ def test_a_model_the_clean_up_removed_is_refused(fetch, models, tmp_path):
     assert fetch(tmp_path / "out") == (2, "", (
         f"{MODEL_BUCKET} holds no {MANIFEST}: the model of the last published site is gone.\n"
         "A model is removed after 30 days: run this again after the next night that publishes.\n"
-        "If the site was published in the last 30 days, this is the wrong bucket: use the model stack's "
-        "ModelBucketName output.\n"
-        "Nothing was fetched.\n"))
+        "If the site was published in the last 30 days, check the bucket: it is the model stack's ModelBucketName "
+        "output.\n"
+        "Nothing was kept.\n"))
     assert models.ops == [("read", MANIFEST)] and nothing_kept(tmp_path / "out")
+
+
+def test_a_model_half_removed_is_gone_too(fetch, models, tmp_path):
+    """The clean-up stopped after the flights, the first in key order: the manifest is still there."""
+    del models.objects[f"models/{BUILD}/flights.parquet"]
+    code, said, err = fetch(tmp_path / "out")
+    assert (code, said) == (2, "") and nothing_kept(tmp_path / "out")
+    assert err.startswith(f"{MODEL_BUCKET} holds {MANIFEST}, but not every table it names: the model of the last "
+                          "published site is gone.\nA model is removed after 30 days: run this again after the next ")
+
+
+def test_a_manifest_that_is_not_json_is_refused(fetch, models, tmp_path):
+    models.force(MANIFEST, b"not JSON")
+    assert fetch(tmp_path / "out") == (2, "", (
+        f"{MANIFEST} in {MODEL_BUCKET} is not a JSON object. Nothing was kept. Tell the session.\n"))
+    assert nothing_kept(tmp_path / "out")
 
 
 @pytest.mark.parametrize("file", [False, True], ids=["a folder in use", "a file"])

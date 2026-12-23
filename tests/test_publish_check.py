@@ -20,6 +20,7 @@ from datetime import timedelta
 from pathlib import Path
 
 import pytest
+from botocore.exceptions import ClientError
 
 import timeline.build
 from model.build import TABLES
@@ -305,6 +306,33 @@ def test_a_model_cleaned_up_is_refused(check, state, models, tmp_path, capsys):
     assert not (work / "model").exists()
 
 
+def test_a_model_half_cleaned_up_is_gone_too(check, state, models, tmp_path, capsys):
+    """The clean-up deletes in key order, so one that stopped on the way leaves the manifest without the flights."""
+    models.objects.pop(f"models/{BUILD}/flights.parquet")
+    work, build = tmp_path / "work", Recording()
+    code, out, err = run_main(check, capsys, state, models, work, build)
+    assert code == 2, out + err
+    assert err == (f"{MODEL_BUCKET} holds {MANIFEST}, but not every table it names: the model build the dry run read "
+                   "is gone (removed by the model's 30-day clean-up?); run a new dry run, and this check on it\n")
+    assert out == "" and build.calls == []
+
+
+def test_another_aws_error_is_not_a_model_gone(check, state, models, tmp_path):
+    denied = ClientError({"Error": {"Code": "AccessDenied", "Message": "Access Denied"}}, "GetObject")
+    models.fail["download", f"models/{BUILD}/flights.parquet"] = [denied]
+    with pytest.raises(ClientError, match="AccessDenied"):
+        check.compare(state, models, tmp_path / "work", build=Recording())
+
+
+@pytest.mark.parametrize("body", [b"not JSON", b"\xff", b"[]"], ids=["not JSON", "not text", "a list"])
+def test_a_manifest_that_is_no_json_object_is_refused(check, state, models, tmp_path, capsys, body):
+    models.force(MANIFEST, body)
+    work, build = tmp_path / "work", Recording()
+    code, out, err = run_main(check, capsys, state, models, work, build)
+    assert (code, out, err) == (2, "", f"{MANIFEST} in {MODEL_BUCKET} is not a JSON object\n")
+    assert build.calls == []
+
+
 def test_a_table_that_is_not_the_manifests_is_refused(check, state, models, tmp_path, capsys):
     key = f"models/{BUILD}/observations.parquet"
     body = bytearray(models.objects[key])
@@ -380,6 +408,28 @@ def test_a_stored_file_that_is_not_the_listed_one_is_refused(check, forecast_sta
                    "A stored file is written once and never changed or removed, so something is wrong.\n"
                    "Nothing was compared: stop, and tell the session.\n")
     assert out == "" and build.calls == [] and not (work / "mac").exists()
+
+
+@pytest.mark.parametrize("key", ["../../escaped.txt", "/escaped.txt", "weather/../../model/flights.parquet"])
+def test_a_listed_key_that_is_no_stored_files_name_is_refused(check, forecast_state, forecast_models, tmp_path, capsys,
+                                                              key):
+    """Its key is the path it is written to, so one of another form could land outside inputs/."""
+    if key.startswith("/"):
+        key = str(tmp_path) + key  # an absolute path, and one a test may write to
+    forecast_state.force(key, b"out")
+    doc = dry_run(forecast_state, NEXT)
+    doc["inputs"].append({"key": key, "size": 3, "sha256": hashlib.sha256(b"out").hexdigest()})
+    set_dry_run(forecast_state, doc, NEXT)
+    work, build = tmp_path / "work", Recording(started_build)
+    code, out, err = run_main(check, capsys, forecast_state, forecast_models, work, build)
+    assert code == 2, out + err
+    assert err == (f"{key} is not the name of a weather file, a chance file or a verdict, though the dry run lists "
+                   "it.\n"
+                   "Nothing was compared: stop, and tell the session.\n")
+    assert out == "" and build.calls == [] and ("read", key) not in forecast_state.ops
+    assert not (tmp_path / "escaped.txt").exists()
+    table = f"models/{BUILD}/flights.parquet"
+    assert (work / "model" / "flights.parquet").read_bytes() == forecast_models.objects[table]
 
 
 def test_a_dry_run_with_no_stored_file_builds_from_an_empty_folder(check, forecast_state, forecast_models, tmp_path,
