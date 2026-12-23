@@ -65,11 +65,12 @@ def archive(*cases: Case, last: datetime = LAST) -> tuple[list[dict], list[dict]
 def chance_file(written: datetime, delays: dict[str, Three] | None = None,
                 cancellations: dict[str, Three] | None = None, recipe: Recipe = TAGGED) -> bytes:
     """A night's chance file as the build writes it. It holds, for each flight_id given, the three chances of a delay
-    and, at the 24-hour checkpoint, of a cancellation. Every row stands under LY 1's page, whose counts the file
-    holds too."""
+    and, at the 24-hour checkpoint, of a cancellation, which at every other checkpoint are 0.9. Every row stands under
+    LY 1's page, whose counts the file holds too."""
     delays, cancellations = delays or {}, cancellations or {}
     days = [chances.Day(DayAhead(fid, LY1, "LY", "ATH", written + 30 * HOUR, True, False),
-                        cancel={24: cancellations[fid]} if fid in cancellations else {},
+                        cancel={h: cancellations[fid] if h == 24 else Three(0.9, 0.9, 0.9)
+                                for h in counting.CHECKPOINTS} if fid in cancellations else {},
                         delay=delays.get(fid, NO_CHANCE), flag=Flag("unknown", ()))
             for fid in sorted({*delays, *cancellations})]
     return chances.body(days, written=written, build_id="20270209T014013Z-0123abcd", board_time=written - 35 * MINUTE,
@@ -506,8 +507,11 @@ def made(*groups: tuple) -> list[Scored]:
 
 
 def verdict(*groups: tuple) -> Verdict:
+    """The delay half's verdict on the groups. The other half's is the same but for its name, whatever it is."""
     flights = made(*groups)
-    return take("delays", flights, max(s.at for s in flights), START, LAST)
+    v, other_half = (take(half, flights, max(s.at for s in flights), START, LAST) for half in NEED)
+    assert other_half == replace(v, half="cancellations")
+    return v
 
 
 def test_the_verdict_says_what_it_was_taken_from():

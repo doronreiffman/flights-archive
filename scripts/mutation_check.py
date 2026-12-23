@@ -1851,7 +1851,9 @@ COLLECTOR_MUTATIONS = {
     # the cancellation half of the forecast's weights: which flights a rebuilt night holds, and what is said of it
     "learn: a cancellation counted from its first listing": (LEARN, 'min(s.from_at for s in takewhile(lambda s: s.status == "CANCELED", reversed(st[fid])))', 'min(s.from_at for s in st[fid] if s.status == "CANCELED")'),
     "learn: a partner still listed not waited for": (LEARN, "max(since(fid) for fid in f.numbers)", 'max(since(fid) for fid in f.numbers if by_id[fid]["outcome"] == "canceled")'),
-    "learn: a partner listed to the end of the record passed over": (LEARN, 'return datetime.max if number["outcome"] == "open" else number["last_seen_at"]', 'return number["last_seen_at"]'),
+    "learn: a partner listed to the end of the record passed over": (LEARN, "if following < len(lists) else datetime.max", 'if following < len(lists) else number["last_seen_at"]'),
+    "learn: a partner gone from its last sighting": (LEARN, "return lists[following] if", 'return number["last_seen_at"] if'),
+    "learn: a flown flight waits for its partner's last sighting": (LEARN, 'for f in flights_ if f.result == "cancelled"}', 'for f in flights_ if f.result != "unknown"}'),
     "learn: a flight cancelled once its first number was": (LEARN, "max(since(fid) for fid in f.numbers)", "min(since(fid) for fid in f.numbers)"),
     "learn: curve from the end's rows": (LEARN, "_rate(p for p in closed if h in p.rows)", "_rate(p for p in facts if h in p.rows)"),
     "learn: the curve's flights not closed yet": (LEARN, "_rate(p for p in closed if h in p.rows)", "_rate(p for p in shown if h in p.rows)"),
@@ -1866,6 +1868,8 @@ COLLECTOR_MUTATIONS = {
     "learn: a fault's own words printed": (LEARN, "{type(fault).__name__} in {where}.", "{type(fault).__name__} in {where}: {fault}."),
     "learn: a fault of the cancellation half shown whole": (LEARN, "        if args.half != CANCELLATIONS:\n", "        if True:\n"),
     "trial: a delay read for a cancellation": (TRIAL, "if half == DELAYS else c.k", "if True else c.k"),
+    "trial: the cancellation chance of the longest stretch read": (TRIAL, 'row["cancel"].get(ROW, NO_CHANCE)', 'row["cancel"].get(max(row["cancel"], default=0), NO_CHANCE)'),
+    "trial: a part of the bar waived for cancellations": (TRIAL, 'passed=total != "neither" and lower and holds', 'passed=(total != "neither" or half == CANCELLATIONS) and lower and holds'),
 }
 
 MUTATIONS = {name: (MODEL, old, new) for name, (old, new) in MODEL_MUTATIONS.items()} | COLLECTOR_MUTATIONS

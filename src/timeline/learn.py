@@ -32,6 +32,7 @@ import json
 import math
 import sys
 import traceback
+from bisect import bisect_right
 from collections.abc import Iterable, Mapping
 from datetime import date, datetime
 from itertools import takewhile
@@ -82,19 +83,22 @@ def flown_at(table: list[dict], obs: list[dict], flights_: list[counting.Flight]
                        default=f.key[2] + counting.CLOSED_AFTER) for f in flights_}
 
 
-def ended_at(table: list[dict], obs: list[dict], flights_: list[counting.Flight]) -> dict[tuple, datetime]:
+def ended_at(table: list[dict], obs: list[dict], snaps: list[dict],
+             flights_: list[counting.Flight]) -> dict[tuple, datetime]:
     """When the list had shown how each flight ended, by the flight's key: `flown_at`, and for a cancelled flight when
     it was cancelled for good. That is the latest of its numbers' times: for a number that ended listed as cancelled,
-    the start of its last stretch as such, whatever else about it changed in between; for any other, its last
-    sighting, though it takes the next list to show that it had gone. datetime.max while such a number is still listed
-    at the end of the record: the flight has not ended (C10's rule 2)."""
+    the start of its last stretch as such, whatever else about it changed in between; for any other, the first list
+    that no longer showed it. datetime.max when there is none, the number being on the newest list: the flight has not
+    ended (C10's rule 2)."""
     by_id, st = {r["flight_id"]: r for r in table}, counting.stretches(table, obs)
+    lists = [s["fetched_at"] for s in snaps]
 
     def since(fid: str) -> datetime:
         number = by_id[fid]
         if number["outcome"] == "canceled":
             return min(s.from_at for s in takewhile(lambda s: s.status == "CANCELED", reversed(st[fid])))
-        return datetime.max if number["outcome"] == "open" else number["last_seen_at"]
+        following = bisect_right(lists, number["last_seen_at"])
+        return lists[following] if following < len(lists) else datetime.max
 
     return flown_at(table, obs, flights_) | {
         f.key: max(since(fid) for fid in f.numbers) for f in flights_ if f.result == "cancelled"}
@@ -224,7 +228,7 @@ def learn(half: str, table: list[dict], obs: list[dict], snaps: list[dict]) -> L
     out of every score, the blend's too. Refused when that leaves none."""
     flights_ = counting.flights(table, counting.last_sighting(snaps))
     cells = _cells(table, obs, snaps, flights_)
-    facts = _facts(half, table, flights_, ended_at(table, obs, flights_), cells)
+    facts = _facts(half, table, flights_, ended_at(table, obs, snaps, flights_), cells)
     gaps: dict[Weights, list[float]] = {w: [] for w in PAIRS}
     blends: list[float] = []
     nights = set()  # those with a scored flight

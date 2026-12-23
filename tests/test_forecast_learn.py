@@ -4,8 +4,8 @@ from, every pair and the blend scored on the same flights, and what the command 
 answers and a path, and no figure besides.
 
 Made-up flights, LY 1 departing to ATH by default; expected values by hand. A flight first listed 10 hours before its
-time gives the records something to hold and is itself not scored: it has no 24-hour point. The last sighting is LAST,
-20 November 00:00. All times are naive UTC."""
+time gives the records something to hold and is itself not scored: it has no 24-hour point. The lists are half an hour
+apart, and the last sighting is LAST, 20 November 00:00. All times are naive UTC."""
 import json
 import re
 from datetime import date, datetime, timedelta
@@ -70,13 +70,15 @@ def daily(airline: str, flight_no: str, hour: int, late: int, days: int = 10, **
 
 
 def archive(*cases: Case, last: datetime = LAST) -> tuple[list[dict], list[dict], list[dict]]:
-    return [row for row, _ in cases], [o for _, own in cases for o in own], board(last)
+    """The model of the cases, with a list on every hour and half past it from 31 October, and one from `last`."""
+    lists = [T(1, 0) - 24 * H + n * 30 * MINUTE for n in range(48 * 21)]
+    return [row for row, _ in cases], [o for _, own in cases for o in own], board(*(t for t in lists if t < last), last)
 
 
 def rebuilt(night: date, *cases: Case, half: str = "delays") -> tuple[pooled.Records, blend.Records]:
     table, obs, snaps = archive(*cases)
     flights_ = counting.flights(table, LAST)
-    return stood(half, night, table, obs, snaps, flights_, ended_at(table, obs, flights_))
+    return stood(half, night, table, obs, snaps, flights_, ended_at(table, obs, snaps, flights_))
 
 
 def cancelled_of(records) -> dict:
@@ -132,19 +134,21 @@ def test_a_cancelled_flight_has_ended_once_it_was_cancelled_for_good():
         listed("w6", at + H, (-50, "CANCELED"), airline="W6", flight_no="2741"),  # one flight of two numbers
         listed("ua", at + H, (-20, "CANCELED"), airline="UA", flight_no="9002"),
         listed("again", at + 2 * H, (-40, "CANCELED"), (-28, "ON TIME"), (-10, "CANCELED")), desks,
-        listed("ly", at + 4 * H, (-50, "CANCELED"), flight_no="9255"),  # its partner left the list 7 hours before
+        listed("ly", at + 4 * H, (-50, "CANCELED"), flight_no="9255"),  # its partner was last seen 7 hours before
         listed("lo", at + 4 * H, outcome="vanished", left=-7, airline="LO", flight_no="155"),
         listed("shut", at + 5 * H, (-50, "CANCELED"), flight_no="9355"),  # its partner is listed to the end
-        listed("open", at + 5 * H, outcome="open", left=1, airline="LO", flight_no="255"),
-        listed("iz", at + 6 * H, (-50, "CANCELED"), airline="IZ", flight_no="1083"),  # its partner departed
-        flown("iz-2", at + 6 * H, airline="IZ", flight_no="83"),
+        listed("open", at + 5 * H, outcome="open", left=(LAST - at) / H - 5, airline="LO", flight_no="255"),
+        listed("iz", at + 6 * H, (-50, "CANCELED"), airline="IZ", flight_no="1083"),
+        listed("iz-2", at + 6 * H, (0.5, "DEPARTED"), outcome="departed", left=20, airline="IZ",
+               flight_no="83"),  # it departed, and was listed for hours after
         not_flown("gone", at + 7 * H, "vanished")]
-    table, obs, _ = archive(*cases)
+    table, obs, snaps = archive(*cases)
     flights_ = counting.flights(table, LAST)
-    assert {f.numbers: ended_at(table, obs, flights_)[f.key] for f in flights_} == {
+    assert {f.numbers: ended_at(table, obs, snaps, flights_)[f.key] for f in flights_} == {
         ("once",): at - 10 * H, ("ua", "w6"): at - 19 * H, ("again",): at - 8 * H, ("d",): at - 6 * H,
-        ("lo", "ly"): at - 3 * H, ("open", "shut"): datetime.max,  # not ended while a number of it is listed
-        ("iz", "iz-2"): at + 6 * H + 20 * MINUTE, ("gone",): at + 55 * H}  # flown; not known, and in no record
+        ("lo", "ly"): at - 2.5 * H,  # the first list that no longer showed the partner
+        ("open", "shut"): datetime.max,  # not ended while a number of it is listed
+        ("iz", "iz-2"): at + 6.5 * H, ("gone",): at + 55 * H}  # flown; not known, and in no record
 
 
 # --- one night's records ---------------------------------------------------------------------------
@@ -247,7 +251,7 @@ def test_no_cancelled_flight_of_a_larger_model_is_in_the_records_it_is_scored_fr
     def night_records(night: date, without: tuple[str, ...]) -> tuple[pooled.Records, blend.Records]:
         rows = [r for r in table if r["flight_id"] not in without]
         flights_ = counting.flights(rows, last)
-        return stood("cancellations", night, rows, obs, snaps, flights_, ended_at(rows, obs, flights_))
+        return stood("cancellations", night, rows, obs, snaps, flights_, ended_at(rows, obs, snaps, flights_))
 
     row = [c for c in counting.cells(counting.flights(table, last), counting.passings(counting.stretches(table, obs),
                                                                                        counting.holes(snaps)))
@@ -267,7 +271,7 @@ def test_a_night_after_every_flight_has_the_models_own_records(model):  # noqa: 
     flights_ = counting.flights(table, at)
     theirs_blend = blend.records(table, obs, snaps)
     theirs = pooled.records(table, flights_, theirs_blend, at)
-    ended = ended_at(table, obs, flights_)
+    ended = ended_at(table, obs, snaps, flights_)
     ours, ours_blend = stood("delays", at.date(), table, obs, snaps, flights_, ended)
     assert ours.numbers["delays"] == {key: c for key, c in theirs.numbers["delays"].items() if c.n}
     assert ours.airlines["delays"] == theirs.airlines["delays"]
@@ -321,6 +325,9 @@ SIX_DAYS = [
     # a partner listed until the 4th at 19:30; one number put back on the 3rd and cancelled again on the 4th
     number_on("LY", "9355", T(5, 14), (T(3, 12, 30), CANCELED)),
     number_on("LO", "255", T(5, 14), (T(4, 20, 30), None)),
+    # a partner last listed on the 4th at 01:30: the list of a night that still shows it has not shown the flight's end
+    number_on("LY", "9555", T(5, 19), (T(3, 12, 30), CANCELED)),
+    number_on("LO", "455", T(5, 19), (T(4, 2, 30), None)),
     number_on("LY", "10", T(5, 16), (T(3, 5, 30), CANCELED), (T(3, 18, 30), ON_TIME), (T(4, 12, 30), CANCELED)),
     # The frozen record's three stated kinds (tests/test_record_cut.py, ACCEPTED), each seen from the 4th at 01:30.
     # Kind 1, a number that left the list and came back: LO 355, LY 9455's partner, is off it from 22:30 to 04:30.
@@ -404,7 +411,7 @@ def test_as_it_stood_on_a_cut_model(israeli_machine, six_days, day, half):
     (table, obs, snaps), cut = six_days
     night, at = date(2026, 11, day), T(day, 1, 30)
     flights_ = counting.flights(table, counting.last_sighting(snaps))
-    found = laid_out(half, *stood(half, night, table, obs, snaps, flights_, ended_at(table, obs, flights_)))
+    found = laid_out(half, *stood(half, night, table, obs, snaps, flights_, ended_at(table, obs, snaps, flights_)))
     then, then_obs, then_snaps = cut(at)
     assert counting.last_sighting(then_snaps) == at
     blended = blend.records(then, then_obs, then_snaps)
