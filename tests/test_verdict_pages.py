@@ -1,7 +1,7 @@
 """The pages from made-up verdicts (scripts/verdict_pages.py; docs/forecast-model.md, "What the traveller reads"): every
-state is there and passes the upload check as a whole folder, the pages are the site's own, they open from the disk, the
-index gives each paragraph once, and nothing is written outside the folder asked for. A made-up model; all times are
-naive UTC."""
+state is there and passes the upload check as a whole folder, every approved form of a flight page's lines is there
+whatever the model holds, the pages are the site's own, they open from the disk, the index gives each paragraph once and
+says when it stands, and nothing is written outside the folder asked for. Made-up models; all times are naive UTC."""
 from __future__ import annotations
 
 import dataclasses
@@ -21,10 +21,11 @@ from test_forecast_build import HOUR, LAST, busy_model
 from test_timeline_flights import first, flight
 from test_timeline_views import STATES
 from test_timeline_words import israeli_machine  # noqa: F401  (a fixture: run as on the owner's Mac)
-from timeline import build, check, forecast, words
-from timeline.recipe import HALVES
+from timeline import build, check, forecast, learn, words
+from timeline.recipe import HALVES, Weights
 
-SCRIPT = Path(__file__).resolve().parent.parent / "scripts" / "verdict_pages.py"
+ROOT = Path(__file__).resolve().parent.parent
+SCRIPT = ROOT / "scripts" / "verdict_pages.py"
 HOW = "how-it-works.html"
 STATIC = {"style.css", "search.js", "fromhere.js", *(f"fonts/{name}" for name in build.FONT_FILES)}
 BAD = "Bad weather is expected"
@@ -38,18 +39,29 @@ def tool():
     return module
 
 
-def a_model(ahead: int = 6) -> tuple[list[dict], list[dict], list[dict]]:
-    """busy_model with `ahead` more flights ahead of LAST each way, at Athens, each of a number that has flown once."""
+def a_model(ahead: int = 6, airline: str = "LO") -> tuple[list[dict], list[dict], list[dict]]:
+    """busy_model with `ahead` more numbers of an airline with a spoken name each way, at Athens, each flown once and
+    with one flight ahead of LAST, the first each way with two, and as many more that El Al sells under a number of its
+    own."""
     table, obs, snaps = busy_model()
+
+    def add(fid: str, sched: datetime, **kw) -> None:
+        f = flight(fid, sched + 2 * HOUR, airport="ATH", city_en="ATHENS", first_seen_at=sched - 70 * HOUR, **kw)
+        table.append(f)
+        obs.append(first(f, observed_at=f["first_seen_at"]) | {"sched_utc": sched, "est_utc": sched})
+
     for i in range(ahead):
         for n, direction in enumerate("DA"):
-            for sched, outcome in ((LAST - (100 + i) * HOUR, "departed" if direction == "D" else "landed"),
-                                   (LAST + (20 + 3 * i + n) * HOUR, "open")):
-                f = flight(f"{direction}{i} {outcome}", sched + 2 * HOUR, airline="AE", flight_no=str(700 + 2 * i + n),
-                           direction=direction, airport="ATH", city_en="ATHENS", outcome=outcome,
-                           first_seen_at=sched - 70 * HOUR)
-                table.append(f)
-                obs.append(first(f, observed_at=f["first_seen_at"]) | {"sched_utc": sched, "est_utc": sched})
+            k, soon = 2 * i + n, LAST + (20.25 + 3 * i + n) * HOUR  # no minute of busy_model's: that would be one plane
+            add(f"{k} flew", LAST - (100 + i) * HOUR, airline=airline, flight_no=str(700 + k), direction=direction,
+                outcome="departed" if direction == "D" else "landed")
+            add(f"{k} ahead", soon, airline=airline, flight_no=str(700 + k), direction=direction, outcome="open")
+            if not i:
+                add(f"{k} later", soon + 48 * HOUR, airline=airline, flight_no=str(700 + k), direction=direction,
+                    outcome="open")
+            for code, number in ((airline, 800 + k), ("LY", 9800 + k)):  # one plane: the same minute, place and desks
+                add(f"{code} {k} sold", soon + HOUR / 2, airline=code, flight_no=str(number), direction=direction,
+                    outcome="open")
     return table, obs, snaps
 
 
@@ -163,10 +175,12 @@ def test_a_flight_page_for_each_situation_and_pair_of_slots(tool, made):
             late = name != tool.LATE
             assert page.count("Cancellation: Worked out") == new and page.count("Delay: Worked out") == (new and late)
             assert ("is also sold as" in page) == (name == tool.PARTNER)
+            assert not (name == tool.PARTNER and "its airline's" in page)  # it always has a name to say
             assert ("Chance its next flight is cancelled:" in page) == (name == tool.NONE_AHEAD)
             assert ("Chance it's cancelled:" in page) == (name != tool.NONE_AHEAD)
         top = shown[tool.LATE].partition("Worked out")[0]
-        assert re.search(r"· expected \d\d:\d\d · UPCOMING · DELAYED", top) and "Chance it's delayed" not in top
+        assert re.search(r"· expected (?:\d+ Nov )?\d\d:\d\d · UPCOMING · DELAYED", top)
+        assert "Chance it's delayed" not in top
 
 
 def test_the_storms_stand_at_every_place_the_words_have(tool, made):
@@ -178,24 +192,218 @@ def test_the_storms_stand_at_every_place_the_words_have(tool, made):
         "at both ends of this flight, Ben Gurion and Athens"}
 
 
-def test_the_page_with_the_most_unread_lines_is_taken(tool, monkeypatch):
-    """By hand, for two states and two situations: the most lines no page before it has; of two alike, the one whose
-    lines fewer pages have; no page twice in one state."""
-    monkeypatch.setattr(tool, "SITUATIONS", (tool.CALM, tool.NOT_KNOWN))
+# --- the lines on what a chance was worked out from: every approved form ---------------------------------
 
-    def chosen(**lines: set[str]) -> dict[str, list[tuple[str, str]]]:
-        model = SimpleNamespace(by_page=lines, fits=lambda page, situation, way: True,
-                                forms=lambda page, situation, verdicts: lines[page])
-        return {state: [(c.page, c.situation) for c in own]
-                for state, own in tool.choose(model, {"first": (), "second": ()}).items()}
-    assert chosen(a={"common"}, b={"common", "often"}, c={"often"}, d={"rare"}) == {
-        "first": [("b", tool.CALM), ("d", tool.NOT_KNOWN)], "second": [("a", tool.CALM), ("b", tool.NOT_KNOWN)]}
-    assert chosen(a={"common"}, b={"common"}, c={"rare"}) == {
-        "first": [("c", tool.CALM), ("a", tool.NOT_KNOWN)], "second": [("a", tool.CALM), ("b", tool.NOT_KNOWN)]}
+# What the flight page's part of docs/forecast-model-words.md quotes, each once: its lines, and the forms written into
+# its text. In braces are its slots.
+FORMS = (
+    # the slots' own values
+    "its airline's", "27 October", "early on 21 December", "21 December at 09:46", "departures", "arrivals",
+    "22 flights", "1 flight", "none of its 22 flights was cancelled", "1 of its 22 flights was cancelled",
+    "3 of its 22 flights were cancelled", "its 1 flight was cancelled", "its 1 flight was not cancelled",
+    "22 flights that flew, none delayed an hour or more", "22 flights that flew, 3 delayed an hour or more",
+    "1 flight that flew, ...", "all between 6 and 9 November", "mix", "all airlines at Ben Gurion",
+    "all {departures} at Ben Gurion",
+    # W-page-1 to 4
+    "Worked out from this flight's history", ", and how soon it leaves.",
+    "Cancellation: Worked out from this flight's history up to {upto} ({cancelled}), {airline's} history, and how soon "
+    "it leaves.",
+    "Worked out from this flight's history:",
+    "Cancellation: Worked out from this flight's history up to {upto}: {k} of its {n} flights were cancelled, {week}. "
+    "Also from {airline's} history, and how soon it leaves.",
+    "and", "Cancellation: Worked out from this flight's history up to {upto} ({cancelled}) and {airline's} history.",
+    "It hasn't been on the airport's list since.",
+    "Cancellation: Worked out from this flight's history up to {upto}: {k} of its {n} flights were cancelled, {week}. "
+    "It hasn't been on the airport's list since.",
+    # W-page-5
+    "Cancellation: Worked out mostly from {airline's} history, because {number}'s own history is still short "
+    "({n flights} counted from {since} to {upto}). {Airline} cancelled {k} of its {a} flights in that time, {week}.",
+    "because no flight of {number} could be counted from {since} to {upto}.",
+    "{Airline} cancelled none of its {a} flights in that time.", "in that time.",
+    # W-page-6 and 7
+    "Cancellation: Worked out mostly from all airlines at Ben Gurion, because {number}'s own history is still short "
+    "({n flights} counted from {since} to {upto}) and so is {airline's} ({a flights}).",
+    "because no flight of {number} could be counted from {since} to {upto}, and only {a} of {airline's}.",
+    "({n flights} counted from {since} to {upto}) and none of {airline's} could be counted.",
+    "Cancellation: Worked out from all airlines at Ben Gurion, because no flight of {number}, and none of {airline's}, "
+    "could be counted from {since} to {upto}.", "still short", "only",
+    # W-page-8
+    ", and how soon it leaves", "all airlines", "(3 of its 12 flights were cancelled, {week})",
+    "Cancellation: Worked out from a mix: this flight's history up to {upto} ({cancelled}), {airline's} history, all "
+    "airlines at Ben Gurion, and how soon it leaves.",
+    # W-page-9 and 10
+    "Delay: Worked out from this flight's history ({delayed}) and {airline's} history.",
+    "Delay: Worked out mostly from {airline's} {departures}, because {number}'s own history is still short "
+    "({n flights} that flew since {since}). {a} of {airline's} {departures} flew, and {k} of them were delayed an "
+    "hour or more.",
+    "because there's no record yet of {number} flying.", "and none of them was delayed an hour or more.",
+    "and 1 of them was delayed an hour or more.",
+    # W-page-11 to 13
+    "Delay: Worked out mostly from all {departures} at Ben Gurion, because {number}'s own history is still short "
+    "({n flights} that flew since {since}) and so is {airline's} ({a} {departures} that flew).",
+    "because there's no record yet of {number} flying, and only {a} of {airline's} {departures} flew.",
+    "(1 departure that flew)", "(1 arrival that flew)",
+    "({n flights} that flew since {since}) and there's no record yet of any of {airline's} {departures} flying.",
+    "Delay: Worked out from all {departures} at Ben Gurion, because there's no record yet of {number} flying, or of "
+    "any of {airline's} {departures} flying.",
+    "Delay: Worked out from a mix: this flight's history ({delayed}), {airline's} history, and all {departures} at Ben "
+    "Gurion.",
+    # W-page-14 to 16
+    "Cancellation:", "Delay:", "up to", "history", "flights", "{departures}",
+    "Cancellation: Worked out from this flight's history ({cancelled}), {airline's} history, and how soon it leaves.",
+    "Delay: Worked out mostly from {airline's} history, because {number}'s own history is still short ({n flights} "
+    "that flew since {since}). {a} of {airline's} flights flew, and {k} of them were delayed an hour or more.",
+    "Delay: Worked out mostly from all {departures} at Ben Gurion, because {number}'s own history is still short "
+    "({n flights} that flew since {since}) and so is {airline's} ({a} flights that flew).",
+    "any of {airline's} flights flying.", "any of {airline's} flights",
+    # W-page-17 to 24
+    "Bad weather is expected at Ben Gurion around this flight's time.",
+    "Bad weather is expected in {city} around the time this flight is due to land there.",
+    "Bad weather is expected in {city} around the time this flight is due to leave there.",
+    "Bad weather is expected at both ends of this flight, Ben Gurion and {city}.",
+    "Its chance of a delay is higher because of that.", "Its chance of being cancelled is higher because of that.",
+    "Both of its chances are higher because of that.",
+    "Flight data: Israel Airports Authority, published on data.gov.il.", "Weather data by Open-Meteo.com.",
+    "Worked out from", "so far", "also sold as", "Updated",
+    "Based on every flight at Ben Gurion Airport since {since}, and on the weather expected.",
+    "Based on every flight at Ben Gurion Airport since 27 October.")
+# What can never print: an airline with one flight never leads (W-page-10). The index says so itself.
+NEVER = ("1 of {airline's} departures flew, and it was delayed an hour or more",
+         "and it wasn't delayed an hour or more")
+# Not a form: names given as examples, the lines of today's site by their old slots, words the text says do not hold,
+# and another site's.
+NOT_A_FORM = ("LH 697", "Lufthansa's", "Lufthansa", "Worked out mostly from {p}, because {n} {have}.",
+              "Worked out mostly from all airlines at Ben Gurion, because {n} {have} and its airline only {a}.",
+              "Worked out from all airlines at Ben Gurion, because {n} and its airline have no flights so far.",
+              "Could be counted", "had no flights", "next to any location Open-Meteo data are displayed")
+NAMED = r"(?!its airline)[\w.&() -]+?(?:'s|')"
+SLOTS = {"number": r"[A-Z0-9]{2,3} \w+", "airline's": rf"(?:its airline's|{NAMED})", "Airline": r"[\w.&'() -]+?",
+         "city": r"[\w .'-]+?", "since": r"\d+ \w+", "upto": r"(?:early on \d+ \w+|\d+ \w+ at \d\d:\d\d)",
+         "departures": "(?:departures|arrivals)", "n flights": r"(?:1 flight|\d+ flights)",
+         "a flights": r"(?:1 flight|\d+ flights)", "k": r"[\d,]+", "n": r"[\d,]+", "a": r"[\d,]+",
+         "week": r"all (?:on|between) [\w ]+?",
+         "delayed": r"\d+ flights? that flew, (?:none|\d+) delayed an hour or more",
+         "cancelled": r"(?:none of its \d+ flights was|\d+ of its \d+ flights? (?:was|were)|its 1 flight was(?: not)?) "
+                      "cancelled"}
+MONTH = r"\b(?:October|November|December)\b"
+
+
+def pattern(quoted: str, **slots_: str) -> str:
+    """The document's words as a pattern: its slots by SLOTS, or as given here, and any figure or month for its own."""
+    out = []
+    for part in re.split(r"(\{[^}]*\})", quoted.replace("...", "")):
+        if part.startswith("{"):
+            out.append((SLOTS | slots_)[part[1:-1]])
+        else:
+            out.append(re.sub(r"\d+", r"\\d+", re.sub(MONTH, r"\\w+", re.escape(part))))
+    return "".join(out)
+
+
+def approved() -> tuple[set[str], set[str]]:
+    """What the document quotes in its flight page's part and in its slots: the lines set apart, and all of it."""
+    document = (ROOT / "docs" / "forecast-model-words.md").read_text(encoding="utf-8")
+    apart, inside = set(), set()
+    for line in document[document.index("**Slots.**"):document.index("## W-how:")].splitlines():
+        if line.startswith("> "):
+            apart.add(line[2:])
+        else:
+            inside |= set(re.findall(r'"([^"]*)"', line))
+    return apart, apart | inside
+
+
+@pytest.fixture(scope="module")
+def shown(tool, made) -> set[str]:
+    """Every paragraph a page shows without scripts, as text."""
+    return {tool.clean(b.text) for page_ in pages_of(made).values() for b in tool.blocks(page_) if not b.hidden}
+
+
+@pytest.fixture(scope="module")
+def told(tool, made) -> set[str]:
+    """Every sentence the index gives, folded or not."""
+    return {sentence for kind, *rest in read((made / "index.html").read_text(encoding="utf-8")) if kind != "#"
+            for piece in rest[0].split("…") for sentence in tool.sentences(piece.strip())}
+
+
+def test_every_approved_form_is_on_a_page_and_in_the_index(shown, told):
+    """A line or a form added to the document, or one of its words changed, fails here until it has a case."""
+    apart, quoted = approved()
+    assert len(set(FORMS)) == len(FORMS) and set(FORMS) | set(NEVER) | set(NOT_A_FORM) == quoted
+    for form in FORMS:
+        assert any(re.search(pattern(form), text_) for text_ in shown), form
+        for sentence in re.split(r"(?<=\.) (?=[A-Z{])", form):
+            assert any(re.search(pattern(sentence), text_) for text_ in told), sentence
+    for form in NEVER:
+        assert not any(re.search(pattern(form), text_) for text_ in shown), form
+    # each line with a name and without one, of departures and of arrivals; and the other one named second
+    for form in apart:
+        for slot, values in (("airline's", ("its airline's", NAMED)), ("departures", ("departures", "arrivals"))):
+            for value in values if f"{{{slot}}}" in form else ():
+                assert any(re.search(pattern(form, **{slot: value}), text_) for text_ in shown), (form, value)
+    every = "all airlines at Ben Gurion"
+    for ending in (f"), {every}, and how soon it leaves.", f". Also from {every}, and how soon it leaves.",
+                   f") and {every}.", f"'s history, and {every}.", "more) and all departures at Ben Gurion.",
+                   "more) and all arrivals at Ben Gurion.", ", all on 6 November.",
+                   "all between 30 October and 3 November.", "1 flight that flew, none delayed an hour or more",
+                   "1 flight that flew, 1 delayed an hour or more"):
+        assert any(re.search(pattern(ending), text_) for text_ in shown), ending
+    for direction in ("departures", "arrivals"):
+        assert any(re.search(rf"\d+ of {NAMED} {direction} flew, and none of them was delayed", t) for t in shown)
+
+
+def test_the_lines_are_the_same_on_any_model(tool, made, shown):
+    """The forms come from the script alone: another model, of other flights and another airline, shows the same."""
+    def forms(pages: list) -> dict:
+        return {told_: where for page_ in pages for told_, where in page_.lines.items()}
+    first_, second = (forms(tool.every_page(tool.Model(*model))[0]) for model in (
+        a_model(), a_model(ahead=8, airline="OS")))
+    assert first_ == second and len(first_) == len({where[0] for where in first_.values()})
+    assert Counter(where[0][:3] for where in first_.values()) == {
+        (HALVES[::-1].index(half), not new, not ahead): len(cases) for (half, new, ahead), cases in tool.LINES.items()}
+    lines = {t for t in shown if re.match("(?:Cancellation|Delay): ", t)}
+    assert len({tool.form(t.replace("LOT", "…").replace("Air France", "…")) for t in lines}) >= 60
+
+
+def test_whose_history_leads_is_the_sites_own_choice(tool):
+    """And so an airline with one flight never leads, at any weights the learning tries: the two forms of W-page-10 that
+    the index names as never printed."""
+    for (half, new, ahead), cases in tool.LINES.items():
+        for case in cases:
+            line = tool.basis(half, new, ahead, case, "LO 155", "LOT POLISH AIRLINES", "LOT", "D")
+            n, a = case.own[0], case.theirs[0]
+            if new:
+                assert line.leads == forecast.leads(n, a, tool.RECIPE.weights[half])
+                assert line.second == ("airline" if a >= tool.RECIPE.weights[half].airline else "airport")
+            else:
+                assert line.leads == ("number" if n >= 14 else "airline" if a >= 100 else "airport")
+    def of(own: int, theirs: int, new: bool) -> tuple[str, str]:
+        line = tool.basis("delays", new, True, tool.Case((own, 0), (theirs, 0)), "LO 155", "LOT", "LOT", "D")
+        return line.leads, line.second
+    assert [of(12, 60, True), of(12, 60, False)] == [("number", "airline"), ("airport", "airport")]
+    assert [of(14, 99, False), of(13, 100, False)] == [("number", "airport"), ("airline", "airline")]
+    assert all(w in learn.LADDER for weights in tool.RECIPE.weights.values() for w in weights)
+    assert {forecast.leads(n, 1, Weights(airline=a, number=b)) for n in range(600) for a in learn.LADDER
+            for b in learn.LADDER} == {"number", "mix", "airport"}
+
+
+def test_a_late_day_is_the_only_one_ahead(tool):
+    """LO 700 has two days ahead: with one of them late its page would still have a delay chance, for the other."""
+    model = tool.Model(*a_model())
+    fits = {situation: [model.fits(f"flight/LO{number}-D.html", situation, None) for number in (700, 702)]
+            for situation in (tool.CALM, tool.LATE)}
+    assert fits == {tool.CALM: [True, True], tool.LATE: [False, True]}
+
+
+def test_no_page_stands_twice_in_a_state(tool, monkeypatch):
+    model = tool.Model(*a_model())
+    chosen = tool.choose(model, {"both undecided": ()})["both undecided"]
+    assert len({one.page for one in chosen}) == len(chosen) == 6 and not any(one.cases for one in chosen)
+    monkeypatch.setattr(model, "fits", lambda page, situation, way: page == chosen[0].page)
+    with pytest.raises(tool.NoPage, match=f"no page left in this model for {tool.CALM}"):
+        tool.choose(model, {"both undecided": ()})
 
 
 def test_a_model_without_a_page_for_a_situation_is_refused(tool, tmp_path, capsys):
-    code, out = run(tool, tmp_path, lambda: a_model(ahead=0))
+    code, out = run(tool, tmp_path, busy_model)
     assert code == 2 and not out.exists()
     assert "no page left in this model for" in capsys.readouterr().err
 
@@ -263,76 +471,177 @@ def test_every_link_between_them_works_from_the_folder(made):
 
 # --- the index -----------------------------------------------------------------------------------------
 
-def page(tool, kind: str, state: str, body: str, foot: str = "The foot."):
-    return tool.Page(kind, state, state, f"{state}/{kind}.html",
-                     f"<main>{body}</main>\n<footer><p>{foot}</p></footer>")
+def page(tool, kind: str, state: str, body: str, foot: str = "The foot.", **kw):
+    return tool.Page(kind, state, f"LY 1: {state}", f"{state}/{kind}.html",
+                     f"<main>{body}</main>\n<footer><p>{foot}</p></footer>", **kw)
 
 
 def read(index: str) -> list[tuple]:
-    """The index as a reader meets it: ("#", heading), then ("new" or "old", the paragraph with its grey sentences in
-    brackets, the line under it)."""
+    """The index as a reader meets it: ("#", heading), then ("##", a group's heading), or ("new" or "old", the
+    paragraph, the line under it). The last two sections, what is on no page and the list of pages, are left out."""
     out = []
-    for heading, body in re.findall(r"<h2>(.*?)</h2>\n(.*?)</section>", index, re.S)[:-1]:  # the last lists the pages
+    for heading, body in re.findall(r"<h2>(.*?)</h2>\n(.*?)</section>", index, re.S)[:-2]:
         out.append(("#", html.unescape(heading)))
         fold = body.find("<details>")
-        for m in re.finditer(r'<div class="read">\n(.*?)\n<p class="note">(.*?)</p>\n</div>', body, re.S):
-            told = re.sub(r'<span class="seen">(.*?)</span>', r"[\1]", m[1])
-            out.append(("old" if 0 <= fold < m.start() else "new", text(told), text(m[2])))
+        for m in re.finditer(r'<h3>(.*?)</h3>|<div class="read">\n(.*?)\n<p class="note">(.*?)</p>\n</div>', body,
+                             re.S):
+            out.append(("##", html.unescape(m[1])) if m[1] else
+                       ("old" if 0 <= fold < m.start() else "new", text(m[2]), text(m[3])))
     return out
+
+
+def one(tool, half: str = "delays"):
+    return tool.verdict(half, tool.PASS)
 
 
 def test_the_index_gives_each_paragraph_once_under_its_place(tool):
     """By hand: two states of one page, today's site beside them. A paragraph in both stands once; two that differ only
-    in a figure, a date or a name are one; a sentence read further up, or on today's site, is grey."""
+    in a figure, a date or a name, whatever ending the name takes, are one; what was read further up, or is on today's
+    site, is cut to "…", and a paragraph of nothing else is folded away; a heading that is not today's is to be read."""
     how = "How this works"
-    today = ["<main><h2>One</h2><p>As ever. It counts 5 flights.</p></main>"]
-    pages = [page(tool, how, "first", "<h1>Title</h1><h2>One</h2><p>As ever. It counts 7 flights.</p>"
-                                      "<p>New here. It counts 7 flights.</p><ul><li><b>On</b> 3 May 2027.</li></ul>"),
+    today = ["<main><h2>One</h2><p>As ever. It counts 5 flights. It reads about 3%.</p></main>"]
+    pages = [page(tool, how, "first", "<h1>Title</h1><h2>One</h2><p>As ever. It reads under 1%.</p>"
+                                      "<p>New here. It counts 7 flights. As ever. So there. It counts 1 flights.</p>"
+                                      "<ul><li><b>On</b> 3 May 2027.</li></ul>"),
              page(tool, how, "second", "<h1>Title</h1><h2>One</h2><p>New here. But not this.</p>"
-                                       "<ul><li><b>On</b> 12 June 2027.</li></ul><h2>Two</h2><p>1 flight.</p>"
+                                       "<p>So there. New here.</p><ul><li><b>On</b> 12 June 2027.</li></ul>"
+                                       "<h2>Two</h2><p>1 flight.</p>"
                                        '<p>Of <span class="d">LOT</span>&#x27;s.</p><p>2 flights.</p>'
-                                       '<p>Of <span class="d">Swiss Air. S</span>&#x27; own.</p>'
+                                       '<p>Of <span class="d">Swiss Air. S</span>&#x27;.</p>'
                                        '<p>Of <span class="d">Arkia</span>&#x27;s own.</p><p>17</p>')]
-    assert read(tool.index(pages, today, "")) == [
-        ("#", "How this works: at the top"),
-        ("new", "Title", "On 2 of 2 pages. Open first"),
+    every = {"first": (), "second": (one(tool),)}
+    first_, second = "While both are undecided. See it on a page", "Once either is decided. See it on a page"
+    both = "In every state. See it on a page"
+    assert read(tool.index(pages, today, "", every)) == [
+        ("#", "How this works: at the top"), ("new", "Title", both),
         ("#", "How this works: One"),
-        ("new", "New here. [It counts 7 flights.]", "On 1 of 2 pages. Open first"),
-        ("new", "On 3 May 2027.", "On 2 of 2 pages. Open first"),
-        ("new", "[New here.] But not this.", "On 1 of 2 pages. Open second"),
-        ("old", "As ever. It counts 7 flights.", "On 1 of 2 pages. Open first"),
-        ("#", "How this works: Two"),
-        ("new", "1 flight.", "On 1 of 2 pages. Open second"),
-        ("new", "Of LOT's.", "On 1 of 2 pages. Open second"),
-        ("new", "2 flights.", "On 1 of 2 pages. Open second"),
-        ("new", "Of Swiss Air. S' own.", "On 1 of 2 pages. Open second"),
-        ("#", "The foot of every page"),
-        ("new", "The foot.", "On 2 of 2 pages. Open first")]
+        ("new", "New here. … So there. …", first_), ("new", "On 3 May 2027.", both),
+        ("new", "… But not this.", second),
+        ("old", "As ever. It reads under 1%.", first_), ("old", "So there. New here.", second),
+        ("#", "How this works: Two"), ("new", "Two", f"A new heading. {second}"),
+        ("new", "1 flight.", second), ("new", "Of LOT's.", second), ("new", "2 flights.", second),
+        ("new", "Of Arkia's own.", second),
+        ("#", "The foot of every page"), ("new", "The foot.", "On every page. See it on a page")]
+
+
+def test_the_test_goes_by_half_and_result_and_the_lines_by_chance_and_version(tool, made):
+    """A group's paragraphs are in their page's order, the verdict's own first."""
+    index = read((made / "index.html").read_text(encoding="utf-8"))
+    groups, place = {}, None
+    for kind, first_, *_ in index:
+        if kind == "#":
+            place = first_
+        elif kind == "##":
+            groups.setdefault(place, {})[first_] = []
+        elif kind == "new" and place in groups:
+            [*_, last] = groups[place].values()
+            last.append(first_)
+    assert set(groups) == {"How this works: The test of the new version",
+                           "A flight page: what each chance was worked out from"}
+    test, lines = (groups[place] for place in sorted(groups, reverse=True))
+    assert list(test) == ["What is tested", "Delays, undecided", "Delays, passed", "Delays, passed by the nearer total",
+                          "Delays, not passed", "Cancellations, undecided", "Cancellations, passed",
+                          "Cancellations, not passed", "Under the last table"]
+    starts = {group: own[0].split(".")[0] for group, own in test.items()}
+    assert starts == {
+        "What is tested": "This site began with a simple first version, whose numbers were a starting choice",
+        "Delays, undecided": "Delays: not decided yet",
+        "Delays, passed": "Delays: the new version passed, on 27 March 2027",
+        "Delays, passed by the nearer total": "The total: passed, by being nearer",
+        "Delays, not passed": "Delays: the new version did not pass, on 27 March 2027",
+        "Cancellations, undecided": "Cancellations: not decided yet",
+        "Cancellations, passed": "Cancellations: the new version passed, on 4 April 2027",
+        "Cancellations, not passed": "Cancellations: the new version did not pass, on 4 April 2027",
+        "Under the last table": "How to read it"}
+    results = [t.split(".")[0] for t in test["Delays, passed"]]
+    assert results[2:5] == ["The total: passed", "The average error: passed", "The highest chances: passed"]
+    assert [t.split(".")[0] for t in test["Delays, not passed"]][1:4] == [
+        "The total: not passed", "The average error: not passed", "The highest chances: not passed"]
+    # the first version's cancellation lines are today's own, so they are folded away
+    assert list(lines) == ["Cancellation, from the new version", "Delay, from the new version",
+                           "Delay, still from the first version"]
+    assert all(t.startswith(group.split(",")[0]) for group, own in lines.items() for t in own)
+    folded = [t for kind, t, *_ in index if kind == "old"]
+    assert any(re.match("Cancellation: Worked out mostly from .* has no flights so far", t) for t in folded)
+
+
+def test_each_paragraph_says_when_it_stands(tool, made):
+    """Of the explainer and the front page, for every one of them, by hand for some; a line of a flight page by whose
+    history leads; and no two rules hold in the same states, so that none can be said in another's place."""
+    index, place, stands = read((made / "index.html").read_text(encoding="utf-8")), "", {}
+    for kind, first_, *rest in index:
+        if kind == "#":
+            place = first_
+        elif kind != "##" and not place.startswith("A flight page"):
+            assert not rest[0].startswith(("See ", "A new heading. See ")), first_
+            stands[first_] = rest[0].partition(". See")[0]
+        elif kind == "new":
+            assert re.match("(?:When|With no flight ahead, when|On a day with a storm, when) .*[.] See [A-Z0-9]{2,3} ",
+                            rest[0])
+    for start, said in {
+            "Four signs being tested": "A new heading. In every state",
+            "For now, both chances": "While both are undecided",
+            "Delays: not decided yet.": "While the delays are undecided",
+            "The average error: passed.": "When either passed",
+            "The average error: not passed.": "When either did not pass",
+            "Delays: the new version did not pass": "When the delays did not pass",
+            "Cancellations: the chances given": "Once the cancellations are decided",
+            "The chance of a delay is worked out in steps.": "When the delays passed",
+            "The chance of a delay comes from the first version.": "When only the cancellations passed",
+            "Both chances come from the new version": "When both passed",
+            "One more thing comes from": "Unless both left the weather out",
+            "One more thing came from": "When both left the weather out",
+            "What bad weather means here.": "When a chance uses the weather",
+            "On average error, the two came out level.": "When the two versions are level",
+            "The weather stayed": "When a verdict kept the weather",
+            "Where the one flight in ten ends": "When a count of the highest chances is not whole",
+            "The chances on this site are estimates": "On every page",
+            "Flight data: Israel Airports Authority, published on data.gov.il. Weather":
+                "On a flight page with a chance that used the weather"}.items():
+        assert {when for told_, when in stands.items() if told_.startswith(start)} == {said}, start
+    every = tool.states() | tool.BESIDE
+    halves = {name: [next((v for v in verdicts if v.half == half), None) for half in HALVES]
+              for name, verdicts in every.items()}
+    hold = [frozenset(name for name, pair in halves.items() if rule(*pair)) for _, rule in tool.RULES]
+    assert all(hold) and len(set(hold)) == len(hold) == len({said for said, _ in tool.RULES})
+    used = {folder: 'data-weather="' in page_ for folder, page_ in pages_of(made).items()}
+    assert used == {folder: "Weather data by Open-Meteo.com." in text(page_[page_.index("<footer>"):])
+                    for folder, page_ in pages_of(made).items()}
 
 
 def test_the_index_opens_a_page_that_shows_the_paragraph(tool):
-    """A hidden one is told from a page that shows it, when there is one; else the line under it says it is hidden."""
+    """A hidden one is told from a page that shows it, when there is one. A line kept hidden for when its flight has
+    left is passed over: the pages with no flight ahead show its form."""
     flight_ = "A flight page"
-    pages = [page(tool, flight_, "first", '<div class="support"><p class="worked" hidden>None ahead.</p>'
+    pages = [page(tool, flight_, "first", '<div class="support"><p class="s-line" hidden>Not yet.</p>'
+                                          '<p class="worked" hidden>None ahead.</p>'
                                           '<div hidden><p>Only here.</p></div></div>'),
-             page(tool, flight_, "second", '<div class="support"><p class="worked">None ahead.</p></div>')]
-    index = tool.index(pages, [], "")
-    assert read(index)[:4] == [
-        ("#", "A flight page: what each chance was worked out from"),
-        ("new", "None ahead.", "On 2 of 2 pages. Open second"),
-        ("#", "A flight page: the other lines under the chances"),
-        ("new", "Only here.", "On 1 of 2 pages. Hidden there until the page's own script shows it. Open first")]
-    assert 'href="second/A%20flight%20page.html#:~:text=None%20ahead."' in index
-    assert 'href="first/A%20flight%20page.html"' in index
+             page(tool, flight_, "second", '<div class="support"><p class="s-line">Not yet.</p></div>')]
+    index = tool.index(pages, [], "", {"first": (), "second": ()})
+    assert read(index)[:3] == [("#", "A flight page: the other lines under the chances"),
+                               ("new", "Only here.", "See LY 1"), ("new", "Not yet.", "See LY 1")]
+    assert 'href="second/A%20flight%20page.html#:~:text=Not%20yet."' in index
+    assert index.count('href="first/A%20flight%20page.html"') == 2  # under the paragraph, and in the list of pages
+    assert "Only%20here" not in index
 
 
 def test_a_table_stands_in_the_index_as_a_table(tool):
     table = ("<table><thead><tr><th>The chance given</th><th>flights</th></tr></thead>"
              "<tbody><tr><td>{}</td><td>{}</td></tr></tbody></table>")
     pages = [page(tool, "How this works", "first", table.format("under 1%", "1,204") + table.format("under 1%", "9"))]
-    index = tool.index(pages, [], "")
+    index = tool.index(pages, [], "", {"first": ()})
     assert index.count("<table>") == 1
     assert ("<tr><th>The chance given</th><th>flights</th></tr>\n<tr><td>under 1%</td><td>1,204</td></tr>") in index
+
+
+def test_the_index_names_what_is_approved_and_on_no_page(tool, made, shown):
+    index = (made / "index.html").read_text(encoding="utf-8")
+    [last] = re.findall(r'<section id="not-shown">\n<h2>Approved, and on no page here</h2>\n(.*?)</section>', index,
+                        re.S)
+    lines = [text(item) for item in re.findall(r"<li>(.*?)</li>", last)]
+    assert len(lines) == 3 and "W-how-26" in lines[2] and "not built" in lines[2]
+    for line, form in zip(lines, NEVER):
+        assert re.search(pattern(form), line) and "(W-page-10). An airline with one flight never leads" in line
 
 
 def words_of(page: str) -> Counter:
@@ -341,34 +650,34 @@ def words_of(page: str) -> Counter:
     return Counter(re.findall(r"[^\W\d_]+", text(body)))
 
 
-def test_the_index_leaves_no_word_of_a_page_out_and_repeats_no_paragraph(tool, made):
+def test_the_index_leaves_no_word_of_a_page_out_and_repeats_no_sentence(tool, made):
     """The blocks of a page hold all its words. Under each place the index has as many paragraphs as the pages have
-    forms there, each a page's own, and in black no sentence stands twice."""
-    kinds = {"index.html": tool.FRONT, HOW: tool.HOW}
+    forms there, but for a line kept hidden for when its flight has left, each a page's own; and of what is to be read
+    no sentence stands twice."""
     forms, texts = {}, {}
     for name, page_ in pages_of(made).items():
-        blocks = tool.blocks(page_)
-        kind = kinds.get(name.partition("/")[2], tool.FLIGHT)
+        blocks, file = tool.blocks(page_), name.partition("/")[2]
+        kind = {"index.html": tool.FRONT, HOW: tool.HOW}.get(file, tool.FLIGHT)
         assert sum((Counter(re.findall(r"[^\W\d_]+", b.text)) for b in blocks), Counter()) >= words_of(page_), name
         for b in blocks:
-            where = tool.place(kind, b)
-            forms.setdefault(where, set())
-            if "h2" not in b.within or kind == tool.FLIGHT:  # else it is the place's name
-                forms[where].add(tool.form(b.text))
-                texts.setdefault(where, set()).add(tool.clean(b.text))
+            if (b.hidden and "worked" in b.within) or ("h2" in b.within and kind != tool.FLIGHT):  # a place's own name
+                continue
+            forms.setdefault(tool.place(kind, b), set()).add(tool.form(b.text))
+            texts.setdefault(tool.place(kind, b), set()).update(map(tool.clean, b.pieces))
     given, black = {}, Counter()
-    for kind, *rest in read((made / "index.html").read_text(encoding="utf-8")):
+    for kind, first_, *rest in read((made / "index.html").read_text(encoding="utf-8")):
         if kind == "#":
-            [place] = rest
-            given[place] = []
-            continue
-        given[place].append(re.sub(r"[\[\]]", "", rest[0]))
-        if kind == "new":
-            black.update(tool.form(sentence) for piece in re.split(r"\[.*?\]", rest[0]) if piece.strip()
-                         for sentence in tool.sentences(piece.strip()))
-    assert {where: len(own) for where, own in given.items()} == {where: len(own) for where, own in forms.items()}
-    assert all(set(own) <= texts.get(where, set()) for where, own in given.items())
-    assert len(black) > 100 and [s for s, n in black.items() if n > 1] == []
+            place = first_
+            given[place] = 0
+        elif kind != "##" and not rest[0].startswith("A new heading"):
+            given[place] += 1
+            pieces = [first_] if first_ in texts[place] else [  # a table is one piece, and may hold a "…" of the site's
+                piece for run_ in first_.split("…") if run_.strip() for piece in tool.sentences(run_.strip())]
+            assert set(pieces) <= texts[place], first_
+            if kind == "new":
+                black.update(map(tool.key, pieces))
+    assert given == {place: len(own) for place, own in forms.items()}
+    assert len(black) > 100 and [sentence for sentence, n in black.items() if n > 1] == []
 
 
 def test_the_index_says_at_its_top_that_the_figures_are_invented(made):
@@ -424,7 +733,7 @@ def test_a_page_the_upload_check_refuses_fails_the_run(tool, tmp_path, monkeypat
     """Each fault named by its page, and the pages are left there to be looked at."""
     model = tool.Model(*a_model())
     how = model.how(tool.facts(model, ()))
-    pages = [tool.Page(tool.HOW, "S", "S", "01-s/how-it-works.html", how.replace("CC BY 4.0", "the odds")
+    pages = [tool.Page(tool.HOW, "both undecided", "S", "01-s/how-it-works.html", how.replace("CC BY 4.0", "the odds")
                        .replace("https://creativecommons.org/licenses/by/4.0/", "#"))]
     monkeypatch.setattr(tool, "every_page", lambda model: (pages, []))
     code, out = run(tool, tmp_path)

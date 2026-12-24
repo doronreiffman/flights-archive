@@ -5,7 +5,8 @@ changes by itself and nobody looks first. Run from the repository root, on a fol
     PYTHONPATH=src .venv/bin/python scripts/verdict_pages.py --model DIR --out data/forecast/pages
 
 and open index.html there. It gives every paragraph of all the pages once, by the part of a page it stands on, each with
-a link to a page that shows it. What it repeats of a paragraph above, or of today's site, is grey or folded away.
+when it stands and a link to a page that shows it. What it repeats of a paragraph above, or of today's site, is cut to
+"…", and a paragraph with nothing else in it is folded away.
 
 Beside it stands one folder for each state of the test, with the style sheet, the scripts and the fonts, so that it
 opens from the disk: "How this works", the front page and, in the first folder for each of the nine pairs of chances a
@@ -14,9 +15,10 @@ flights).
 
 The pages come from the site's own functions (timeline.views, by way of timeline.forecast), and no word of them is
 written here. Made up are the test's start, the verdicts, the tables, the weights, the level and the weather, and so the
-new version's chances; and that a flight ahead is late, where the model may have none. Nothing is learned or scored. The
-flights and the counts of past flights are the model's own: what is written stays on this machine, and only the owner
-runs this on a model later than the one of 15 November 2026. Three things of a page are changed: its title says
+new version's chances; that a flight ahead is late; and the counts in the "Worked out from" lines (LINES), so that every
+form of docs/forecast-model-words.md is there to be read whatever the model holds. Nothing is learned or scored. The
+flights and the other counts of past flights are the model's own: what is written stays on this machine, and only the
+owner runs this on a model later than the one of 15 November 2026. Three things of a page are changed: its title says
 "Made-up"; its clock stands half an hour after its last update, since by the visitor's own clock its script would soon
 find every flight gone; and its font preloads are left out, which fail from the disk.
 
@@ -34,8 +36,8 @@ import itertools
 import re
 import sys
 from collections import Counter
-from collections.abc import Iterable, Mapping, Sequence
-from datetime import datetime, timedelta, timezone
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from datetime import date, datetime, timedelta, timezone
 from fractions import Fraction
 from html.parser import HTMLParser
 from pathlib import Path
@@ -49,12 +51,13 @@ from timeline import (airports, build, chances, check, counting, display, flight
 from timeline.load import load
 from timeline.pooled import CANCELLATIONS, DELAYS, Figures
 from timeline.recipe import HALVES, LIMITS, TAG, Recipe, Weights
+from timeline.words import Basis, History
 
 HOUR = timedelta(hours=1)
 
 # --- what is made up ---------------------------------------------------------------------------------
 
-# Weights small enough that every history takes its turn to lead
+# Of the weights the learning tries, small ones: LINES' counts are chosen for them
 RECIPE = Recipe({DELAYS: Weights(airline=50, number=10), CANCELLATIONS: Weights(airline=100, number=5)}, LIMITS,
                 datetime(2027, 1, 31, 22))  # 1 February 2027, 00:00 in Israel
 NIGHT = datetime(2027, 4, 12, 1, 30)  # the last list of a night after both verdicts: when "How this works" was updated
@@ -144,6 +147,84 @@ STORMY = (float(LIMITS.gust_kmh), 24000.0, 0.0)
 AN_HOUR_LATE = timedelta(minutes=75)
 
 
+class Case(NamedTuple):
+    """The counts a "Worked out from" line is made of; whose history leads follows from them (`basis`). A cancellation
+    counts closed flights and the cancelled ones among them, a delay flights that flew and the late ones."""
+    own: tuple[int, int]
+    theirs: tuple[int, int]  # the airline's
+    way: str | None = None  # the direction of the page's flights, where the words tell the two apart
+    named: bool = True  # whether the airline has a spoken name
+    week: tuple[date, date] | None = None  # the bad week of the history that leads
+    upto: datetime = datetime(2026, 12, 20, 23, 30)  # early in the morning in Israel, as on every scheduled night
+    listed_since: bool = True
+
+
+WEEK = date(2026, 11, 6), date(2026, 11, 9)
+ONE_DAY = date(2026, 11, 6), date(2026, 11, 6)
+TWO_MONTHS = date(2026, 10, 30), date(2026, 11, 3)
+BY_DAY = datetime(2026, 12, 21, 7, 46)  # as after a build by hand
+SINCE = date(2026, 10, 27)
+UNNAMED = dict(named=False)
+# Every form of W-page-1 to W-page-16 in docs/forecast-model-words.md, by half, by whether the new version gives the
+# chance and by whether a flight is ahead, in the order they are read. tests/test_verdict_pages.py holds them to the
+# document. A delay's line is the same with a flight ahead or none. There is room for no more than the pages of a kind:
+# 30, 6, 10, 2, 30 and 10; the last page of all is a partner's number's, so the last case has a name.
+LINES: dict[tuple[str, bool, bool], list[Case]] = {
+    (CANCELLATIONS, True, True): [
+        Case((22, 0), (722, 9)), Case((22, 1), (60, 2)), Case((22, 3), (722, 9), **UNNAMED, upto=BY_DAY),
+        Case((22, 3), (722, 9), week=WEEK), Case((22, 3), (60, 2), week=ONE_DAY),
+        Case((22, 3), (722, 9), **UNNAMED, week=TWO_MONTHS),
+        Case((2, 0), (722, 3), week=WEEK), Case((2, 0), (722, 3), **UNNAMED, week=ONE_DAY), Case((1, 0), (722, 0)),
+        Case((0, 0), (722, 9), upto=BY_DAY),
+        Case((2, 0), (12, 1)), Case((1, 0), (1, 0), **UNNAMED), Case((0, 0), (12, 1)), Case((0, 0), (1, 0), **UNNAMED),
+        Case((2, 0), (0, 0)), Case((2, 0), (0, 0), **UNNAMED), Case((0, 0), (0, 0)), Case((0, 0), (0, 0), **UNNAMED),
+        Case((4, 0), (300, 2)), Case((4, 1), (300, 2), **UNNAMED), Case((4, 3), (300, 2), week=WEEK),
+        Case((1, 1), (120, 2)), Case((1, 0), (120, 2), **UNNAMED)],
+    (CANCELLATIONS, True, False): [
+        Case((22, 0), (722, 9)), Case((22, 1), (60, 2)), Case((22, 3), (722, 9), **UNNAMED),
+        Case((22, 3), (722, 9), week=WEEK, listed_since=False), Case((22, 3), (722, 9), week=WEEK),
+        Case((4, 0), (300, 2))],
+    (CANCELLATIONS, False, True): [
+        Case((22, 0), (722, 9)), Case((22, 1), (722, 9), **UNNAMED), Case((22, 3), (722, 9)),
+        Case((22, 3), (722, 9), week=WEEK), Case((2, 0), (722, 3), week=WEEK), Case((1, 0), (722, 0), **UNNAMED),
+        Case((0, 0), (722, 9)), Case((2, 0), (12, 1)), Case((0, 0), (12, 1)), Case((0, 0), (0, 0))],
+    (CANCELLATIONS, False, False): [
+        Case((22, 0), (722, 9)), Case((22, 3), (722, 9), week=WEEK, listed_since=False)],
+    (DELAYS, True, True): [
+        Case((22, 0), (722, 40)), Case((22, 3), (722, 40), **UNNAMED), Case((22, 1), (30, 2), "D"),
+        Case((22, 3), (30, 2), "A"),
+        Case((2, 0), (361, 37), "D"), Case((2, 0), (361, 37), "A", **UNNAMED), Case((1, 0), (361, 0), "A"),
+        Case((0, 0), (361, 0), "D"), Case((0, 0), (361, 1), "A", **UNNAMED),
+        Case((2, 0), (12, 1), "D"), Case((1, 0), (12, 1), "A", **UNNAMED), Case((2, 0), (1, 0), "D"),
+        Case((2, 0), (1, 0), "A", **UNNAMED), Case((0, 0), (12, 1), "D"), Case((0, 0), (12, 1), "A", **UNNAMED),
+        Case((2, 0), (0, 0), "D"), Case((2, 0), (0, 0), "A", **UNNAMED), Case((0, 0), (0, 0), "D"),
+        Case((0, 0), (0, 0), "A", **UNNAMED),
+        Case((8, 1), (300, 9), "D"), Case((1, 0), (50, 2), "A"), Case((1, 1), (50, 2), "D", **UNNAMED)],
+    (DELAYS, False, True): [
+        Case((2, 0), (361, 37)), Case((1, 0), (361, 37), **UNNAMED), Case((0, 0), (361, 0)),
+        Case((0, 0), (361, 1), **UNNAMED),
+        Case((2, 0), (12, 1), "D"), Case((1, 0), (12, 1), "A", **UNNAMED), Case((2, 0), (1, 0), "D"),
+        Case((0, 0), (12, 1), "A"), Case((2, 0), (0, 0), "A", **UNNAMED), Case((2, 0), (0, 0), "D")]}
+
+
+def basis(half: str, new: bool, ahead: bool, case: Case, number: str, airline: str, spoken: str | None,
+          direction: str) -> Basis:
+    """What the line of the case says on a page of the flight `number` and its `airline`, whose history leads and who
+    is named second chosen by the site's own rules, for the new version at RECIPE's weights."""
+    n, a = case.own[0], case.theirs[0]
+    w = RECIPE.weights[half]
+    leads = forecast.leads(n, a, w) if new else forecast._first_leads(n, a)
+
+    def history(name: str, counts: tuple[int, int], led: bool) -> History:
+        k = counts[1]
+        return History(name, counts[0], *((k, 0) if half == CANCELLATIONS else (0, k)), case.week if led else None)
+    return Basis(half=half, new=new, leads=leads, number=history(number, case.own, leads in ("number", "mix")),
+                 airline=history(airline, case.theirs, leads == "airline"), spoken=spoken if case.named else None,
+                 second="airline" if a >= (w.airline if new else words.MOSTLY_BELOW_AIRLINE) else "airport",
+                 direction=direction, since=SINCE, upto=case.upto if new and half == CANCELLATIONS else None,
+                 ahead=ahead, listed_since=case.listed_since)
+
+
 class NoPage(Exception):
     """The model has no flight page for one of the situations."""
 
@@ -205,10 +286,14 @@ class Model:
     def airline(self, page: str) -> str:
         return views.page_flight(self.by_page[page], self.last, self.flown[page]).airline
 
-    def given(self, page: str, situation: str, verdicts: Verdicts | None,
-              bad: Sequence[str] = ()) -> tuple[list[flights.Row], str | None, forecast.PageChances]:
-        """What the flight page is given in the situation, with a storm at the ends in `bad`: its rows, the name it says
-        for its airline, and its chances."""
+    def spoken(self, page: str) -> str | None:
+        """The name the page says for its airline."""
+        return views.said(self.by_page[page], self.airline(page), self.records.published)
+
+    def flight(self, page: str, situation: str, verdicts: Verdicts | None, bad: Sequence[str] = (),
+               lines: Sequence[Basis] = ()) -> str:
+        """The flight page in the situation, with a storm at the ends in `bad`; with `lines` in place of its own "Worked
+        out from" lines, when there are any."""
         rows, top = self.by_page[page], next(iter(self.ahead(page)), None)
         if situation == LATE:
             rows = [dataclasses.replace(r, delayed=True, est_final=r.sched_final + AN_HOUR_LATE) if r is top else r
@@ -216,10 +301,12 @@ class Model:
         known = None if situation == NOT_KNOWN or top is None else self.weather(top, bad)
         days = chances.work_out(build.days_ahead({page: rows}, self.flown, self.last), self.last, self.records,
                                 self.pooled_, TONIGHT, lambda run: known, RECIPE)
-        airline = self.airline(page)
-        spoken = views.said(rows, airline, self.records.published)
-        return rows, spoken, forecast.page(self.night(verdicts, days), build.key(rows[0]), airline, rows, spoken,
-                                           self.summary.first_record)
+        airline, spoken = self.airline(page), self.spoken(page)
+        shown = forecast.page(self.night(verdicts, days), build.key(rows[0]), airline, rows, spoken,
+                              self.summary.first_record)
+        return views.flight_page(rows, self.partners, self.others, self.last, self.records, self.flown[page],
+                                 self.by_id, spoken, shown._replace(lines=tuple(lines) or shown.lines),
+                                 started=verdicts is not None)
 
     def weather(self, top: flights.Row, bad: Sequence[str]) -> dict[str, weather.Hours]:
         """A week of calm at Ben Gurion and at the other airport of the day `top`, but for strong gusts at the ends in
@@ -231,26 +318,20 @@ class Model:
             found[code][due.replace(minute=0, second=0, microsecond=0)] = STORMY
         return found
 
-    def flight(self, page: str, situation: str, verdicts: Verdicts | None, bad: Sequence[str] = ()) -> str:
-        rows, spoken, shown = self.given(page, situation, verdicts, bad)
-        return views.flight_page(rows, self.partners, self.others, self.last, self.records, self.flown[page],
-                                 self.by_id, spoken, shown, started=verdicts is not None)
-
     def fits(self, page: str, situation: str, way: str | None) -> bool:
-        """Whether the page can show the situation; `way` is the direction its flight must have, None for either. The
-        late day is its page's only one ahead: then the page has no delay chance, and no line for one."""
-        ahead, partner = self.ahead(page), self.airline(page) != self.by_page[page][0].airline
+        """Whether the page can show the situation, and says a name for its airline; `way` is the direction its flight
+        must have, None for either. The late day is its page's only one ahead: then the page has no delay chance, and no
+        line for one."""
+        ahead, first = self.ahead(page), self.by_page[page][0]
+        partner = self.airline(page) != first.airline
+        if self.spoken(page) is None or way not in (None, first.direction):
+            return False
         if situation == NONE_AHEAD or not ahead:
             return situation == NONE_AHEAD and not ahead and not partner
         top = ahead[0]
-        return (top.label == words.UPCOMING and not top.delayed and way in (None, top.direction)
-                and top.airport in airports.POSITIONS and top.airport != weather.HOME
-                and partner == (situation == PARTNER) and (situation != LATE or len(ahead) == 1))
-
-    def forms(self, page: str, situation: str, verdicts: Verdicts) -> set[str]:
-        """The page's "Worked out from" lines, once a chance has one of its own, whatever their figures and names."""
-        lines = self.given(page, situation, verdicts)[2].lines
-        return {form(words.worked_line(line, str, marked).text) for line in lines}
+        return (top.label == words.UPCOMING and not top.delayed and top.airport in airports.POSITIONS
+                and top.airport != weather.HOME and partner == (situation == PARTNER)
+                and (situation != LATE or len(ahead) == 1))
 
 
 def facts(model: Model, verdicts: Verdicts) -> forecast.HowFacts:
@@ -260,10 +341,13 @@ def facts(model: Model, verdicts: Verdicts) -> forecast.HowFacts:
 
 class Page(NamedTuple):
     kind: str  # HOW, FLIGHT or FRONT
-    state: str
+    state: str  # its name in states() or BESIDE
     name: str  # what the index calls it: its state, or a flight page's number and situation
     path: str  # from the folder of the index
     html: str
+    when: str = ""  # when a flight page's bad weather is told
+    # of the made-up lines a flight page shows, by their form: where each is read and when it stands
+    lines: Mapping[str, tuple[tuple[int, ...], str, str]] = {}
 
 
 HOW, FLIGHT, FRONT = "How this works", "A flight page", "The front page"
@@ -282,39 +366,82 @@ class Chosen(NamedTuple):
     page: str
     situation: str
     bad: Sequence[str]  # the ends with a storm
+    cases: Mapping[tuple[str, bool, bool], Case]  # by LINES' key, the lines its chances have
 
 
 def choose(model: Model, showing: Mapping[str, Verdicts]) -> dict[str, list[Chosen]]:
-    """For each state in `showing` a flight page for each situation, no page twice in a state. It is the one with the
-    most "Worked out from" lines whose form no page before it has, and of two alike the one whose new forms fewer pages
-    have, so that few of the approved forms go unread. NoPage when no page fits."""
+    """For each state in `showing` a flight page for each situation, no page twice in a state, and its lines: LINES'
+    cases one after the other, each to the first page that can say it. NoPage when no page fits."""
     storms = itertools.cycle(STORMS)
-    options = []
+    left = {key: list(cases) for key, cases in LINES.items()}
+    used: Counter[str] = Counter()
+
+    def take(key: tuple[str, bool, bool], situation: str, way: str | None) -> Case:
+        """The first case not shown yet, or the first of all once each has been, that a page in the situation can say:
+        the page of a partner's number always has a name for its airline."""
+        case = next(case for case in (*left[key], *LINES[key])
+                    if (way is None or case.way in (None, way)) and (case.named or situation != PARTNER))
+        if case in left[key]:
+            left[key].remove(case)
+        return case
+
+    found: dict[str, list[Chosen]] = {}
     for name, verdicts in showing.items():
+        new = {half: forecast.slot(model.night(verdicts), half) != "blend" for half in HALVES}
+        found[name] = []
         for situation in SITUATIONS:
             bad, way = (), None
             if situation == STORM:  # a page none of whose chances uses the weather says nothing of any storm
                 bad, way = next(storms) if facts(model, verdicts).weathered else STORMS[0]
-            options.append((name, situation, bad, {
-                page: model.forms(page, situation, verdicts) for page in model.by_page
-                if model.fits(page, situation, way)}))
-    pages_with = Counter(told for *_, fitting in options for forms in fitting.values() for told in forms)
-    found: dict[str, list[Chosen]] = {name: [] for name in showing}
-    seen: set[str] = set()
-    for name, situation, bad, fitting in options:
-        left = [page for page in fitting if page not in {chosen.page for chosen in found[name]}]
-        if not left:
-            raise NoPage(f"no page left in this model for {situation}")
-        page = max(left, key=lambda page: (len(fitting[page] - seen),
-                                           sum(Fraction(1, pages_with[told]) for told in fitting[page] - seen)))
-        seen |= fitting[page]
-        found[name].append(Chosen(page, situation, bad))
+            cases = {}
+            if any(new.values()):
+                key = CANCELLATIONS, new[CANCELLATIONS], situation != NONE_AHEAD
+                cases[key] = take(key, situation, None)
+                key = DELAYS, new[DELAYS], True
+                cases[key] = LINES[key][0] if situation == LATE else take(key, situation, way)  # hidden on a late day
+                way = way or cases[key].way
+            fitting = [page for page in model.by_page if model.fits(page, situation, way)
+                       and page not in {chosen.page for chosen in found[name]}]
+            if not fitting:
+                raise NoPage(f"no page left in this model for {situation}")
+            page = min(fitting, key=lambda page: used[page])
+            used[page] += 1
+            found[name].append(Chosen(page, situation, bad, cases))
     return found
+
+
+LEADS = {"number": "its own history leads", "airline": "its airline's history leads", "airport": "all flights lead",
+         "mix": "no history leads"}
+
+
+def said(model: Model, chosen: Chosen) -> tuple[list[Basis], dict[str, tuple[tuple[int, ...], str, str]]]:
+    """The lines of a chosen page as the site would give them (forecast.page): with a flight ahead, but no delay's on a
+    late day, and then with none; and of the ones the page shows, Page.lines."""
+    row, spoken = model.by_page[chosen.page][0], model.spoken(chosen.page)
+    published = model.records.published[model.airline(chosen.page)]
+    shown, later, where = [], [], {}
+    for (half, new, ahead), case in chosen.cases.items():
+        line = basis(half, new, True, case, f"{row.airline} {row.flight_no}", published, spoken, row.direction)
+        later.append(dataclasses.replace(line, ahead=False))
+        if chosen.situation == NONE_AHEAD:
+            line = later[-1]
+        elif chosen.situation == LATE and half == DELAYS:
+            continue
+        else:
+            shown.append(line)
+        lead = words.LEAD_WORDS[half]
+        where[form(f"{lead} {words.worked_line(line, str, marked).text}")] = (
+            (HALVES[::-1].index(half), not new, not ahead, LINES[half, new, ahead].index(case)),
+            f"{lead[:-1]}, {'from the new version' if new else 'still from the first version'}",
+            f"{'When' if ahead else 'With no flight ahead, when'} {LEADS[line.leads]}"
+            f"{'' if case.named else ', and no spoken name is kept'}")
+    return [*shown, *later], where
 
 
 def every_page(model: Model) -> tuple[list[Page], list[str]]:
     """The pages of every state, the flight pages in the first folder of their pair of chances; and today's site's own
-    for each of them: "How this works", the front page and the same flight pages before the test has a start."""
+    for each of them: "How this works", the front page and the same flight pages before the test has a start, with every
+    form of the line the site has today."""
     every = states() | BESIDE
     first: dict[tuple[str, ...], str] = {}  # the first state that shows each pair of chances
     for name, verdicts in every.items():
@@ -323,18 +450,22 @@ def every_page(model: Model) -> tuple[list[Page], list[str]]:
     pages, today = [], [model.how(None), model.front(None)]
     fronts: dict[bool, str] = {}  # there are two, by whether a chance uses the weather
     for n, (name, verdicts) in enumerate(every.items(), 1):
-        folder, state = f"{n:02}-{re.sub('[^a-z]+', '-', name).strip('-')}", name[0].upper() + name[1:]
+        folder = f"{n:02}-{re.sub('[^a-z]+', '-', name).strip('-')}"
         told = facts(model, verdicts)
         uses = bool(told.weathered)
         if uses not in fronts:
             fronts[uses] = made_up(model.front(told))
-        pages += [Page(HOW, state, state, f"{folder}/how-it-works.html", made_up(model.how(told))),
-                  Page(FRONT, state, state, f"{folder}/index.html", fronts[uses])]
-        for page, situation, bad in chosen.get(name, ()):
-            row = model.by_page[page][0]
-            pages.append(Page(FLIGHT, state, f"{row.airline} {row.flight_no}: {situation}", f"{folder}/{page}",
-                              made_up(model.flight(page, situation, verdicts, bad))))
-            today.append(model.flight(page, situation, None))
+        pages += [Page(HOW, name, name, f"{folder}/how-it-works.html", made_up(model.how(told))),
+                  Page(FRONT, name, name, f"{folder}/index.html", fronts[uses])]
+        for one in chosen.get(name, ()):
+            row = model.by_page[one.page][0]
+            lines, where = said(model, one)
+            storm = f"On a day with a storm, {when({name}, {name: verdicts}, USES).lower()}" if uses else ""
+            pages.append(Page(FLIGHT, name, f"{row.airline} {row.flight_no}: {one.situation}", f"{folder}/{one.page}",
+                              made_up(model.flight(one.page, one.situation, verdicts, one.bad, lines)), storm, where))
+            today.append(model.flight(one.page, one.situation, None))
+            today += [f"<p>{words.worked_line(line, views.e, views.d).text}</p>" for line in lines
+                      if line.half == CANCELLATIONS and not line.new]
     return pages, today
 
 
@@ -361,13 +492,22 @@ def clean(text: str) -> str:
 
 
 def form(text: str) -> str:
-    """The text whatever its figures, its dates and the airport's names in it: two texts of one form read alike."""
-    return FIGURE.sub("#", CALENDAR.sub("#", re.sub("…(?:'s|')(?= )", "…'s", DATA.sub("…", text))))
+    """The text whatever its figures ("about 8%", "under 1%"), its dates and the airport's names in it, with the ending
+    a name takes: two texts of one form read alike."""
+    named = re.sub(r"…(?:'s\b|'(?!\w))", "…'s", DATA.sub("…", text))
+    return re.sub("(?:about|under) #%", "#%", FIGURE.sub("#", CALENDAR.sub("#", named)))
 
 
 def sentences(text: str) -> list[str]:
     """The text's sentences, in order; joined by a space they are the text."""
     return re.split(rf"(?<=[.?!]) (?=[A-Z“{OPEN}\d])", text)
+
+
+def key(sentence: str) -> str:
+    """What tells a sentence from the ones already read: its form, without the lead word of a chance's line."""
+    for lead in words.LEAD_WORDS.values():
+        sentence = sentence.removeprefix(f"{lead} ")
+    return form(sentence)
 
 
 class Block(NamedTuple):
@@ -380,6 +520,11 @@ class Block(NamedTuple):
     @property
     def text(self) -> str:
         return " ".join(cell for row in self.rows for cell in row)
+
+    @property
+    def pieces(self) -> list[str]:
+        """What is read of it or left out: a sentence at a time, a table whole."""
+        return [self.text] if "table" in self.within else sentences(self.text)
 
 
 class _Reader(HTMLParser):
@@ -444,80 +589,237 @@ def place(kind: str, block: Block) -> str:
     return f"{kind}: {'at the top' if block.heading is None or 'h1' in block.within else block.heading}"
 
 
+def _result(verdicts: Verdicts, half: str) -> str:
+    v = next((v for v in verdicts if v.half == half), None)
+    if v is None:
+        return "undecided"
+    return (NEAR if v.total == "nearer" else PASS) if v.passed else "not passed"
+
+
+RESULTS = "undecided", PASS, NEAR, "not passed"
+
+
+def ranked(page: Page, verdicts: Verdicts) -> Iterator[tuple[Block, tuple[int, ...], str]]:
+    """The page's blocks, each with its rank in its place and the group it is read in: the test by half and then by
+    result, and a flight page's lines by chance and then by version. Anywhere else the pages' own order stands."""
+    half, under = None, False
+    for block in blocks(page.html):
+        if page.kind == FLIGHT and "worked" in block.within:
+            yield block, *page.lines.get(form(block.text), ((), "", ""))[:2]
+        elif page.kind == HOW and block.heading == words.THE_TEST and "h2" not in block.within:
+            for each in HALVES:
+                if block.text.startswith(f"{each.capitalize()}: "):
+                    half, under = each, False
+            if half is None:
+                yield block, (0,), "What is tested"
+            elif under:
+                yield block, (9,), "Under the last table"
+            else:
+                result = _result(verdicts, half)
+                yield block, (1 + HALVES.index(half), RESULTS.index(result)), f"{half.capitalize()}, {result}"
+            under = under or "table" in block.within
+        else:
+            yield block, (), ""
+
+
+# --- when a paragraph stands
+
+Rule = Callable[[trial.Verdict | None, trial.Verdict | None], bool]  # of the delays' verdict and the cancellations'
+
+
+def _passed(v: trial.Verdict | None) -> bool:
+    return v is not None and v.passed
+
+
+def _failed(v: trial.Verdict | None) -> bool:
+    return v is not None and not v.passed
+
+
+def _uses(v: trial.Verdict | None) -> bool:
+    return _passed(v) and v.weather_kept
+
+
+def _either(rule: Callable[[trial.Verdict], bool]) -> Rule:
+    """Whether the rule holds for a verdict that was taken."""
+    return lambda d, c: any(v is not None and rule(v) for v in (d, c))
+
+
+def _of_one(half: str, other: str) -> list[tuple[str, Rule]]:
+    """What can be said of one half's verdict, beside the other's."""
+    def rule(told: Rule) -> Rule:
+        return told if half == DELAYS else lambda d, c: told(c, d)
+    said_of_other = (("are undecided", lambda o: o is None), ("did not", _failed))
+    return [(text, rule(told)) for text, told in (
+        (f"While the {half} are undecided", lambda v, o: v is None),
+        (f"Once the {half} are decided", lambda v, o: v is not None),
+        (f"When only the {half} are decided", lambda v, o: v is not None and o is None),
+        (f"When the {half} passed", lambda v, o: _passed(v)),
+        (f"When the {half} passed and their total fits", lambda v, o: _passed(v) and v.total == "fits"),
+        (f"When the {half} passed by the nearer total", lambda v, o: _passed(v) and v.total == "nearer"),
+        (f"When the {half} did not pass", lambda v, o: _failed(v)),
+        (f"Unless the {half} passed", lambda v, o: not _passed(v)),
+        (f"When only the {half} passed", lambda v, o: _passed(v) and not _passed(o)),
+        (f"When both passed and only the {half} kept the weather",
+         lambda v, o: _uses(v) and _passed(o) and not _uses(o)),
+        *((f"When the {half} passed{more} and the {other} {ending}",
+           lambda v, o, holds=holds, more=more: _passed(v) and holds(o) and (not more or _uses(v) == (more == KEPT)))
+          for ending, holds in said_of_other for more in ("", KEPT, LEFT_OUT)),
+        (f"When the {half} did not pass and the {other} are undecided", lambda v, o: _failed(v) and o is None))]
+
+
+KEPT, LEFT_OUT = " with the weather", " without the weather"
+USES: list[tuple[str, Rule]] = [
+    ("When both chances use the weather", lambda d, c: _uses(d) and _uses(c)),
+    ("When only the chance of a delay uses the weather", lambda d, c: _uses(d) and not _uses(c)),
+    ("When only the chance of being cancelled uses the weather", lambda d, c: _uses(c) and not _uses(d))]
+RULES: list[tuple[str, Rule]] = [
+    ("In every state", lambda d, c: True),
+    ("While both are undecided", lambda d, c: d is None and c is None),
+    ("Once either is decided", _either(lambda v: True)),
+    ("Once both are decided", lambda d, c: None not in (d, c)),
+    ("When either passed", _either(_passed)),
+    ("When both passed", lambda d, c: _passed(d) and _passed(c)),
+    ("When either did not pass", _either(_failed)),
+    ("When both did not pass", lambda d, c: _failed(d) and _failed(c)),
+    ("While neither has passed", lambda d, c: not _passed(d) and not _passed(c)),
+    *USES,
+    ("When a chance uses the weather", lambda d, c: _uses(d) or _uses(c)),
+    ("While no chance uses the weather", lambda d, c: not _uses(d) and not _uses(c)),
+    ("When either passed, and no chance uses the weather",
+     lambda d, c: (_passed(d) or _passed(c)) and not _uses(d) and not _uses(c)),
+    ("When both passed without the weather", lambda d, c: _passed(d) and _passed(c) and not _uses(d) and not _uses(c)),
+    ("When a verdict kept the weather", _either(lambda v: v.weather_kept)),
+    ("When a verdict left the weather out", _either(lambda v: not v.weather_kept and v.ahead != "level")),
+    ("When both left the weather out", lambda d, c: None not in (d, c) and not d.weather_kept and not c.weather_kept),
+    ("Unless both left the weather out", lambda d, c: None in (d, c) or d.weather_kept or c.weather_kept),
+    ("When one passed and its lead could be luck", _either(lambda v: v.passed and v.luck)),
+    ("When one did not pass and that could be luck", _either(lambda v: v.luck and v.ahead == "blend")),
+    ("When the two versions are level", _either(lambda v: v.ahead == "level")),
+    ("When a count of the highest chances is not whole", _either(lambda v: any(x.denominator > 1 for x in v.tenth))),
+    *_of_one(DELAYS, CANCELLATIONS), *_of_one(CANCELLATIONS, DELAYS)]
+
+
+def when(on: set[str], every: Mapping[str, Verdicts], rules: Sequence[tuple[str, Rule]] = RULES) -> str:
+    """In words, when a paragraph stands that stands in the states `on` of `every`, and in no other: the first rule that
+    holds in just those; "" when none does."""
+    halves = {name: [next((v for v in verdicts if v.half == half), None) for half in HALVES]
+              for name, verdicts in every.items()}
+    return next((text for text, rule in rules if {name for name, pair in halves.items() if rule(*pair)} == on), "")
+
+
+# --- the page to read
+
 class Entry(NamedTuple):
+    rank: tuple[int, ...]
+    at: tuple[int, int]  # its page's number and its own in the page: the order within a rank
+    group: str
     block: Block
-    page: Page  # one that has the block, and shows it when any does
-    on: set[str]  # the paths of all that have it
+    page: Page  # one that has the block where it is read, and shows it when any does
+    on: dict[str, str]  # all that have it: the state of each, by its path
 
 
-def _told(block: Block, read: set[str]) -> str:
-    """The block for the index; a paragraph's sentences that are in `read` already in grey, the others then added."""
+def _told(block: Block, read: set[str]) -> tuple[str, bool]:
+    """The block for the index, and whether there is anything in it to read: what is not in `read` yet, which gains it.
+    A run of the rest is cut to "…", unless there is nothing else."""
+    fresh = [key(piece) not in read for piece in block.pieces]
+    read |= {key(piece) for piece in block.pieces}
     if "table" in block.within:
         head, *body = [[html.escape(clean(cell)) for cell in row] for row in block.rows]
         return "\n".join(['<div class="table-card">', "<table>",
                           f"<tr>{''.join(f'<th>{cell}</th>' for cell in head)}</tr>",
                           *(f"<tr>{''.join(f'<td>{cell}</td>' for cell in row)}</tr>" for row in body), "</table>",
-                          "</div>"])
-    out = []
-    for sentence in sentences(block.text):
-        said, known = html.escape(clean(sentence)), form(sentence) in read
-        read.add(form(sentence))
-        out.append(f'<span class="seen">{said}</span>' if known else said)
-    return f"<p>{' '.join(out)}</p>"
+                          "</div>"]), any(fresh)
+    out: list[str] = []
+    for piece, new in zip(block.pieces, fresh):
+        if new or not any(fresh):
+            out.append(html.escape(clean(piece)))
+        elif out[-1:] != ["…"]:
+            out.append("…")
+    return f"<p>{' '.join(out)}</p>", any(fresh)
 
 
-def _entry(entry: Entry, told: str, of: int) -> str:
-    """The paragraph, and under it how many pages have it, with a link that opens one of them at the place."""
+def _entry(entry: Entry, told: str, stands: str) -> str:
+    """The paragraph, and under it when it stands, with a link that opens a page at the place."""
     page, link = entry.page, quote(entry.page.path)
-    if entry.block.hidden:
-        where = " Hidden there until the page's own script shows it."
-    else:
+    if not entry.block.hidden:
         starts = re.match(r".{1,80}(?= |$)|\S+", clean(entry.block.rows[0][0]))[0]
-        where, link = "", f"{link}#:~:text={quote(starts, safe='').replace('-', '%2D')}"
-    state = "" if page.name == page.state else f" ({html.escape(page.state)})"
+        link += f"#:~:text={quote(starts, safe='').replace('-', '%2D')}"
+    name = page.name.partition(":")[0] if page.kind == FLIGHT else "it on a page"
     return "\n".join(['<div class="read">', told,
-                      f'<p class="note">On {len(entry.on)} of {of} pages.{where} Open '
-                      f'<a href="{html.escape(link)}">{html.escape(page.name)}</a>{state}</p>', "</div>"])
+                      f'<p class="note">{f"{html.escape(stands)}. " if stands else ""}'
+                      f'<a href="{html.escape(link)}">See {html.escape(name)}</a></p>', "</div>"])
+
+
+def _stands(entry: Entry, every: Mapping[str, Verdicts], pages: Sequence[Page]) -> str:
+    if "footer" in entry.block.within or "header" in entry.block.within:
+        return ("On every page" if len(entry.on) == len(pages) else
+                "On a flight page with a chance that used the weather")
+    if entry.page.kind == FLIGHT:
+        line = entry.page.lines.get(form(entry.block.text))
+        return line[2] if line else entry.page.when if "weather" in entry.block.within else ""
+    heading = "A new heading. " if "h2" in entry.block.within else ""
+    return heading + when(set(entry.on.values()), every)
 
 
 STYLE = """.read { margin-top: 22px; max-width: 44em; } .read > p { margin: 0; } .read .note { margin-top: 2px; }
-.seen { color: var(--soft); } details { margin-top: 28px; } main ul ul { padding-left: 1.25em; }"""
+main h3 { margin-top: 36px; } details { margin-top: 28px; } main ul ul { padding-left: 1.25em; }"""
 
 
 def _list(items: Iterable[str]) -> str:
     return "\n".join(["<ul>", *(f"<li>{item}</li>" for item in items), "</ul>"])
 
 
-def index(pages: Sequence[Page], today: Sequence[str], updated: str) -> str:
-    """The page to read: every paragraph of `pages` once, whatever its figures, dates and names, under its place, the
-    ones that `today`'s pages have too folded away at the end of it; then every page by its state. `updated` is the
-    time of the list the flights are from."""
-    before = [block for page in today for block in blocks(page)]
-    known = {form(block.text) for block in before}
-    read = {form(sentence) for block in before for sentence in sentences(block.text)}
+def _not_shown() -> list[str]:
+    """The approved lines that stand on no page, and why."""
+    one = [words.worked_line(dataclasses.replace(
+        basis(DELAYS, True, True, Case((2, 0), (1, late)), "LH 697", "", "Lufthansa", "D"), leads="airline")).text
+        for late in (1, 0)]
+    return [f"“{html.escape(line)}” (W-page-10). An airline with one flight never leads: even at the smallest weight "
+            "that is tried, 5 flights, one flight is a sixth of its airline's figure." for line in one] + [
+        "The line for a version withdrawn before its night (W-how-26). It is not built."]
+
+
+def index(pages: Sequence[Page], today: Sequence[str], updated: str, every: Mapping[str, Verdicts]) -> str:
+    """The page to read: every paragraph of `pages` once, whatever its figures, dates and names, under its place, in the
+    order of `ranked`; one that says nothing beyond `today`'s pages and the ones above it is folded away at the end of
+    its place. Then what is approved and on no page, and every page by its state, whose verdicts `every` gives.
+    `updated` is the time of the list the flights are from. A line kept hidden for when its flight has left is passed
+    over: the pages with no flight ahead show its form."""
+    read = {key(piece) for page in today for block in blocks(page) for piece in block.pieces}
     places: dict[str, dict[str, Entry]] = {}
-    for page in pages:
-        for block in blocks(page.html):
-            where, told = places.setdefault(place(page.kind, block), {}), form(block.text)
-            if block.within[-1] == "h2" and page.kind != FLIGHT:  # the place's own name
+    for number, page in enumerate(pages):
+        for n, (block, rank, group) in enumerate(ranked(page, every[page.state])):
+            if block.hidden and "worked" in block.within:
                 continue
-            entry = where.setdefault(told, Entry(block, page, set()))
-            entry.on.add(page.path)
-            if entry.block.hidden and not block.hidden:
-                where[told] = Entry(block, page, entry.on)
+            where, told = places.setdefault(place(page.kind, block), {}), form(block.text)
+            if "h2" in block.within and page.kind != FLIGHT and key(block.text) in read:  # the place's own name
+                continue
+            had = where.get(told)
+            if had is None or (had.block.hidden, had.rank) > (block.hidden, rank):
+                where[told] = Entry(rank, (number, n), group, block, page, {} if had is None else had.on)
+            where[told].on[page.path] = page.state
     places |= {where: places.pop(where) for where in (TOP, FOOT) if where in places}  # the two shared by all, last
-    kinds = Counter(page.kind for page in pages)
 
     sections, contents = [], []
     for n, (where, entries) in enumerate(places.items(), 1):
-        of = kinds.get(where.partition(":")[0], len(pages))
-        new = [_entry(entry, _told(entry.block, read), of) for told, entry in entries.items() if told not in known]
-        old = [_entry(entry, _told(entry.block, set()), of) for told, entry in entries.items() if told in known]
+        new, old, group, count = [], [], "", 0
+        for entry in sorted(entries.values(), key=lambda entry: entry[:2]):
+            told, fresh = _told(entry.block, read)
+            item = _entry(entry, told, _stands(entry, every, pages))
+            if not fresh:
+                old.append(item)
+                continue
+            if entry.group != group:
+                group = entry.group
+                new.append(f"<h3>{html.escape(group)}</h3>")
+            new.append(item)
+            count += 1
         contents.append(f'<a href="#part-{n}">{html.escape(where)}</a>: '
-                        f"{f'{len(new)} to read' if new else 'as on the site today'}")
+                        f"{f'{count} to read' if new else 'nothing new'}")
         sections += [f'<section id="part-{n}">', f"<h2>{html.escape(where)}</h2>", *new]
         if old:
-            sections += ["<details>", f"<summary>As on the site today: {len(old)}</summary>", *old, "</details>"]
+            sections += ["<details>", f"<summary>Already read, or on the site today: {len(old)}</summary>", *old,
+                         "</details>"]
         sections.append("</section>")
 
     listed = []
@@ -532,15 +834,18 @@ def index(pages: Sequence[Page], today: Sequence[str], updated: str) -> str:
         f'<link rel="stylesheet" href="style.css">\n<style>\n{STYLE}\n</style>\n</head>\n<body>\n<main>',
         "<h1>Made-up pages</h1>",
         "<p>Take every figure here as invented. The start of the test, its verdicts and tables, the weights, the "
-        "level, the weather and the delay of a flight ahead are made up, and the new version's chances are worked out "
-        "from them. Only the flights, and the counts of past flights, are the airport list's own. "
-        f"{html.escape(updated)}.</p>",
-        "<p>Each paragraph stands here once, under the part of the page it is on. Two that differ only in a number, a "
-        "date or a name count as one. What is grey was already said further up, or is on the site today; the rest is "
-        "to be read. The line under each opens a whole page that has it.</p>",
+        "level, the weather, the delay of a flight ahead and the counts in the “Worked out from” lines are made up. "
+        "Only the flights, and the other counts of past flights, are the airport list's own, so on a flight's page the "
+        f"lines don't agree with each other. {html.escape(updated)}.</p>",
+        "<p>Each paragraph stands here once, under the part of a page it is on, with when it stands and a link to a "
+        "page that shows it. Two that differ only in a number, a date or a name count as one. “…” is what was "
+        "already said further up, or is on the site today. A paragraph with nothing else in it is folded away at the "
+        "end of its part.</p>",
         "<p>On those pages the clock stands half an hour after their last update, so a flight ahead stays ahead. Links "
         "to other days and other flights lead to pages that were not made.</p>",
-        _list([*contents, '<a href="#every-page">Every page, by its state</a>']), *sections,
+        _list([*contents, '<a href="#not-shown">Approved, and on no page here</a>',
+               '<a href="#every-page">Every page, by its state</a>']), *sections,
+        '<section id="not-shown">', "<h2>Approved, and on no page here</h2>", _list(_not_shown()), "</section>",
         '<section id="every-page">', "<h2>Every page, by its state</h2>", _list(listed), "</section>",
         "</main>\n</body>\n</html>\n"])
 
@@ -581,7 +886,7 @@ def main(argv: list[str] | None = None) -> int:
     static = {name: (build.STATIC / name).read_bytes() for name in ("style.css", "search.js", "fromhere.js")}
     static |= {f"fonts/{name}": (build.STATIC / "fonts" / name).read_bytes() for name in build.FONT_FILES}
     folders = list(dict.fromkeys(page.path.partition("/")[0] for page in pages))
-    write(args.out, {"index.html": index(pages, today, words.updated_at(model.last)), **static,
+    write(args.out, {"index.html": index(pages, today, words.updated_at(model.last), states() | BESIDE), **static,
                      **{f"{folder}/{name}": content for folder in folders for name, content in static.items()},
                      **{page.path: page.html for page in pages}})
     refused = [fault for folder in folders for fault in faults(args.out / folder)]
