@@ -12,6 +12,12 @@
 # the address the publish's emails go to, read with echo on; once the stack has them, Enter keeps either. sam deploy
 # then asks for confirmation before it applies the change set. Nothing is deployed unless every check passes.
 #
+# Once the forecast model's recipe has a start (the START line of src/timeline/recipe.py), it also deploys only when the
+# recipe's nine files are as tag forecast-v1 holds them (docs/forecast-model.md, "The freeze"): they may not change for
+# as long as that version is scored or shown. A tag that cannot be read here, as in a clone without tags, stops it too,
+# and no option skips the check. It covers only these nine files: the rest stays free to change, the pages' words and
+# the weather fetch among them.
+#
 # The other stacks are each a bare command away: the root samconfig.toml names the collector's stack, the root
 # .aws-sam/build is the collector's build folder, and model-stack/ has the model's. So this script works in
 # publish-stack/ only, names the template and the build folder on its sam build and the stack on its sam deploy, and
@@ -22,6 +28,7 @@ PROFILE=flights-sam
 REGION=il-central-1
 EXPECTED=arn:aws:iam::137953273942:user/doron-admin
 STACK=flights-archive-publish
+TAG=forecast-v1
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 FOLDER=$ROOT/publish-stack
@@ -49,7 +56,26 @@ clean_tree() {
     exit 1
   fi
 }
+# The forecast model's recipe as the tag holds it, once it has a start. Until then recipe.py holds the line below, whole
+# and in this exact form, and nothing is compared; any other form of it, or no such line, is read as a start. refs/tags/
+# so that a branch of the same name is never read as the tag. git diff exits 1 on a difference and 128 when the tag
+# cannot be read: any exit but 0 stops the deploy. Checked after the clean-tree check, so the files read are the
+# commit's, before any AWS call, and again, the START line too, just before the commit is read: a commit made while the
+# prompts wait leaves the tree clean. The list is HELD in tests/test_forecast_recipe.py; a test compares the two.
+recipe_as_tagged() {
+  if grep -qxF 'START: datetime | None = None' "$ROOT/src/timeline/recipe.py"; then return 0; fi
+  if ! git -C "$ROOT" diff --quiet "refs/tags/$TAG" -- \
+    src/timeline/recipe.py src/timeline/airports.py src/timeline/weather.py src/timeline/pooled.py \
+    src/timeline/chances.py src/timeline/trial.py src/timeline/learn.py src/timeline/blend.py \
+    tests/test_forecast_free_rules.py; then
+    echo "src/timeline/recipe.py has a start (no line START: datetime | None = None), and one of the recipe's nine" \
+      "files differs from tag $TAG, or the tag cannot be read here; the recipe may not change for as long as its" \
+      "version is scored or shown (docs/forecast-model.md, \"The freeze\"); nothing deployed" >&2
+    exit 1
+  fi
+}
 clean_tree
+recipe_as_tagged
 who=$(aws sts get-caller-identity --profile "$PROFILE" --query Arn --output text)
 if [ "$who" != "$EXPECTED" ]; then
   echo "profile $PROFILE is $who, not $EXPECTED (account 137953273942); nothing deployed" >&2
@@ -132,6 +158,7 @@ else
 fi
 
 clean_tree  # again: the tree may have changed while the prompts waited
+recipe_as_tagged  # again: a commit made meanwhile leaves the tree clean, so only this sees a change to the recipe
 commit=$(git -C "$ROOT" rev-parse HEAD)
 cd "$FOLDER"
 sam build --template-file template.yaml --build-dir .aws-sam/build
