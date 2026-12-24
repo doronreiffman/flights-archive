@@ -368,7 +368,7 @@ def test_an_empty_work_folder_is_used(check, state, models, tmp_path, capsys):
     assert out.splitlines()[-1] == check.IDENTICAL
 
 
-# --- the stored weather and chance files ---------------------------------------------------------------------------
+# --- the stored weather, chance and verdict files ------------------------------------------------------------------
 
 def test_the_proof_builds_from_the_listed_inputs(check, forecast_state, forecast_models, tmp_path, capsys):
     """Exactly the files the dry run lists, at the paths their keys give, whatever the bucket holds by now."""
@@ -381,7 +381,7 @@ def test_the_proof_builds_from_the_listed_inputs(check, forecast_state, forecast
     assert build.calls == [(work / "model", work / "mac", work / "inputs")]
     assert files_in(work / "inputs") == stored
     assert out.splitlines()[0] == f"dry run {NEXT}, read from {STATE_BUCKET}"
-    assert "stored weather and chance files read by both: 2" in out.splitlines()
+    assert "stored weather, chance and verdict files read by both: 2" in out.splitlines()
     assert out.splitlines()[-1] == check.IDENTICAL and err == ""
     assert forecast_state.ops == [("list", "dry-run/"), ("read", NEXT), ("read", WEATHER), ("read", CHANCES)]
 
@@ -441,7 +441,7 @@ def test_a_dry_run_with_no_stored_file_builds_from_an_empty_folder(check, foreca
     code, out, err = run_main(check, capsys, forecast_state, forecast_models, work, build)
     assert build.calls == [(work / "model", work / "mac", work / "inputs")]
     assert (work / "inputs").is_dir() and files_in(work / "inputs") == {}
-    assert "stored weather and chance files read by both: 0" in out.splitlines() and err == ""
+    assert "stored weather, chance and verdict files read by both: 0" in out.splitlines() and err == ""
     assert forecast_state.ops == [("list", "dry-run/"), ("read", NEXT)]
 
 

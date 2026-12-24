@@ -231,7 +231,8 @@ def verdict(half: str, **changes) -> Verdict:
         "board_time": datetime(2027, 3, 27, 1, 30), "flights": 21700, "happened": 1217, "weather": (0.0517, 0.0561),
         "weather_kept": True, "total": "fits", "gaps": (61.5, 217.25), "se": 70.75, "errors": (0.0517, 0.0617),
         "error_lower": True, "tenth": (Fraction(615, 2), Fraction(217)), "tenth_holds": True, "passed": True,
-        "tenth_size": 2170, "lead": (0.01, 0.0025, 0.0175), "ahead": "model", "luck": False} | changes)
+        "tenth_size": 2170, "lead": (0.01, 0.0025, 0.0175), "ahead": "model", "luck": False,
+        "model_build": "20270327T014015Z-1a2b3c4d", "commit": "c" * 40} | changes)
 
 
 def test_the_chance_a_page_shows_after_a_verdict():

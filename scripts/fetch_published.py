@@ -1,6 +1,6 @@
 """What the last site the nightly job published was built from, fetched into one folder: its data model and the stored
-weather and chance files (docs/forecast-model.md, "Where it runs", "The same input still gives the same pages"). A
-site can then be built here, by hand, from what the job had. Run from the repository root:
+weather, chance and verdict files (docs/forecast-model.md, "Where it runs", "The same input still gives the same
+pages"). A site can then be built here, by hand, from what the job had. Run from the repository root:
 
     PYTHONPATH=src .venv/bin/python scripts/fetch_published.py --state-bucket <StateBucketName> \
         --model-bucket <ModelBucketName> --out DIR
@@ -68,7 +68,7 @@ def fetch(states: Bucket, models: Bucket, out: Path, recipe: Recipe) -> None:
     print(f"The last site the nightly job published: model build {build_id}, the airport's list up to "
           f"{published['board_time']}.\n"
           f"Its model is in {model}\n"
-          f"The stored weather and chance files are in {inputs} ({len(items):,})\n"
+          f"The stored weather, chance and verdict files are in {inputs} ({len(items):,})\n"
           "To build a site from them:\n"
           f"    PYTHONPATH=src .venv/bin/python -m timeline.build --model {shlex.quote(str(model))} "
           f"--inputs {shlex.quote(str(inputs))} --out <a new folder>")

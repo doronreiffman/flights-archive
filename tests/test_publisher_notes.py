@@ -303,12 +303,13 @@ def test_the_drill_email_asks_nothing():
 # --- the email on a verdict ----------------------------------------------------------------------------------------
 
 KEYS = {half: f"chances/verdicts/forecast-v1-{half}.json" for half in ("delays", "cancellations")}
+TAKEN_ON = {"model_build": BUILD, "commit": COMMIT}
 
 
 def on(half: str, other=None, **changes) -> tuple[str, list[str]]:
     """The email on a made-up verdict, all of it passed and with the weather unless `changes` say otherwise: the subject
     and the body's five paragraphs."""
-    subject, text = notes.verdict_email(verdict(half, **changes), other, KEYS[half], BUILD, COMMIT)
+    subject, text = notes.verdict_email(verdict(half, **TAKEN_ON | changes), other, KEYS[half])
     parts = text.split("\n\n")
     assert len(parts) == 5 and "\n" not in "".join(parts)
     # what SNS takes for a subject (its Publish call): under 100 characters, with no line break
@@ -320,7 +321,7 @@ FAILED = dict(passed=False, error_lower=False, tenth_holds=False, total="neither
 
 
 def test_the_email_on_a_pass():
-    subject, text = notes.verdict_email(verdict("delays"), None, KEYS["delays"], BUILD, COMMIT)
+    subject, text = notes.verdict_email(verdict("delays", **TAKEN_ON), None, KEYS["delays"])
     assert subject == "Will It Fly?: the new delay chance passed its test"
     assert text == (
         "The test of the new delay chance is decided: it passed. The verdict is from the night of 27 March 2027. It is "

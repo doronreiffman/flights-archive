@@ -37,7 +37,8 @@ from test_forecast_free_rules import verdict as made_up
 from test_forecast_pooled import AIRPORT
 from test_forecast_trial import MISFITS, NOON, archive, cancelled, chance_file, other
 from test_publisher_forecast import CHANCES, PLACES, RUN, Service, bad, never, places  # noqa: F401  (a fixture)
-from test_publisher_handler import NOTE, STATE, SUMMARY_KEYS, World, prime_state, site_writes, state_doc
+from test_publisher_handler import (NOTE, SECOND, STATE, SUMMARY_KEYS, World, next_build, prime_state, site_writes,
+                                    state_doc)
 from test_timeline_flights import first, flight, then
 from timeline import blend, chances, forecast, inputs, pooled, trial
 from timeline.chances import InputError, Three
@@ -58,6 +59,7 @@ TOLD = {half: f"state/told-forecast-v1-{half}.json" for half in HALVES}
 WEATHER = "weather/20261210T1200Z.json.gz"  # the run a night with LAST reads
 LH100 = "flight/LH100-D.html"  # the one page with a day ahead
 LATER = lambda: NOW + 5 * MINUTE  # noqa: E731  (a second run of the same night)
+NEWER = "89abcdef" * 5  # a commit deployed after COMMIT
 build = functools.partial(timeline.build.build, check_sentences=False, recipe=STARTED)
 
 # A half's chance from the blend, the model and the model without its weather number, for a flight that was delayed (or
@@ -70,11 +72,12 @@ FAILS_DROPPED = Three(0.5, 0.125, 0.25), Three(0.5, 0.875, 0.75)
 
 # --- a made-up model and its stored chances ------------------------------------------------------------------------
 
-def made_model(late: int = 8, on_time: int = 8, cancelled: int = 8) -> tuple[list[dict], list[dict], list[dict]]:
+def made_model(late: int = 8, on_time: int = 8, cancelled: int = 8,
+               last: datetime = LAST) -> tuple[list[dict], list[dict], list[dict]]:
     """LH 100's 14 flights of 24 to 30 November, first listed before the start, two of them an hour late and two
     cancelled, so that there is a chance to give; `on_time` flights of LOT, `late` of El Al, an hour late each, and
     `cancelled` of Israir, all first listed on the 4th and due a few minutes apart on the 7th and the 8th in turn, in
-    that order; and LH 100 again in 30 hours."""
+    that order; and LH 100 again 30 hours after LAST. The newest list is from `last`."""
     table, obs = [], []
 
     def add(fid: str, sched: datetime, since: datetime, **kw) -> dict:
@@ -99,8 +102,8 @@ def made_model(late: int = 8, on_time: int = 8, cancelled: int = 8) -> tuple[lis
             seen = add(f"{airline} {n}", sched, listed, airline=airline, flight_no=str(200 + n), **how)
             if airline == "IZ":
                 obs.append(then(seen, sched - 10 * HOUR, status="CANCELED"))
-    add("ahead", LAST + 30 * HOUR, listed, airline="LH", flight_no="100", outcome="open", last_seen_at=LAST)
-    return table, obs, board((datetime(2026, 11, 20), LAST))
+    add("ahead", LAST + 30 * HOUR, listed, airline="LH", flight_no="100", outcome="open", last_seen_at=last)
+    return table, obs, board((datetime(2026, 11, 20), last))
 
 
 def old_chances(delays: tuple[Three, Three] = KEPT, cancellations: tuple[Three, Three] = KEPT) -> bytes:
@@ -191,12 +194,13 @@ def test_the_order_of_a_decision_night(world, bars):  # noqa: F811
     for half, key in zip(HALVES, (DELAYS, CANCELLATIONS)):
         stored = trial.read_verdict(world.state.objects[key])
         assert (stored.half, stored.board_time, stored.happened, stored.passed) == (half, LAST, 8, True)
+        assert (stored.model_build, stored.commit) == (BUILD, COMMIT)
         assert json.loads(world.state.objects[TOLD[half]]) == {"format": 1, "verdict": key}
         assert told_key(half) == TOLD[half]
     # what was sent is the email on the verdict as stored
     both = {half: trial.read_verdict(world.state.objects[verdict_key(half)]) for half in HALVES}
-    assert world.mails == [notes.verdict_email(both["delays"], both["cancellations"], DELAYS, BUILD, COMMIT),
-                           notes.verdict_email(both["cancellations"], both["delays"], CANCELLATIONS, BUILD, COMMIT)]
+    assert world.mails == [notes.verdict_email(both["delays"], both["cancellations"], DELAYS),
+                           notes.verdict_email(both["cancellations"], both["delays"], CANCELLATIONS)]
 
 
 # --- the table of stops --------------------------------------------------------------------------------------------
@@ -222,8 +226,18 @@ STOPS = {  # the last thing done -> (where the next step fails, what is stored b
     "the marker": (None, {WEATHER, CHANCES, DELAYS, NOTE, STATE, TOLD["delays"]}, 1)}
 
 
+def a_day_later(world: World, lists, newest: datetime = LAST + DAY) -> datetime:
+    """The next scheduled night: another build, its newest list from `newest`, and since then a deploy of other code.
+    Returns its time."""
+    lists(made_model(last=newest))
+    next_build(world.models)
+    world.cfg = replace(world.cfg, commit=NEWER)
+    return NOW + DAY
+
+
+@pytest.mark.parametrize("mended_by", ["a second run", "the next night"])
 @pytest.mark.parametrize("after", STOPS)
-def test_each_stop_around_a_verdict(world, bars, after):  # noqa: F811
+def test_each_stop_around_a_verdict(world, bars, lists, after, mended_by):  # noqa: F811
     bars(delays=8)
     where, stored, emails = STOPS[after]
     times, mailer = [NOW] * 4, no_send(world) if where == "mailer" else None
@@ -251,22 +265,59 @@ def test_each_stop_around_a_verdict(world, bars, after):  # noqa: F811
     assert bool(world.site.objects) == (NOTE in stored)
     before = world.state.objects.get(DELAYS)
 
-    second = night(world, clock=LATER)
-    assert second["action"] == ("unchanged" if STATE in stored else "published")
+    newer, clock = mended_by == "the next night", LATER
+    if newer:
+        clock = lambda now=a_day_later(world, lists): now  # noqa: E731
+    second = night(world, clock=clock)
+    assert second["action"] == ("published" if newer or STATE not in stored else "unchanged")
     assert ended(second) == ("passed", "not decided", "none" if after == "the marker" else "sent: delays")
     assert len(world.mails) == emails and len(set(world.mails)) == 1
     verdict = world.state.objects[DELAYS]
     assert before in (None, verdict)  # its bytes never change
+    # it says which night took it, and so does its email, whichever night sends that
+    taken_by = (SECOND, NEWER, LAST + DAY) if newer and before is None else (BUILD, COMMIT, LAST)
+    v = trial.read_verdict(verdict)
+    assert (v.model_build, v.commit, v.board_time) == taken_by and v.happened == 8
+    assert world.mails[-1] == notes.verdict_email(v, None, DELAYS)
     assert [key for key in world.state.objects if key.startswith("chances/verdicts/")] == [DELAYS]
     assert world.site.objects["index.html"] and TOLD["delays"] in world.state.objects
-    assert len([key for key in world.state.objects if key.startswith("chances/2")]) == (
-        3 if after in ("the chance file", "the verdict", "the upload") else 2)
+    published = (CHANCES in stored) + (second["action"] == "published")  # the runs that stored a chance file
+    assert len([key for key in world.state.objects if key.startswith("chances/2")]) == 1 + published
 
     # and once all is done, nothing more
     objects, emailed = dict(world.state.objects), list(world.mails)
-    third = night(world, never, clock=LATER)
+    third = night(world, never, clock=clock)
     assert (third["action"], *ended(third)) == ("unchanged", "passed", "not decided", "none")
     assert (world.state.objects, world.mails) == (objects, emailed)
+
+
+def test_a_retried_email_names_the_build_its_verdict_was_taken_on(world, bars, lists):  # noqa: F811
+    """The send is refused, and the next night, with a newer build of the same lists and another commit, sends it. No
+    page reads which build a verdict came from: the two nights' pages are the same bytes."""
+    bars(delays=8)
+    assert ended(night(world, mailer=no_send(world)))[2] == "failed: RuntimeError"
+    pages, verdict = dict(world.site.objects), world.state.objects[DELAYS]
+    summary = night(world, clock=lambda now=a_day_later(world, lists, newest=LAST): now)
+    assert (summary["action"], summary["model_build_id"], summary["commit"]) == ("published", SECOND, NEWER)
+    assert ended(summary)[2] == "sent: delays" and world.site.objects == pages
+    assert world.state.objects[DELAYS] == verdict
+    [(subject, text)] = world.mails
+    assert subject == "Will It Fly?: the new delay chance passed its test"
+    assert "The verdict is from the night of 11 December 2026." in text
+    assert text.endswith(f"Verdict file {DELAYS}, model build {BUILD}, commit {COMMIT}. docs/forecast-model.md, "
+                         "\"Decision night\".")
+    assert SECOND not in text and NEWER not in text
+
+
+def test_a_marker_already_there_is_no_fault(world, bars):  # noqa: F811
+    """Another run told the owner meanwhile: what this night would write stands."""
+    bars(delays=8)
+    world.state.hooks[("put_new", TOLD["delays"])] = lambda: world.state.force(TOLD["delays"], b"another run's")
+    summary = night(world)
+    assert summary["action"] == "published" and ended(summary)[2] == "sent: delays"
+    assert world.pings[-1] == (ADDRESS, json.dumps(summary))
+    assert world.state.objects[TOLD["delays"]] == b"another run's"
+    assert ended(night(world, clock=LATER))[2] == "none"
 
 
 def test_two_verdicts_on_one_night_go_their_own_ways(world, bars, caplog):  # noqa: F811
@@ -351,8 +402,7 @@ def test_an_unchanged_run_sends_a_waiting_verdicts_email(world):  # noqa: F811
     summary = night(world, never, build=never)
     assert (summary["action"], *ended(summary)) == ("unchanged", "passed", "failed", "sent: cancellations")
     assert summary["forecast"]["weather"] is None and list(summary) == SUMMARY_KEYS
-    assert world.mails == [notes.verdict_email(trial.read_verdict(body), made_up("delays"), CANCELLATIONS, BUILD,
-                                               COMMIT)]
+    assert world.mails == [notes.verdict_email(trial.read_verdict(body), made_up("delays"), CANCELLATIONS)]
     assert world.site.ops == []
     assert world.state.ops == [("read", STATE), ("read", DELAYS), ("read", CANCELLATIONS), ("read", TOLD["delays"]),
                                ("read", TOLD["cancellations"]), ("put_new", TOLD["cancellations"])]
@@ -692,6 +742,7 @@ def every_error(folder: Path) -> list:
         lambda: trial.body(replace(v, close=NOW)), lambda: trial.body(replace(v, se=float("nan"))),
         lambda: trial.decide("cancellations", now, put(chances_key(WRITTEN + MINUTE), file()), START),
         lambda: trial.decide("cancellations", now, put(CANCELLATIONS, trial.body(replace(v, half="delays"))), START),
+        lambda: trial.decide("cancellations", now, put(CANCELLATIONS, trial.body(replace(v, commit=None))), START),
         *(functools.partial(trial.stored_verdict, "cancellations", body) for body in (
             b"217 of 61.5", *map(other, MISFITS.values()), other({"gaps": [61.5, "217"]}), other({"flights": 61.5}))),
         lambda: inputs.parse_key("weather/notes.txt"),

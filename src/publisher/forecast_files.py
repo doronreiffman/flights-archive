@@ -146,8 +146,12 @@ def untold(state: Bucket, verdicts: Mapping[str, Verdict]) -> list[Verdict]:
 
 
 def mark_told(state: Bucket, half: str) -> None:
-    """The marker, written once, after the email was accepted."""
-    state.put_new(told_key(half), json.dumps({"format": MARKER, "verdict": inputs.verdict_key(half)}).encode())
+    """The marker, written once, after the email was accepted. One that another run wrote meanwhile says the same, so
+    there is nothing left to do."""
+    try:
+        state.put_new(told_key(half), json.dumps({"format": MARKER, "verdict": inputs.verdict_key(half)}).encode())
+    except ConditionFailed:
+        log.info("the marker that the email on the verdict on %s was accepted is there already", half)
 
 
 # --- nights without weather ----------------------------------------------------------------------------------------

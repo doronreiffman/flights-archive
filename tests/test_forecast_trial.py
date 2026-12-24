@@ -459,6 +459,7 @@ def test_a_small_trial_from_the_model_to_the_verdict(monkeypatch):
 
 # --- a half's test on one night's model ------------------------------------------------------------
 
+TAKEN_ON = {"model_build": "20270220T014013Z-0123abcd", "commit": "f53dcb5"}  # what a night adds before it stores one
 GOOD, BAD = Three(blend=0.5, model=0.75, plain=0.625), Three(blend=0.5, model=0.125, plain=0.25)
 
 
@@ -508,9 +509,12 @@ def test_the_nights_own_verdict_is_the_one_it_stores(monkeypatch):
     monkeypatch.setitem(trial.NEED, "delays", (0, 2))
     now, files = night_of(*two_late_and_two_not()), files_for(GOOD, BAD)
     tonight = decide("delays", now, files, START)
-    later = decide("delays", now, Files(files.files, {"delays": body(tonight.verdict)}), START)
+    # which build it was taken on is for the night to say: the same lists and files give the same verdict on any
+    assert (tonight.verdict.model_build, tonight.verdict.commit) == (None, None)
+    named = replace(tonight.verdict, **TAKEN_ON)
+    later = decide("delays", now, Files(files.files, {"delays": body(named)}), START)
     assert (tonight.taken, later.taken) == (True, False)
-    assert later == replace(tonight, taken=False) and body(later.verdict) == body(tonight.verdict)
+    assert later == replace(tonight, verdict=named, taken=False) and body(later.verdict) == body(named)
     # and it is of the types a stored one is read back in, whatever `take` gives
     exact = take("delays", scored("delays", *archive(*two_late_and_two_not()), files, START), NOON + HOUR, START, LAST)
     monkeypatch.setattr(trial, "take", lambda *args: replace(exact, se=1 / 3))
@@ -522,7 +526,7 @@ def test_a_stored_verdict_stands(monkeypatch):
     longer have closed. The table goes on by the model it kept."""
     monkeypatch.setitem(trial.NEED, "delays", (0, 2))
     cases = two_late_and_two_not()
-    failed = decide("delays", night_of(*cases), files_for(BAD, GOOD), START).verdict
+    failed = replace(decide("delays", night_of(*cases), files_for(BAD, GOOD), START).verdict, **TAKEN_ON)
     assert not failed.passed and not failed.weather_kept
     assert decide("delays", night_of(*cases), files_for(GOOD, BAD), START).verdict.passed
     for now in (night_of(*cases), night_of(cases[0], *cases[2:])):
@@ -537,7 +541,7 @@ def test_a_stored_verdict_stands(monkeypatch):
 
 def test_a_stored_verdict_of_another_version_or_half_is_refused():
     """Its key names the version and the half; followed under another's name it would switch the wrong chance."""
-    v = rich()
+    v = replace(rich(), **TAKEN_ON)
     assert stored_verdict("delays", body(v)) == v
     for half, stored in (("cancellations", body(v)), ("delays", body(replace(v, half="cancellations"))),
                          ("delays", body(replace(v, version="forecast-v2"))),
@@ -546,6 +550,18 @@ def test_a_stored_verdict_of_another_version_or_half_is_refused():
             with pytest.raises(InputError, match=f"the stored verdict of forecast-v1 on {half}") as stop:
                 read(half, stored)
             assert "217" not in str(stop.value)
+
+
+def test_a_stored_verdict_says_which_build_it_was_taken_on():
+    """`take` cannot know it, so a verdict reads back without; one that was stored that way is refused, since its email
+    would name none."""
+    v = rich()
+    assert (v.model_build, v.commit) == (None, None) and read_verdict(body(v)) == v
+    named = replace(v, **TAKEN_ON)
+    assert read_verdict(body(named)) == named and json.loads(body(named)) == json.loads(body(v)) | TAKEN_ON
+    for missing in ({"model_build": None}, {"commit": None}, {"model_build": ""}, {"commit": ""}):
+        with pytest.raises(InputError, match="the stored verdict of forecast-v1 on delays .* taken on"):
+            stored_verdict("delays", body(replace(named, **missing)))
 
 
 def test_the_three_parts_on_cancelled_flights(monkeypatch):
@@ -950,7 +966,9 @@ MISFITS: dict[str, dict[str, object]] = {
     "another half": {"half": "both"}, "another total": {"total": "passed"}, "another lead": {"ahead": "nobody"},
     "yes as text": {"passed": "true"}, "yes as a number": {"luck": 1}, "no answer": {"weather_kept": None},
     "a lead of two": {"lead": [0.217, None]}, "a range in words": {"lead": [0.217, "none", "none"]},
-    "a mean left out": {"lead": [None, 0.217, 0.61]}, "a version that is no text": {"version": 217}}
+    "a mean left out": {"lead": [None, 0.217, 0.61]}, "a version that is no text": {"version": 217},
+    "a build that is no text": {"model_build": 217}, "a commit that is no text": {"commit": [217]},
+    "no build": {"model_build": LEFT_OUT}, "no commit": {"commit": LEFT_OUT}}
 
 
 def other(changes: dict[str, object]) -> bytes:

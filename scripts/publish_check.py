@@ -6,11 +6,11 @@ It reads the newest dry run's file under dry-run/ in the state bucket, read-only
 site code fingerprint (publisher.site.SITE_CODE_SHA256) and model code fingerprint (model.stage.fingerprint()) are the
 ones the function ran, naming the commit to check out. It reads the manifest of the model build the dry run read,
 models/<build id>/manifest.json, not latest.json, which may have moved since; it downloads the three tables the site
-reads, refusing any whose bytes or SHA-256 differ from the manifest's. When the dry run names the stored weather and
-chance files it was built from, it downloads exactly those, not what the bucket holds by now, refusing one that is gone,
-whose size or SHA-256 is another, or whose key is no stored file's name. It builds the site from them with
-timeline.build.build, every check on, as this machine builds it, and compares the two sites file by file: each key on
-one side only, each file whose size or SHA-256 differs, and each content type that differs. Run from the repository
+reads, refusing any whose bytes or SHA-256 differ from the manifest's. When the dry run names the stored weather,
+chance and verdict files it was built from, it downloads exactly those, not what the bucket holds by now, refusing one
+that is gone, whose size or SHA-256 is another, or whose key is no stored file's name. It builds the site from them
+with timeline.build.build, every check on, as this machine builds it, and compares the two sites file by file: each key
+on one side only, each file whose size or SHA-256 differs, and each content type that differs. Run from the repository
 root:
 
     PYTHONPATH=src .venv/bin/python scripts/publish_check.py --state-bucket <StateBucketName> \
@@ -175,7 +175,7 @@ def compare(states: Bucket, models: Bucket, work: Path,
     print(f"dry run {key}, read from {states.name}")
     print(f"model build {doc['model_build_id']}, read from {manifest_key} in {models.name}")
     if inputs is not None:
-        print(f"stored weather and chance files read by both: {len(doc['inputs']):,}")
+        print(f"stored weather, chance and verdict files read by both: {len(doc['inputs']):,}")
     print(f"board time {doc['board_time']}")
     print(f"commit {doc['commit']}, the one the function was deployed from")
     print(f"site code SHA-256 {SITE_CODE_SHA256}: this checkout's equals the function's")

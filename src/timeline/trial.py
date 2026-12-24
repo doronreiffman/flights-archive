@@ -186,6 +186,11 @@ class Verdict:
     lead: tuple[float, float | None, float | None]  # the blend's error less the model's, a flight, and its range
     ahead: str  # on average error: "model", "blend" or "level"
     luck: bool  # the range takes in zero, or there is none to give
+    # The model build and the commit it was taken on, for whoever traces it later. Nothing is decided by them and no
+    # page may read them, since the same lists and files must give the same pages on any build: `take` leaves them out,
+    # and the night that stores the verdict puts its own in.
+    model_build: str | None = None
+    commit: str | None = None
 
 
 def _cut(figure: float) -> float:
@@ -370,7 +375,7 @@ _READ: dict[str, Callable] = {
     "errors": _each(_figure, _figure), "error_lower": _yes_or_no, "tenth": _each(_part, _part),
     "tenth_holds": _yes_or_no, "passed": _yes_or_no, "tenth_size": _whole,
     "lead": _each(_figure, _or_none(_figure), _or_none(_figure)), "ahead": _among("model", "blend", "level"),
-    "luck": _yes_or_no}
+    "luck": _yes_or_no, "model_build": _or_none(_text), "commit": _or_none(_text)}
 
 
 def read_verdict(body: bytes) -> Verdict:
@@ -386,8 +391,9 @@ def read_verdict(body: bytes) -> Verdict:
 
 
 def stored_verdict(half: str, stored: bytes) -> Verdict:
-    """The verdict stored under this version's key for `half`. InputError, naming the two, when it cannot be read or
-    says it is another version's or another half's: followed, it would move the wrong chance."""
+    """The verdict stored under this version's key for `half`. InputError, naming the two, when it cannot be read; when
+    it says it is another version's or another half's, since followed it would move the wrong chance; and when it does
+    not say which model build and commit it was taken on, as every stored one does."""
     where = f"the stored verdict of {TAG} on {half}"
     try:
         found = read_verdict(stored)
@@ -395,6 +401,8 @@ def stored_verdict(half: str, stored: bytes) -> Verdict:
         raise InputError(f"{where}: {err}") from None
     if (found.version, found.half) != (TAG, half):
         raise InputError(f"{where} says it is of another version or another half")
+    if not (found.model_build and found.commit):
+        raise InputError(f"{where} does not say which model build and commit it was taken on")
     return found
 
 
@@ -426,7 +434,7 @@ def table(scored_: Sequence[Scored], weather_kept: bool) -> Table:
 @dataclass(frozen=True)
 class Decided:
     """A half whose test has closed, on one night."""
-    verdict: Verdict
+    verdict: Verdict  # tonight's own names no build
     taken: bool  # tonight's own, not stored yet
     table: Table  # over every flight scored by now, by the model the verdict kept
 

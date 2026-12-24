@@ -53,7 +53,7 @@ import time
 import zoneinfo
 from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta, timezone
 from itertools import combinations
 from pathlib import Path
@@ -230,15 +230,14 @@ def _send(mailer: Callable[[str, str], None], new: list[str], message: tuple[str
     return new, "sent: " + ", ".join(new)
 
 
-def _letters(halves: Collection[str], verdicts: Mapping[str, Verdict], build_id: str,
-             commit: str) -> list[tuple[str, tuple[str, str]]]:
+def _letters(halves: Collection[str], verdicts: Mapping[str, Verdict]) -> list[tuple[str, tuple[str, str]]]:
     """The email on the verdict of each of `halves`, as (half, (subject, body)), in the order of HALVES. `verdicts` are
     all that stand tonight, since an email says how the other half is doing. Written before anything is sent or the site
     is touched, as `_compose`'s is: a fault in the words stops the night there."""
     def other(half: str) -> Verdict | None:
         return next((verdicts[h] for h in HALVES if h != half and h in verdicts), None)
 
-    return [(half, notes.verdict_email(verdicts[half], other(half), inputs.verdict_key(half), build_id, commit))
+    return [(half, notes.verdict_email(verdicts[half], other(half), inputs.verdict_key(half)))
             for half in HALVES if half in halves]
 
 
@@ -403,7 +402,7 @@ def _night(cfg: Config, models: Bucket, site: SiteBucket, state: Bucket, runtime
     if nothing_new:  # the published board's age is checked all the same
         board_time = notes.parse_z(previous["board_time"])
         _check_age(board_time, now)
-        verdict_email, fault = _tell(state, mailer, _letters(untold, verdicts, build_id, cfg.commit))
+        verdict_email, fault = _tell(state, mailer, _letters(untold, verdicts))
         return _summary("unchanged", build_id, board_time, now, previous["names_waiting"],
                         forecast=_forecast(recipe, verdicts, email=verdict_email)) | _measured(
             seconds, started, runtime, work, None, own, cfg.commit), fault
@@ -437,9 +436,13 @@ def _night(cfg: Config, models: Bucket, site: SiteBucket, state: Bucket, runtime
     # upload, and fails on the fault the real night would; it then sends nothing and stores nothing.
     emailed = previous["names_emailed"] if previous else []
     new, message = _compose(built.facts.names_waiting, emailed, board_time, build_id)
-    # The verdicts' emails the same way: on those the owner was never told of, and on tonight's.
-    verdicts, taken = built.forecast.verdicts, built.forecast.taken
-    letters = _letters([*untold, *taken], verdicts, build_id, cfg.commit)
+    # Tonight's verdicts say from here on which model build and commit they were taken on, which the site build does not
+    # know, and are stored and emailed as these same objects. The emails are written here too, for the same reason as
+    # the one above: on the verdicts the owner was never told of, and on tonight's.
+    taken = {half: replace(built.forecast.verdicts[half], model_build=build_id, commit=cfg.commit)
+             for half in built.forecast.taken}
+    verdicts = built.forecast.verdicts | taken
+    letters = _letters([*untold, *taken], verdicts)
 
     with _timed(seconds, "check"):
         _check_wording(out)
@@ -462,8 +465,8 @@ def _night(cfg: Config, models: Bucket, site: SiteBucket, state: Bucket, runtime
         written = _utc_now(clock).replace(tzinfo=None, microsecond=0)  # one reading, for its name and what it says
         chances = inputs.chances_key(written)
         state.put_new(chances, built.forecast.body(written, build_id, cfg.commit))
-    for half in taken:  # before the first page too: from here on every night follows it, whatever stops this one
-        state.put_new(inputs.verdict_key(half), trial.body(verdicts[half]))
+    for half, verdict in taken.items():  # before the first page too: from here on every night follows it
+        state.put_new(inputs.verdict_key(half), trial.body(verdict))
     with _timed(seconds, "upload"):
         began = clock()
         upload.upload(site, out, the_plan)

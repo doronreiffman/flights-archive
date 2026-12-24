@@ -1,6 +1,6 @@
 """The script that fetches what the nightly job last published from (scripts/fetch_published.py; docs/forecast-model.md,
 "Where it runs", "The same input still gives the same pages"): the published build's tables, not the newest build's, and
-the stored weather and chance files; what it refuses; and that a run that stops keeps nothing.
+the stored weather, chance and verdict files; what it refuses; and that a run that stops keeps nothing.
 
 The buckets are what a night of the function leaves, run() on the small model with a made-up recipe on, and a newer
 model build beside the published one. In memory: nothing here calls the weather service or AWS."""
@@ -99,7 +99,7 @@ def test_the_published_model_and_its_stored_files(fetch, state, models, tmp_path
     assert said == (f"The last site the nightly job published: model build {BUILD}, the airport's list up to "
                     "2026-12-10T08:00:00Z.\n"
                     f"Its model is in {out}/model\n"
-                    f"The stored weather and chance files are in {out}/inputs ({len(keys)})\n"
+                    f"The stored weather, chance and verdict files are in {out}/inputs ({len(keys)})\n"
                     "To build a site from them:\n"
                     f"    PYTHONPATH=src .venv/bin/python -m timeline.build --model {out}/model --inputs {out}/inputs "
                     "--out <a new folder>\n")

@@ -9,7 +9,7 @@ file and "The dated note"; section 8, "The email"; "My calls", 9 and 10; docs/fo
 - `published/<UTC time>.json`, the dated note of each publish: written once with `put_new` (If-None-Match), never
   overwritten, never deleted. Its times are in the form timeline.record's --first-upload takes.
 - `dry-run/<UTC time>.json`: a dry run's every file with its size, SHA-256 and content type, for the proof script; and,
-  with the forecast's recipe on, each stored weather or chance file it was built from.
+  with the forecast's recipe on, each stored weather, chance or verdict file it was built from.
 - Two kinds of email, beside the drill's. One when the waiting list gains a code; a code is recorded as emailed only
   after its email was accepted, and one that leaves the list and comes back emails again. The other once for each half's
   verdict on the forecast's new version, which asks nothing; what remembers that it went is a marker file
@@ -241,11 +241,11 @@ def email(new: Sequence[tuple[str, str, int, str]], waiting: Sequence[tuple[str,
 HALF = {"delays": ("delay", "a delay"), "cancellations": ("cancellation", "being cancelled")}
 
 
-def verdict_email(v: Verdict, other: Verdict | None, key: str, build_id: str, commit: str) -> tuple[str, str]:
+def verdict_email(v: Verdict, other: Verdict | None, key: str) -> tuple[str, str]:
     """The subject and body of the email on a half's stored verdict; `other` is the other half's, None while it is
-    undecided. `key` is the verdict's file; `build_id` and `commit` are the sending night's. The words are the owner's
-    (docs/forecast-model-words.md, "W-email"). They hold no count and no score, and never say "tonight", since a later
-    night sends the email when the first send failed."""
+    undecided, and `key` the verdict's file. The words are the owner's (docs/forecast-model-words.md, "W-email"). They
+    hold no count and no score. A later night sends the email when the first send failed, so it never says "tonight",
+    and the model build and the commit are the verdict's own, not the sending night's."""
     [beside] = HALF.keys() - {v.half}
     (name, event), (other_name, _) = HALF[v.half], HALF[beside]
     result = "passed" if v.passed else "did not pass"
@@ -283,7 +283,8 @@ def verdict_email(v: Verdict, other: Verdict | None, key: str, build_id: str, co
         f"What changed: {changed}",
         'Nothing waits for you. The figures and the table are on "How this works", under "The test of the new '
         'version".',
-        f'Verdict file {key}, model build {build_id}, commit {commit}. docs/forecast-model.md, "Decision night".',
+        f'Verdict file {key}, model build {v.model_build}, commit {v.commit}. docs/forecast-model.md, "Decision '
+        'night".',
     ])
 
 
