@@ -1,8 +1,10 @@
 """scripts/deploy_publish.sh, run against a fake `aws` and a fake `sam` that record their calls instead of touching
 AWS (docs/nightly-site.md, "Deploy and prove"). Each fake appends its name, the folder it ran in and its arguments,
 tab-separated, to a log. The fake `aws` answers the identity check, each stack's output by the stack's name, and
-which secret parameters the script's own stack has."""
+which secret parameters the script's own stack has. Each test runs the script from a copy that holds made-up files under
+the names of the forecast model's recipe, with no start unless told otherwise."""
 import os
+import shlex
 import shutil
 import signal
 import stat
@@ -13,6 +15,8 @@ import pytest
 
 from test_deploy_nightly import (AWS_ERROR, GIT, NO_STACK, NOTHING_TO_KEEP, clean_env, drained, echo_on, offered,
                                  parameter, stack_with, wait_for)
+from test_forecast_recipe import HELD
+from timeline.recipe import LIVE, TAG
 
 ROOT = Path(__file__).parent.parent
 SCRIPT = ROOT / "scripts" / "deploy_publish.sh"
@@ -28,6 +32,10 @@ PING_PROMPT = "healthchecks.io ping address for the site publish check:"
 EMAIL_PROMPT = "email address for the site publish's emails:"
 IDENTITY = ["aws", "sts", "get-caller-identity", "--profile", "flights-sam", "--query", "Arn", "--output", "text"]
 BUILD = ["sam", "build", "--template-file", "template.yaml", "--build-dir", ".aws-sam/build"]
+RECIPE = "src/timeline/recipe.py"
+FREE = ("src/timeline/views.py", "src/publisher/open_meteo.py")  # outside the recipe: a page's words, the weather fetch
+NO_START = "START: datetime | None = None"
+A_START = "START: datetime | None = datetime(2027, 1, 31, 22)"  # made up
 
 
 def output(stack, key):
@@ -53,22 +61,40 @@ def deploy(state, commit, kept=()):
             *[override for override in overrides if override.split("=")[0] not in kept]]
 
 
-def checkout(root, samconfig=SAMCONFIG, committed=True):
-    """A copy at `root` of what the script reads (itself, publish-stack/samconfig.toml) with a tracked README.md and a
-    .gitignore that ignores ignored/, committed unless not `committed`, when it is no git checkout at all. The script
-    deploys only from a clean tree, and this repository's own tree is not clean while the mutation check edits a
-    file, so every test runs the script from a copy. Returns the copied script."""
+def git(root, *step):
+    subprocess.run([*GIT, *step], cwd=root, check=True, env=clean_env(), capture_output=True)
+
+
+def checkout(root, samconfig=SAMCONFIG, committed=True, start=NO_START, tagged=False):
+    """A copy at `root` of what the script reads (itself, publish-stack/samconfig.toml) with a made-up file for each of
+    the recipe's nine and for two outside it, a tracked README.md and a .gitignore that ignores ignored/. `start` is
+    the recipe's START line. Committed unless not `committed`, when it is no git checkout at all, and then, if `tagged`,
+    given the recipe's tag (annotated, as record-v1 is). The script deploys only from a clean tree, and this
+    repository's own tree is not clean while the mutation check edits a file, so every test runs the script from a
+    copy. Returns the copied script."""
     (root / "scripts").mkdir(parents=True)
     (root / "publish-stack").mkdir()
     script = root / "scripts" / "deploy_publish.sh"
     shutil.copy(SCRIPT, script)
     (root / "publish-stack" / "samconfig.toml").write_text(samconfig)
+    for name in (*HELD, *FREE):
+        (root / name).parent.mkdir(parents=True, exist_ok=True)
+        (root / name).write_text(f"# made up: {name}\n" + (f"{start}\n" if name == RECIPE else ""))
     (root / "README.md").write_text("a tracked file\n")
     (root / ".gitignore").write_text("ignored/\n")
     if committed:
         for step in (["init", "-q"], ["add", "-A"], ["commit", "-q", "-m", "copy"]):
-            subprocess.run([*GIT, *step], cwd=root, check=True, env=clean_env(), capture_output=True)
+            git(root, *step)
+        if tagged:
+            git(root, "tag", "-a", TAG, "-m", "the recipe")
     return script
+
+
+def commit_change(root, name):
+    """A line added to `name` in the copy at `root`, committed: the tree stays clean."""
+    with open(root / name, "a") as file:
+        file.write("# a change after the tag\n")
+    git(root, "commit", "-q", "-am", f"change {name}")
 
 
 def head(root):
@@ -266,6 +292,112 @@ def test_outside_a_git_checkout_deploys_nothing(tmp_path):
     done, calls = run_deploy(tmp_path, "DISABLED", script=script)
     assert refused(done) and "not a git checkout" in done.stderr
     assert calls == []
+
+
+# The recipe's guard (docs/forecast-model.md, "The freeze"): once the recipe has a start, its nine files must be as the
+# tag holds them, before any AWS call and again before the commit is read; a tag that cannot be read stops it too. The
+# script's own reason is asserted: git's "fatal: bad revision 'refs/tags/forecast-v1'" names the tag as well.
+RECIPE_REASON = f"differs from tag {TAG}, or the tag cannot be read here"
+
+
+def refused_for_the_recipe(done):
+    return refused(done) and RECIPE_REASON in done.stderr and '"The freeze"' in done.stderr
+
+
+@pytest.mark.parametrize("tagged", [False, True], ids=["no tag", "a tag the files differ from"])
+def test_without_a_start_the_recipe_is_not_checked(tmp_path, tagged):
+    script = checkout(tmp_path / "repo", tagged=tagged)
+    root = script.parent.parent
+    commit_change(root, "src/timeline/pooled.py")
+    done, calls = run_deploy(tmp_path, "DISABLED", script=script)
+    assert done.returncode == 0, done.stderr
+    assert calls_only(calls) == [*CHECKS, BUILD, deploy("DISABLED", head(root))]
+
+
+@pytest.mark.parametrize("name", HELD)
+def test_a_recipe_file_that_differs_from_the_tag_deploys_nothing(tmp_path, name):
+    """A change committed after the tag: the tree is clean, so only the recipe's guard stops it, before any AWS call."""
+    script = checkout(tmp_path / "repo", start=A_START, tagged=True)
+    commit_change(script.parent.parent, name)
+    done, calls = run_deploy(tmp_path, "DISABLED", script=script)
+    assert refused_for_the_recipe(done)
+    assert calls == []
+
+
+@pytest.mark.parametrize("name", FREE)
+def test_a_change_outside_the_recipe_deploys(tmp_path, name):
+    """With a start and the nine files as tagged it deploys, whatever else changed since the tag."""
+    script = checkout(tmp_path / "repo", start=A_START, tagged=True)
+    root = script.parent.parent
+    commit_change(root, name)
+    done, calls = run_deploy(tmp_path, "DISABLED", script=script)
+    assert done.returncode == 0, done.stderr
+    assert calls_only(calls) == [*CHECKS, BUILD, deploy("DISABLED", head(root))]
+
+
+def test_with_a_start_and_no_tag_nothing_deploys(tmp_path):
+    """A clone without tags cannot show the files are the tag's: refused, naming the tag."""
+    done, calls = run_deploy(tmp_path, "DISABLED", script=checkout(tmp_path / "repo", start=A_START))
+    assert refused_for_the_recipe(done)
+    assert calls == []
+
+
+def test_a_branch_named_like_the_tag_is_not_the_tag(tmp_path):
+    """Only refs/tags/ is read: a branch of the tag's name at HEAD would always match."""
+    script = checkout(tmp_path / "repo", start=A_START)
+    git(script.parent.parent, "branch", TAG)
+    done, calls = run_deploy(tmp_path, "DISABLED", script=script)
+    assert refused_for_the_recipe(done)
+    assert calls == []
+
+
+@pytest.mark.parametrize("line", ["START = None", f"{NO_START}  # not yet", f"    {NO_START}", f"# {NO_START}", ""],
+                         ids=["no annotation", "a comment after it", "indented", "commented out", "no line at all"])
+def test_any_other_start_line_is_checked(tmp_path, line):
+    """Only the exact line says there is no start: read in any other form, the recipe is held to the tag, which is not
+    there."""
+    done, calls = run_deploy(tmp_path, "DISABLED", script=checkout(tmp_path / "repo", start=line))
+    assert refused_for_the_recipe(done)
+    assert calls == []
+
+
+def test_a_recipe_file_changed_while_the_prompts_wait_deploys_nothing(tmp_path):
+    """A change committed at the identity check leaves the tree clean, so the clean-tree check passes again: the
+    recipe's guard, run again before the commit is read, stops it before any sam call."""
+    script = checkout(tmp_path / "repo", start=A_START, tagged=True)
+    root = script.parent.parent
+    before = head(root)
+    commit = shlex.join([*GIT, "-C", str(root), "commit", "-q", "-am", "a change while the prompts wait"])
+    done, calls = run_deploy(tmp_path, "DISABLED", script=script,
+                             on_identity=f"echo '# changed' >> '{root / 'src/timeline/trial.py'}'; {commit} >&2; ")
+    assert refused_for_the_recipe(done)
+    assert calls_only(calls) == CHECKS
+    assert head(root) != before  # the change was committed
+
+
+def test_a_start_set_while_the_prompts_wait_is_read(tmp_path):
+    """The second check reads the START line again: a start committed after the first one, with no tag, is refused."""
+    script = checkout(tmp_path / "repo")
+    root = script.parent.parent
+    before = head(root)
+    commit = shlex.join([*GIT, "-C", str(root), "commit", "-q", "-am", "a start while the prompts wait"])
+    done, calls = run_deploy(tmp_path, "DISABLED", script=script,
+                             on_identity=f"echo '{A_START}' > '{root / RECIPE}'; {commit} >&2; ")
+    assert refused_for_the_recipe(done)
+    assert calls_only(calls) == CHECKS
+    assert head(root) != before  # the start was committed
+
+
+def test_the_scripts_list_is_the_tests_list():
+    """The files the script compares with the tag are the ones tests/test_forecast_recipe.py holds."""
+    listed = SCRIPT.read_text().split(" -- \\\n")[1].split("; then")[0]
+    assert listed.replace("\\\n", " ").split() == list(HELD)
+
+
+def test_the_recipes_own_line_says_whether_it_has_a_start():
+    """The script goes by the text of src/timeline/recipe.py: its exact line stands there while there is no start, and
+    is gone once there is one."""
+    assert (NO_START in (ROOT / RECIPE).read_text().splitlines()) == (LIVE.start is None)
 
 
 @pytest.mark.parametrize("bucket", [ARCHIVE_BUCKET, "None", "", "flights-archive-site-sitebucket-"],
