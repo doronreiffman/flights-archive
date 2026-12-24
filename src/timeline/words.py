@@ -11,6 +11,7 @@ import string
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
+from typing import NamedTuple
 from zoneinfo import ZoneInfo
 
 from timeline.rates import Rate
@@ -487,7 +488,8 @@ class History:
 
 @dataclass(frozen=True)
 class Worked:
-    """A "Worked out from" line, and whether it already gives the number's and the airline's bad-week dates."""
+    """One of a page's "Worked out from" lines, and whether it already gives the number's and the airline's bad-week
+    dates."""
     text: str
     names_number_week: bool
     names_airline_week: bool
@@ -505,12 +507,14 @@ def _all_in(week: tuple[date, date]) -> str:
     return f"all between {_day_month(first)} and {_day_month(last)}"
 
 
-def _bracket(h: History) -> str:
+def _were_cancelled(h: History) -> str:
+    if h.flights == 1:
+        return "its 1 flight was cancelled" if h.cancelled else "its 1 flight was not cancelled"
     if h.cancelled == 0:
-        return f"(none of its {_n(h.flights)} flights was cancelled)"
+        return f"none of its {_n(h.flights)} flights was cancelled"
     if h.cancelled == 1:
-        return f"(1 of its {_n(h.flights)} flights was cancelled)"
-    return f"({_n(h.cancelled)} of its {_n(h.flights)} flights were cancelled)"
+        return f"1 of its {_n(h.flights)} flights was cancelled"
+    return f"{_n(h.cancelled)} of its {_n(h.flights)} flights were cancelled"
 
 
 def possessive(name: str) -> str:
@@ -518,16 +522,23 @@ def possessive(name: str) -> str:
     return "'" if name.endswith("s") else "'s"
 
 
-def _whose(spoken: str | None, text: Callable[[str], str], data: Callable[[str], str]) -> str:
+def _airlines(spoken: str | None, what: str, text: Callable[[str], str], data: Callable[[str], str]) -> str:
+    """What belongs to an airline: "Lufthansa's history", "its airline's departures", or "Lufthansa's" alone."""
+    after = f" {what}" if what else ""
     if not spoken:
-        return text("its airline's history")
-    return _fill(text, "{s}" + possessive(spoken) + " history", s=data(spoken))
+        return text(f"its airline's{after}")
+    return _fill(text, "{s}" + possessive(spoken) + after, s=data(spoken))
+
+
+def _whose(spoken: str | None, text: Callable[[str], str], data: Callable[[str], str]) -> str:
+    return _airlines(spoken, "history", text, data)
 
 
 def worked_out(number: History, airline: History, spoken: str | None, ahead: bool, listed_since: bool,
                text: Callable[[str], str] = str, data: Callable[[str], str] = str) -> Worked:
-    """The line under a headline, in the form docs/flight-lookup.md picks: a number with 14 counted flights or more
-    leads; below that its airline does ("mostly from"), and below 100 flights of its own, all airlines. `spoken` is
+    """The first version's line (the blend's), in the form docs/flight-lookup.md picks: a number with 14 counted flights
+    or more leads; below that its airline does ("mostly from"), and below 100 flights of its own, all airlines. It
+    serves both chances until a half has passed its test, and then the cancellation alone (`worked_line`). `spoken` is
     the airline's spoken name, None for "its airline"; `listed_since` is whether a flight of the number is
     scheduled after its last cancelled one and was still on the airport's list after that one's time."""
     num = data(number.name)
@@ -541,7 +552,7 @@ def worked_out(number: History, airline: History, spoken: str | None, ahead: boo
             elif not listed_since:
                 line += text(" It hasn't been on the airport's list since.")
             return Worked(line, True, False)
-        line = text(f"Worked out from this flight's history {_bracket(number)}")
+        line = text(f"Worked out from this flight's history ({_were_cancelled(number)})")
         if ahead:
             return Worked(line + text(", ") + whose + text(", and how soon it leaves."), False, False)
         return Worked(line + text(" and ") + whose + text("."), False, False)
@@ -591,6 +602,155 @@ def all_airlines(h: int | None, cancel: str, delay: str, direction: str) -> tupl
     when = "" if h is None else f", {STRETCH_NAMES[h]} before a flight"
     of = "departures" if direction == "D" else "arrivals"
     return (f"All airlines at Ben Gurion{when}:", f"{cancel} cancelled · {delay} of {of} delayed an hour or more")
+
+
+# --- a line for each chance, once a half's new version holds its slot (docs/forecast-model-words.md, W-page) ------
+
+LEAD_WORDS = {"cancellations": "Cancellation:", "delays": "Delay:"}  # by half, in the order the lines stand
+
+
+@dataclass(frozen=True)
+class Basis:
+    """What one line says a chance was worked out from: every fact its words are given."""
+    half: str  # "delays" or "cancellations"
+    new: bool  # whether the chance comes from the half's new version, or still from the first
+    leads: str  # whose history it rests on most: "number", "airline", "airport" (all flights) or "mix"
+    number: History  # the flights that chance counts: for a delay, those that flew
+    airline: History
+    spoken: str | None  # the airline's spoken name; None for "its airline"
+    second: str  # named after the number's own history when that leads: "airline" or "airport"
+    direction: str
+    since: date  # the first record's day
+    upto: datetime | None  # naive UTC: the flights of a new cancellation chance are counted up to then
+    ahead: bool  # the form with a flight ahead
+    listed_since: bool  # as for worked_out, from the last cancelled flight this chance counts
+
+
+def counted_to(upto: datetime) -> str:
+    """The moment flights are counted up to, naive UTC, as a line says it in Israel time: "early on 21 December" before
+    06:00, since most of that day is not counted yet, else "21 December at 09:46"."""
+    local = il_time(upto)
+    day = _day_month(local)
+    return f"early on {day}" if local.hour < 6 else f"{day} at {local:%H:%M}"
+
+
+def worked_line(b: Basis, text: Callable[[str], str] = str, data: Callable[[str], str] = str) -> Worked:
+    """A chance's own line, without its lead word."""
+    if b.half == "delays":
+        return Worked(_delay_line(b, text, data), False, False)
+    if not b.new:  # W-page-15
+        return worked_out(b.number, b.airline, b.spoken, b.ahead, b.listed_since, text, data)
+    return _cancellation_line(b, text, data)
+
+
+def _cancellation_line(b: Basis, text: Callable[[str], str], data: Callable[[str], str]) -> Worked:
+    """The new version's (W-page-1 to W-page-8). It counts closed flights, so each form says up to when."""
+    own, theirs = b.number, b.airline
+    upto, history = counted_to(b.upto), _whose(b.spoken, text, data)
+    if b.leads == "number":
+        second = history if b.second == "airline" else text("all airlines at Ben Gurion")
+        start = f"Worked out from this flight's history up to {upto}"
+        if own.week is None:
+            joined, end = (", ", ", and how soon it leaves.") if b.ahead else (" and ", ".")
+            return Worked(text(f"{start} ({_were_cancelled(own)}){joined}") + second + text(end), False, False)
+        line = text(f"{start}: {_were_cancelled(own)}, {_all_in(own.week)}.")
+        if b.ahead:
+            line += text(" Also from ") + second + text(", and how soon it leaves.")
+        elif not b.listed_since:
+            line += text(" It hasn't been on the airport's list since.")
+        return Worked(line, True, False)
+    if b.leads == "mix":
+        week = f", {_all_in(own.week)}" if own.week is not None else ""
+        end = "all airlines at Ben Gurion, and how soon it leaves." if b.ahead else "and all airlines at Ben Gurion."
+        start = f"Worked out from a mix: this flight's history up to {upto} ({_were_cancelled(own)}{week}), "
+        return Worked(text(start) + history + text(f", {end}"), own.week is not None, False)
+    names = dict(number=data(own.name), history=history, airlines=_airlines(b.spoken, "", text, data),
+                 airline=data(b.spoken or theirs.name))
+    counted = f"counted from {_day_month(b.since)} to {upto}"
+    short = f"{{number}}'s own history is still short ({_flights(own.flights)} {counted})"
+    if b.leads == "airline":
+        because = short if own.flights else f"no flight of {{number}} could be {counted}"
+        cancelled = "none" if theirs.cancelled == 0 else _n(theirs.cancelled)
+        week = f", {_all_in(theirs.week)}" if theirs.week is not None else ""
+        line = (f"mostly from {{history}}, because {because}. {{airline}} cancelled {cancelled} of its "
+                f"{_n(theirs.flights)} flights in that time{week}.")
+        return Worked(_fill(text, f"Worked out {line}", **names), False, theirs.week is not None)
+    everyone = "from all airlines at Ben Gurion, because"
+    if own.flights and theirs.flights:
+        line = f"mostly {everyone} {short} and so is {{airlines}} ({_flights(theirs.flights)})."
+    elif own.flights:
+        line = f"mostly {everyone} {short} and none of {{airlines}} could be counted."
+    elif theirs.flights:
+        line = (f"mostly {everyone} no flight of {{number}} could be {counted}, and only {_n(theirs.flights)} of "
+                "{airlines}.")
+    else:
+        line = f"{everyone} no flight of {{number}}, and none of {{airlines}}, could be {counted}."
+    return Worked(_fill(text, f"Worked out {line}", **names), False, False)
+
+
+def _delay_line(b: Basis, text: Callable[[str], str], data: Callable[[str], str]) -> str:
+    """Either version's (W-page-9 to W-page-13, and W-page-16), the same with a flight ahead or none. The new one counts
+    its airline's departures, or its arrivals; the first one, its airline's flights in both directions."""
+    own, theirs = b.number, b.airline
+    ways = "departures" if b.direction == "D" else "arrivals"
+    kind = ways if b.new else "flights"  # what is counted of the airline's
+    names = dict(number=data(own.name), history=_whose(b.spoken, text, data),
+                 airlines=_airlines(b.spoken, "", text, data), counted=_airlines(b.spoken, kind, text, data),
+                 ways=_airlines(b.spoken, ways, text, data))
+    delayed = "none" if own.delayed == 0 else _n(own.delayed)
+    flew = f"this flight's history ({_flights(own.flights)} that flew, {delayed} delayed an hour or more)"
+    short = f"{{number}}'s own history is still short ({_flights(own.flights)} that flew since {_day_month(b.since)})"
+    never = "there's no record yet of {number} flying"
+    everyone = f"from all {ways} at Ben Gurion, because"
+    if b.leads == "number":
+        line = f"from {flew} and " + ("{history}." if b.second == "airline" else f"all {ways} at Ben Gurion.")
+    elif b.leads == "mix":
+        line = f"from a mix: {flew}, {{history}}, and all {ways} at Ben Gurion."
+    elif b.leads == "airline":
+        if theirs.flights == 1:
+            late = "it was" if theirs.delayed else "it wasn't"
+        else:
+            late = {0: "none of them was", 1: "1 of them was"}.get(theirs.delayed, f"{_n(theirs.delayed)} of them were")
+        line = (f"mostly from {'{counted}' if b.new else '{history}'}, because {short if own.flights else never}. "
+                f"{_n(theirs.flights)} of {{counted}} flew, and {late} delayed an hour or more.")
+    elif own.flights and theirs.flights:
+        many = f"1 {kind[:-1]}" if theirs.flights == 1 else f"{_n(theirs.flights)} {kind}"
+        line = f"mostly {everyone} {short} and so is {{airlines}} ({many} that flew)."
+    elif own.flights:
+        line = f"mostly {everyone} {short} and there's no record yet of any of {{counted}}."
+    elif theirs.flights:
+        line = f"mostly {everyone} {never}, and only {_n(theirs.flights)} of {{counted}} flew."
+    else:
+        line = f"{everyone} {never}, or of any of {{ways}}."
+    return _fill(text, f"Worked out {line}", **names)
+
+
+# --- bad weather, where it raised a chance --------------------------------------------------------------------------
+
+WEATHER_CREDIT = "Weather data by Open-Meteo.com."  # linked to WEATHER_URL wherever it stands
+WEATHER_URL = "https://open-meteo.com/"
+_RAISED = {("delays",): "Its chance of a delay is higher because of that.",
+           ("cancellations",): "Its chance of being cancelled is higher because of that.",
+           ("delays", "cancellations"): "Both of its chances are higher because of that."}
+
+
+class WeatherNote(NamedTuple):
+    """Where bad weather is expected for a day's flight, and which of the chances that day shows it raised."""
+    city: str | None  # the other airport's, when the weather is bad there
+    arrival: bool
+    home: bool  # whether it is bad at Ben Gurion
+    raised: tuple[str, ...]  # the halves, in recipe.HALVES' order
+
+
+def bad_weather(note: WeatherNote, text: Callable[[str], str] = str, data: Callable[[str], str] = str) -> str:
+    """W-page-17 to W-page-20."""
+    if note.city is None:
+        where = "at Ben Gurion around this flight's time"
+    elif note.home:
+        where = "at both ends of this flight, Ben Gurion and {city}"
+    else:
+        where = f"in {{city}} around the time this flight is due to {'leave' if note.arrival else 'land'} there"
+    return _fill(text, f"Bad weather is expected {where}. {_RAISED[note.raised]}", city=data(note.city or ""))
 
 
 # --- freshness and other situations ------------------------------------------------------------------------------

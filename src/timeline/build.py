@@ -169,8 +169,10 @@ def render(table: list[dict], obs: list[dict], snaps: list[dict], *, inputs: Fol
                                    inputs if recipe.on else Folder(None), recipe)
     for page, page_rows in sorted(by_page.items()):
         airline = views.page_flight(page_rows, last_check, page_flights[page]).airline
+        shown_there = forecast.page(worked_out, key(page_rows[0]), airline, page_rows,
+                                    views.said(page_rows, airline, records.published), summary.first_record)
         files[page] = views.flight_page(page_rows, partners, others, last_check, records, page_flights[page], by_id,
-                                        forecast.page(worked_out, key(page_rows[0]), airline))
+                                        shown_there)
     for name in ("search.js", "fromhere.js", "style.css"):
         files[name] = (STATIC / name).read_text(encoding="utf-8")
     for name in FONT_FILES:

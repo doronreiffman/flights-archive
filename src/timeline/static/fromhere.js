@@ -112,7 +112,7 @@ function showStretch(line, schedIso, nowMs) {
   [...line.children].forEach((el) => { el.hidden = el !== shown; });
 }
 
-// No day ahead: the no-flight-ahead headline and "Worked out from" line show, and the flight-ahead line hides. The
+// No day ahead: the no-flight-ahead headline and "Worked out from" lines show, and the flight-ahead lines hide. The
 // all-airlines line (`line`, when the page has one) shows its form without a time alone, as built, whatever form an
 // earlier run showed while a day was still ahead.
 function showNoneAhead(support, line) {

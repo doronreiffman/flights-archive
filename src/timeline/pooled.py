@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Hashable, Iterable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date, datetime
 from typing import NamedTuple
 
@@ -35,6 +35,17 @@ class Count(NamedTuple):
 NONE = Count(0, 0)
 
 
+class Cancelled(NamedTuple):
+    """The cancelled flights of a cancellation record: what a page's words say of them beside its count. No chance is
+    worked out from it, and the chance file does not hold it. The first field has the name of the blend's own, so that
+    blend.bad_week reads it."""
+    cancelled_days: tuple[date, ...]  # their Israel days (Flight.day), sorted
+    last_cancelled: datetime | None  # the latest one's scheduled time
+
+
+NONE_CANCELLED = Cancelled((), None)
+
+
 # --- the records -------------------------------------------------------------------------------------
 
 @dataclass(frozen=True)
@@ -46,6 +57,9 @@ class Records:
     airlines: dict[str, dict[tuple[str, str], Count]]  # by half; (airline, direction), for cancellations (airline, "")
     airport: blend.Airport  # closed flights alone, for delays too
     closed_until: datetime  # a flight scheduled by then is closed
+    # the cancelled flights of each cancellation record that has any, by the record's name above: read them through
+    # `cancelled`. The rebuilt nights of learn.py, which make no page, leave it empty
+    gone: dict[tuple, Cancelled] = field(default_factory=dict)
 
 
 def _tally(flights_: Iterable[tuple[Hashable, int]]) -> dict:
@@ -55,6 +69,15 @@ def _tally(flights_: Iterable[tuple[Hashable, int]]) -> dict:
         had = found.get(name, NONE)
         found[name] = Count(had.k + k, had.n + 1)
     return dict(sorted(found.items()))
+
+
+def _gone(flights_: Iterable[tuple[Hashable, counting.Flight, int]]) -> dict:
+    """The cancelled flights of each name, from one (name, flight, k) a flight."""
+    found: dict[Hashable, list[counting.Flight]] = {}
+    for name, f, k in flights_:
+        if k:
+            found.setdefault(name, []).append(f)
+    return {name: Cancelled(tuple(sorted(f.day for f in fs)), max(f.key[2] for f in fs)) for name, fs in found.items()}
 
 
 def _numbers(f: counting.Flight, by_id: dict[str, dict]) -> set[Key]:
@@ -68,13 +91,16 @@ def records(table: list[dict], flights_: list[counting.Flight], blended: blend.R
     by_id = {r["flight_id"]: r for r in table}
     flew = [(f, int(blend.delayed(f, by_id))) for f in flights_ if f.result == "operated"]
     ended = [(f, counting.counted(f).k) for f in flights_ if f.closed and f.result != "unknown"]
+    of_numbers = [(key, f, k) for f, k in ended for key in _numbers(f, by_id)]
+    of_airlines = [((f.airline, ""), f, k) for f, k in ended]
     return Records(
         numbers={DELAYS: {key: Count(t.delayed, t.flew) for key, t in blended.numbers.items()},
-                 CANCELLATIONS: _tally((key, k) for f, k in ended for key in _numbers(f, by_id))},
+                 CANCELLATIONS: _tally((key, k) for key, _, k in of_numbers)},
         airlines={DELAYS: _tally(((f.airline, f.key[0]), k) for f, k in flew),
-                  CANCELLATIONS: _tally(((f.airline, ""), k) for f, k in ended)},
+                  CANCELLATIONS: _tally((name, k) for name, _, k in of_airlines)},
         airport=blended.airport,
-        closed_until=last - counting.CLOSED_AFTER)
+        closed_until=last - counting.CLOSED_AFTER,
+        gone=_gone([*of_numbers, *of_airlines]))
 
 
 def counts(half: str, r: Records, key: Key, airline: str) -> tuple[Count, Count, Count]:
@@ -89,6 +115,11 @@ def counts(half: str, r: Records, key: Key, airline: str) -> tuple[Count, Count,
         raise ValueError(f"the model has no half named {half!r}")
     return (r.numbers[half].get(key, NONE), r.airlines[half].get((airline, side), NONE),
             Count(everyone.cancelled, everyone.flights))
+
+
+def cancelled(r: Records, key: Key, airline: str) -> tuple[Cancelled, Cancelled]:
+    """The cancelled flights behind the first two counts that `counts` gives for cancellations."""
+    return r.gone.get(key, NONE_CANCELLED), r.gone.get((airline, ""), NONE_CANCELLED)
 
 
 # --- the formula -------------------------------------------------------------------------------------

@@ -375,7 +375,8 @@ def bounds(el: dict) -> tuple[int, int]:
 
 
 def pairs_shown(tree: dict, anchor: str) -> list[tuple[int, int]]:
-    return [bounds(p) for p in kid(part(tree, anchor), "chances")["children"] if not p["hidden"]]
+    pairs = [p for p in kid(part(tree, anchor), "chances")["children"] if "pair" in classes(p)]
+    return [bounds(p) for p in pairs if not p["hidden"]]
 
 
 def aa_shown(tree: dict) -> list:
@@ -557,6 +558,64 @@ def test_a_page_a_week_old():
     assert slot(after) == {"none-ahead": [True, True], "flight-ahead worked": [False]} and aa_shown(after) == ["off"]
 
 
+# --- each chance with its own line, and bad weather ----------------------------------------------------
+# Once a half of the forecast model has passed its test, a page has two "Worked out from" lines, each written twice,
+# and a day whose bad weather raised a chance says so inside its chances (docs/forecast-model-words.md, W-page-22).
+
+STORM = {"t": "Bad weather is expected at Ben Gurion.", "l0": "Bad weather is expected in Warsaw."}
+LINES = ["Cancellation: Worked out from...", "Delay: Worked out from..."]
+LINES_NONE = [f"{line} (no flight ahead)" for line in LINES]
+
+
+def with_weather(page: list, *stormy: str) -> list:
+    """`page` with a line for each chance, every day's chances marked as having used the weather, and the bad-weather
+    line after the pairs of each day in `stormy`."""
+    def two(lines: list[str], cls: str, attrs: dict) -> list:
+        return [["p", {**attrs, "class": f"worked upper{cls}"}, lines[0]],
+                ["p", {**attrs, "class": f"worked{cls}"}, lines[1]]]
+
+    def changed(spec: list, day: str | None = None) -> list[list]:
+        tag, attrs, body = spec
+        if attrs.get("class") == "worked":
+            return two(LINES, "", {})
+        if attrs.get("class") == "worked none-ahead":
+            return two(LINES_NONE, " none-ahead", {k: v for k, v in attrs.items() if k == "hidden"})
+        day = attrs["id"] if attrs.get("class") == "day" else day
+        if isinstance(body, list):
+            body = [new for child in body for new in changed(child, day)]
+        if attrs.get("class") == "chances":
+            attrs = {**attrs, "data-weather": "yes" if day in stormy else "no"}
+            body += [["p", {"class": "weather"}, STORM[day]]] if day in stormy else []
+        return [[tag, attrs, body]]
+    return changed(page)[0]
+
+
+def read(tree: dict, cls: str) -> list[str]:
+    """The texts with class `cls` that a reader sees, in page order."""
+    return [el["text"] for el in walk(seen(tree)) if cls in classes(el) and not el["hidden"]]
+
+
+@pytest.mark.parametrize("stormy", [("t",), ("t", "l0"), ("l0",)], ids=["the top day", "both", "the later day"])
+def test_a_later_day_takes_the_top_with_its_own_weather(stormy):
+    """A page read a day after it was built. The passed day's bad-weather line hides with its chances and the day now at
+    the top shows its own or none; the page's lines stay under it. With every day passed both lines are in their
+    no-flight-ahead form."""
+    page = with_weather(flight_page(top=2, later=(26, 50)), *stormy)
+    built, after, _ = run(page, 1)
+    assert read(built, "weather") == read(after, "weather") == [STORM[day] for day in stormy]
+    assert read(built, "worked") == read(after, "worked") == LINES
+    _, after, _ = run(page, 5)  # the top day passed 3 hours ago
+    assert days(after, "now") == ["l0"] and days(after, "past") == ["t", "p1", "p2"]
+    assert read(after, "weather") == [STORM[day] for day in stormy if day != "t"]
+    assert layout(part(after, "l0")) == ["head", "chances", "passed", "support", "own"]
+    assert layout(kid(part(after, "l0"), "chances")) == ["pair"] * 5 + ["weather"] * ("l0" in stormy)
+    assert pairs_shown(after, "l0") == [(12, 24)]
+    assert read(after, "worked") == LINES
+    for clock in (60, 168):
+        _, after, _ = run(page, clock)
+        assert read(after, "weather") == [] and read(after, "worked") == LINES_NONE
+
+
 # --- what the script leaves alone --------------------------------------------------------------------
 
 SCENES = [pytest.param(flight_page(top=9, later=(26, 80)), 5, id="none passed"),
@@ -566,6 +625,7 @@ SCENES = [pytest.param(flight_page(top=9, later=(26, 80)), 5, id="none passed"),
           pytest.param(flight_page(top=2, later=(5,)), 8, id="the last of two passed"),
           pytest.param(flight_page(top=80), 0, id="over 72 hours"),
           pytest.param(flight_page(top=2, later=(26, 50)), 168, id="a week old"),
+          pytest.param(with_weather(flight_page(top=2, later=(26, 50)), "t", "l0"), 5, id="one passed, with weather"),
           pytest.param(no_day_page(), 5, id="no day ahead"),
           pytest.param(other_page(), 5, id="a day page")]
 
@@ -646,6 +706,7 @@ AGAIN = [pytest.param(flight_page(top=9, later=(26, 80)), 0, 5, id="no day passe
          pytest.param(flight_page(top=2, later=(5,)), 3, 8, id="the last of two passes"),
          pytest.param(flight_page(top=80), 0, 30, id="from over 72 hours"),
          pytest.param(flight_page(top=2, later=(26,), past=()), 1, 5, id="into an empty past list"),
+         pytest.param(with_weather(flight_page(top=2, later=(26, 50)), "t", "l0"), 1, 5, id="a stormy day passes"),
          pytest.param(no_day_page(), 0, 30, id="no day ahead"),
          pytest.param(other_page(), 0, 30, id="a day page")]
 

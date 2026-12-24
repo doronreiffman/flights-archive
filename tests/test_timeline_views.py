@@ -16,14 +16,19 @@ from counting_helpers import board
 from model.report import ATTRIBUTION
 from publisher_helpers import OFF
 from test_blend import AP, made
+from test_forecast_free_rules import verdict
 from test_timeline_flights import CLEAN, LAST_FETCH, RESUMES, ey_ly, first, flight, lh, local, os_pair, then, utc
 from test_timeline_words import TO3459_OBS
 from test_timeline_words import israeli_machine  # noqa: F401  (a fixture: run as on the owner's Mac)
 from timeline import blend, build, chances, check, counting, display, flights, forecast, names, views, words
 from timeline.blend import Tally
+from timeline.chances import Three
 from timeline.flights import DayInfo
 from timeline.inputs import Folder
+from timeline.pooled import Cancelled, Count, Figures
 from timeline.rates import Rate
+from timeline.recipe import LIMITS, Recipe, Weights
+from timeline.weather import Flag
 
 TO = dict(airline="TO", flight_no="3459", airline_name="TRANSAVIA FRANCE", airport="ORY", city_en="PARIS",
           city_he="פריז")
@@ -57,10 +62,11 @@ def records_of(fs, updated=LAST_FETCH, airport=AP, **airlines) -> blend.Records:
     return dataclasses.replace(got, airport=airport, airlines=got.airlines | airlines)
 
 
-def page_of(*fs, obs=None, only=None, updated=LAST_FETCH, records=None):
+def page_of(*fs, obs=None, only=None, updated=LAST_FETCH, records=None, recipe=OFF, change=lambda result: result):
     """The flight page of these numbers' rows, or of the rows with flight_id `only` (one, or a set) among them, at the
     last sighting `updated`. Their flights (C1), partners, twins and records (records_of, unless `records` is given)
-    are made of all of them, and its chances as the build works them out, with the forecast's recipe off."""
+    are made of all of them, and its chances as the build works them out, by `recipe`, off unless given; `change` is
+    made to the night's result before the page is given its part of it."""
     table = list(fs)
     keep = {only} if isinstance(only, str) else only
     every = rows(*fs, obs=obs, updated=updated)
@@ -69,8 +75,10 @@ def page_of(*fs, obs=None, only=None, updated=LAST_FETCH, records=None):
     records, flights_ = records or records_of(table, updated), counting.flights(table, updated)
     ahead = build.days_ahead({own[0].page: own}, {own[0].page: flights_}, updated)
     now = chances.moment(table, [], board(updated))._replace(blended=records)
-    worked_out = forecast.work_out(now, ahead, Folder(None), OFF)
-    shown = forecast.page(worked_out, build.key(own[0]), views.page_flight(own, updated, flights_).airline)
+    worked_out = change(forecast.work_out(now, ahead, Folder(None), recipe))
+    airline = views.page_flight(own, updated, flights_).airline
+    shown = forecast.page(worked_out, build.key(own[0]), airline, own, views.said(own, airline, records.published),
+                          date(2026, 10, 27))
     return views.flight_page(own, flights.partners(listed, table), flights.others(listed), updated, records, flights_,
                              {f["flight_id"]: f for f in table}, shown)
 
@@ -1464,8 +1472,10 @@ def test_the_page_holds_every_name_fromhere_js_reads():
     met = Counter()
     walked = {"later and past days": read_as_fromhere(page_of(*fs), met),
               "no day ahead": read_as_fromhere(page_of(fs[3]), met),
-              "no past day": read_as_fromhere(page_of(fs[0]), met)}
-    assert walked == {"later and past days": (3, 1), "no day ahead": (0, None), "no past day": (1, 0)}
+              "no past day": read_as_fromhere(page_of(fs[0]), met),
+              "a line for each chance": read_as_fromhere(lo155_decided(None, *BOTH, flags={"lo1117": BAD}), met)}
+    assert walked == {"later and past days": (3, 1), "no day ahead": (0, None), "no past day": (1, 0),
+                      "a line for each chance": (3, 22)}
     assert set(met) == names, (sorted(set(met) - names), sorted(names - set(met)))
     assert [name for name in sorted(names) if not met[name]] == []
 
@@ -1481,6 +1491,361 @@ def test_a_page_with_no_counted_flight_at_the_airport_carries_no_chances():
     assert shown(div(page, '<div class="support">'))[:2] == [
         "LY 001 so far: 1 flight · none cancelled · none delayed an hour or more",
         "EL AL ISRAEL AIRLINES so far: 1 flight · none cancelled · none delayed an hour or more"]
+
+
+# --- each chance by its half's verdict (docs/forecast-model-words.md, W-page; docs/forecast-model.md, "What the
+# traveller reads") ----------------------------------------------------------------------------------
+
+NEW = Recipe({half: Weights(airline=100, number=20) for half in ("delays", "cancellations")}, LIMITS, None)
+STORMY = Figures(level=1.0, yes=1.4, no=0.98, on=True)
+CANCEL_THREE, DELAY_THREE = Three(0.11, 0.22, 0.33), Three(0.44, 0.55, 0.66)  # each slot's figure tells which it is
+BAD, FINE, NOT_KNOWN = Flag("yes", ("TLV",)), Flag("no", ()), Flag("unknown", ())
+BOTH = ("delays", "cancellations")
+# LOT's flights that the new version counts: 120 closed ones, none cancelled, and 125 arrivals that flew, 2 of them late
+LOT_COUNTED = {"cancellations": {("LO", ""): Count(0, 120)}, "delays": {("LO", "A"): Count(2, 125)}}
+LOT_UPTO = "up to 15 November at 09:46"  # 48 hours before NOV_LAST
+CREDIT = '<a href="https://open-meteo.com/">Weather data by Open-Meteo.com.</a>'
+
+
+def decided(passed=(), failed=(), kept: bool = True, flags=None, airlines=None, **figures: Figures):
+    """For page_of: the night's result with these halves decided, every chance ahead CANCEL_THREE or DELAY_THREE, each
+    day's flag as `flags` gives it by flight_id ("unknown" for the rest), the counts `airlines` gives in place of its
+    rows', and both halves' figures STORMY unless `figures` says."""
+    def change(result: forecast.Result) -> forecast.Result:
+        days = {fid: dataclasses.replace(
+                    day, flag=(flags or {}).get(fid, NOT_KNOWN), cancel=dict.fromkeys(day.cancel, CANCEL_THREE),
+                    delay=chances.NO_CHANCE if day.delay == chances.NO_CHANCE else DELAY_THREE)
+                for fid, day in result.days.items()}
+        records = result.pooled_
+        for half, counts in (airlines or {}).items():
+            records = dataclasses.replace(records, airlines=records.airlines | {half: records.airlines[half] | counts})
+        return dataclasses.replace(
+            result, days=days, pooled_=records, figures={half: figures.get(half, STORMY) for half in BOTH},
+            verdicts={half: verdict(half, passed=half in passed, weather_kept=kept) for half in (*passed, *failed)})
+    return change
+
+
+def lo155_decided(fs=None, *passed: str, airlines=LOT_COUNTED, **kw) -> str:
+    fs = lo155() if fs is None else fs
+    return page_of(*fs, updated=NOV_LAST, records=records_of(fs, NOV_LAST, LO=LOT), recipe=NEW,
+                   change=decided(passed, airlines=airlines, **kw))
+
+
+def worked(page: str) -> list[tuple[str, bool]]:
+    """The page's "Worked out from" lines as a reader sees them, and whether each is hidden."""
+    return [(t, h) for t, h in lines(div(page, '<div class="support">')) if "Worked out" in t]
+
+
+CANCEL_OF_OLD = f"Cancellation: {LO155_WORKED}"
+CANCEL_OF_NEW = (f"Cancellation: Worked out from this flight's history {LOT_UPTO} (none of its 20 flights was "
+                 "cancelled), LOT's history, and how soon it leaves.")
+DELAY_LO155 = ("Delay: Worked out from this flight's history (22 flights that flew, none delayed an hour or more) and "
+               "LOT's history.")
+
+
+@pytest.mark.parametrize("passed, cancel, delay, line", [
+    (("delays",), "11%", "55%", CANCEL_OF_OLD), (("cancellations",), "22%", "44%", CANCEL_OF_NEW),
+    (BOTH, "22%", "55%", CANCEL_OF_NEW)], ids=["the delay alone", "the cancellation alone", "both"])
+def test_each_chance_follows_its_halfs_verdict_with_a_line_of_its_own(passed, cancel, delay, line):
+    """W-page-14 to 16: the figure in each slot, then the two lines, the cancellation first, each written with a flight
+    ahead and without. LOT's 127 flights that flew, both directions, are what the first version's delay line rests on:
+    enough to name LOT's history second."""
+    page = lo155_decided(None, *passed)
+    top = day_block(page, "2026-11-17-1945-WAW")
+    assert shown(div(top, '<div class="chances">')) == [
+        f"Chance it's cancelled: about {cancel}", f"Chance it's delayed an hour or more: about {delay}"]
+    for later in ("2026-11-18-1945-WAW", "2026-11-19-1945-WAW"):
+        assert {t for *_, t in pairs(day_block(page, later))} == {
+            f"Chance it's cancelled: about {cancel} · Chance it's delayed an hour or more: about {delay}"}
+    support = div(top, '<div class="support">')
+    none = line.replace("), LOT's history, and how soon it leaves.", ") and LOT's history.")
+    assert none != line
+    assert worked(page) == [(line, False), (DELAY_LO155, False), (none, True), (DELAY_LO155, True)]
+    assert shown(support)[:3] == [line, DELAY_LO155,
+                                  "LO 155 so far: 22 flights · none cancelled · none delayed an hour or more"]
+    # the lead word in bold, the names as data; the first of two lines leaves the heavy rule to the second
+    assert '<p class="worked upper"><b>Cancellation:</b> Worked out from this flight&#x27;s history' in support
+    assert '<p class="worked"><b>Delay:</b> Worked out from this flight&#x27;s history (22 flights' in support
+    assert '<p class="worked upper none-ahead" hidden><b>Cancellation:</b>' in support
+    assert '<p class="worked none-ahead" hidden><b>Delay:</b>' in support
+    assert 'and <span class="d">LOT</span>&#x27;s history.</p>' in support
+    # no flag known: nothing about the weather
+    assert "eather" not in page and check.WORKED_OUT.search(check.plain(check.strip_tags(page)))
+
+
+def test_with_no_flight_ahead_the_two_lines_show_in_their_other_form():
+    page = lo155_decided(lo155(ahead=()), *BOTH)
+    assert worked(page) == [(f"Cancellation: Worked out from this flight's history {LOT_UPTO} (none of its 20 flights "
+                             "was cancelled) and LOT's history.", False), (DELAY_LO155, False)]
+    assert '<p class="worked upper none-ahead"><b>Cancellation:</b>' in page and 'class="chances"' not in page
+
+
+def test_the_delay_line_is_left_out_when_no_day_ahead_shows_a_delay_chance():
+    """W-page-14: a day already DELAYED shows none. Its no-flight-ahead form stays, for the page script."""
+    for passed in (("delays",), ("cancellations",), BOTH):
+        every = lo155_decided(lo155_late(17, 18, 19), *passed)
+        assert [(t.split(":")[0], h) for t, h in worked(every)] == [("Cancellation", False), ("Cancellation", True),
+                                                                   ("Delay", True)]
+        assert '<p class="worked"><b>Cancellation:</b>' in every  # alone, it keeps the heavy rule
+        one = lo155_decided(lo155_late(17, 18), *passed)  # the 19th shows one
+        assert [(t.split(":")[0], h) for t, h in worked(one)] == [("Cancellation", False), ("Delay", False),
+                                                                 ("Cancellation", True), ("Delay", True)]
+
+
+def test_a_page_that_shows_no_chance_has_no_line_and_no_credit():
+    """The airport has no flight to work a cancellation out from, so the page shows neither chance, though the delay's
+    would have used the weather."""
+    bare = blend.Airport(total=made(0, 0), rows=dict.fromkeys(counting.CHECKPOINTS, made(0, 0)), delay=AP.delay)
+    fs = lo155()
+    page = page_of(*fs, updated=NOV_LAST, records=records_of(fs, NOV_LAST, airport=bare), recipe=NEW,
+                   change=decided(("delays",), flags={"lo1117": BAD}))
+    assert "Chance" not in text(page) and "Worked out" not in text(page) and "eather" not in page
+
+
+def test_who_leads():
+    """Decision 12: the part of the chance that is half or more, looked at in this order; none is, the mix."""
+    w = Weights(airline=100, number=20)
+    cases = {(20, 0): "number", (19, 0): "airport", (19, 100): "mix", (19, 5000): "airline",
+             (5, 400): "airline", (0, 100): "airline", (0, 99): "airport", (0, 0): "airport", (15, 100): "mix",
+             (1000, 5000): "number", (1, 90): "airport", (1, 111): "airline", (1, 110): "mix"}
+    assert {(n, a): forecast.leads(n, a, w) for n, a in cases} == cases
+
+
+def test_a_new_chance_leads_by_the_learned_weights():
+    """14 closed flights and 16 that flew are enough to lead by the first version's 14, and not by a weight of 20: none
+    leads here. The first version's line, beside a new one, keeps its own rule."""
+    fs = lo155()[6:]  # landed on the 16 days to 16 November
+    both = [t for t, h in worked(lo155_decided(fs, *BOTH)) if not h]
+    assert both == [f"Cancellation: Worked out from a mix: this flight's history {LOT_UPTO} (none of its 14 flights was "
+                    "cancelled), LOT's history, all airlines at Ben Gurion, and how soon it leaves.",
+                    "Delay: Worked out from a mix: this flight's history (16 flights that flew, none delayed an hour or "
+                    "more), LOT's history, and all arrivals at Ben Gurion."]
+    assert worked(lo155_decided(fs, "delays"))[0][0] == CANCEL_OF_OLD.replace("22 flights", "16 flights")
+    assert worked(lo155_decided(fs, "cancellations"))[1][0] == DELAY_LO155.replace("22 flights", "16 flights")
+
+
+def first_versions_delay(flew: int, airline_flew: int) -> str:
+    """The delay line of LO 157, `flew` flights of its own, while the delay still comes from the first version."""
+    fs = [flight(f"lo{d:%m%d}", wall(d, 9, 0), outcome="landed", **LO | {"flight_no": "157"})
+          for d in run_of(date(2026, 11, 1), flew)] + [
+        flight("lo1118", wall(date(2026, 11, 18), 9, 0), outcome="open", **LO | {"flight_no": "157"})]
+    theirs = Tally(airline_flew, 0, airline_flew, 0, (), None)
+    page = page_of(*fs, updated=NOV_LAST, records=records_of(fs, NOV_LAST, LO=theirs), recipe=NEW,
+                   change=decided(("cancellations",), airlines={"delays": {("LO", "A"): Count(0, 1000)}}))
+    return worked(page)[1][0]
+
+
+def test_who_leads_the_first_versions_delay():
+    """W-page-16: by 14 and 100 flights that flew, its airline's in both directions, whatever the new weights and the
+    new version's counts; never the mix."""
+    airline = "Delay: Worked out mostly from LOT's history, because LO 157's own history is still short ("
+    everyone = "Delay: Worked out mostly from all arrivals at Ben Gurion, because LO 157's own history is still short ("
+    assert first_versions_delay(14, 100).startswith("Delay: Worked out from this flight's history (14 flights that")
+    assert first_versions_delay(13, 100) == (f"{airline}13 flights that flew since 27 October). 100 of LOT's flights "
+                                             "flew, and none of them was delayed an hour or more.")
+    assert first_versions_delay(13, 99) == (f"{everyone}13 flights that flew since 27 October) and so is LOT's (99 "
+                                            "flights that flew).")
+    assert first_versions_delay(14, 99).startswith("Delay: Worked out from this flight's history (14 flights that")
+
+
+def test_the_new_delay_line_counts_one_direction():
+    """W-page-10, beside the first version's: LOT's 125 arrivals, not its 127 flights that flew."""
+    fs = lo155()[-5:]
+    records = records_of(fs, NOV_LAST, LO=LOT)
+    for passed, theirs in (("delays", "arrivals, because {}. 125 of LOT's arrivals flew"),
+                           ("cancellations", "history, because {}. 127 of LOT's flights flew")):
+        page = page_of(*fs, updated=NOV_LAST, records=records, recipe=NEW,
+                       change=decided((passed,), airlines=LOT_COUNTED))
+        short = "LO 155's own history is still short (2 flights that flew since 27 October)"
+        assert worked(page)[1][0] == (f"Delay: Worked out mostly from LOT's {theirs.format(short)}, and 2 of them were "
+                                      "delayed an hour or more.")
+
+
+def test_who_is_named_second():
+    """After the flight's own history: its airline's with 100 flights counted (its weight), all airlines with 99."""
+    def lines_with(count: int, *passed: str, flew: int = 127) -> list[str]:
+        fs = lo155()
+        airlines = {"cancellations": {("LO", ""): Count(0, count)}, "delays": {("LO", "A"): Count(0, count)}}
+        page = page_of(*fs, updated=NOV_LAST, recipe=NEW, change=decided(passed, airlines=airlines),
+                       records=records_of(fs, NOV_LAST, LO=Tally(flew, 0, flew, 0, (), None)))
+        return [t.partition("), ")[2] or t.partition(") and ")[2] for t, h in worked(page) if not h]
+    assert lines_with(100, *BOTH) == ["LOT's history, and how soon it leaves.", "LOT's history."]
+    assert lines_with(99, *BOTH) == ["all airlines at Ben Gurion, and how soon it leaves.",
+                                     "all arrivals at Ben Gurion."]
+    # the first version's delay by its own weight and counts; its cancellation line names the airline whatever it has
+    assert lines_with(99, "cancellations", flew=100)[1] == "LOT's history."
+    assert lines_with(100, "cancellations", flew=99)[1] == "all arrivals at Ben Gurion."
+    assert lines_with(99, "delays", flew=99)[0] == "LOT's history, and how soon it leaves."
+
+
+TEN = Recipe({half: Weights(airline=100, number=10) for half in BOTH}, LIMITS, None)
+
+
+def lh694_decided(*extra: dict, fs=None) -> str:
+    """LH 694's page once its cancellation chance is new, by a weight of 10 flights for a number: its own lead."""
+    fs = lh694(*extra) if fs is None else fs
+    return page_of(*fs, updated=NOV_LAST, records=records_of(fs, NOV_LAST, LH=LUFTHANSA), recipe=TEN,
+                   change=decided(("cancellations",)))
+
+
+def test_listed_since_reads_the_flights_the_line_counts():
+    """W-page-4: the last cancelled flight the line counts, not the last one known. NOV_LAST is 17 November, 09:46: a
+    flight cancelled on the 16th is not closed yet, so the line counts the one of the 9th and the number has been on the
+    list since."""
+    own = (f"Cancellation: Worked out from this flight's history {LOT_UPTO}: 4 of its 14 flights were cancelled, all "
+           "between 6 and 9 November.")
+    assert (f"{own} It hasn't been on the airport's list since.", False) in worked(lh694_decided())
+    again = flight("lh1116", wall(date(2026, 11, 16), 19, 20), **LH694, **CLEAN)
+    assert worked(lh694_decided(again))[0] == (own, False)
+    # one the airport removed before the 9th is not a sighting since, as for the first version's line
+    gone = flight("lh1110", wall(date(2026, 11, 10), 19, 20), outcome="vanished",
+                  last_seen_at=datetime(2026, 11, 8, 9, 20), **LH694)
+    assert worked(lh694_decided(gone))[0] == (f"{own} It hasn't been on the airport's list since.", False)
+
+
+def test_a_so_far_line_leaves_its_dates_out_only_when_the_line_above_gives_the_same():
+    """The new cancellation line counts closed flights alone, so its bad week can be another than the "so far" line's:
+    each then prints its own."""
+    ours, theirs = "LH 694 so far:", "LUFTHANSA so far:"
+
+    def so_far(page: str) -> dict[str, str]:
+        return {t.partition(" so far:")[0]: t for t in shown(div(page, '<div class="support">')) if " so far:" in t}
+    same = so_far(lh694_decided())
+    assert same["LH 694"] == f"{ours} 14 flights · 4 cancelled · none delayed an hour or more"
+    assert "11 cancelled, all between 6 and 10 November" in same["LUFTHANSA"]
+    # cancelled on the 10th to the 12th, all closed, and on the 16th, not closed yet
+    more = lh694_decided(fs=lh694()[:10] + [flight(f"lh11{d}", wall(date(2026, 11, d), 19, 20), **LH694, **CLEAN)
+                                            for d in (10, 11, 12, 16)])
+    assert "3 of its 13 flights were cancelled, all between 10 and 12 November." in worked(more)[0][0]
+    assert so_far(more)["LH 694"] == (f"{ours} 14 flights · 4 cancelled, all between 10 and 16 November · none delayed "
+                                      "an hour or more")
+    # the line's week is 6 to 8 November and theirs, with a flight not closed yet, 6 to 10
+    fs = [flight("lh1118", wall(date(2026, 11, 18), 9, 0), outcome="open", **LH697)]
+    for days, given in ((run_of(date(2026, 11, 6), 3), "6 and 8"), (run_of(date(2026, 11, 6), 5), "6 and 10")):
+        def change(result: forecast.Result, days=days) -> forecast.Result:
+            records = dataclasses.replace(
+                result.pooled_, airlines=result.pooled_.airlines | {"cancellations": {("LH", ""): Count(9, 170)}},
+                gone={("LH", ""): Cancelled(tuple(days), datetime(2026, 11, 10, 17, 20))})
+            return decided(("cancellations",))(dataclasses.replace(result, pooled_=records))
+        page = page_of(*fs, updated=NOV_LAST, records=records_of(fs, NOV_LAST, LH=LUFTHANSA), recipe=NEW, change=change)
+        assert worked(page)[0][0].endswith(
+            f"Lufthansa cancelled 9 of its 170 flights in that time, all between {given} November.")
+        dates = ", all between 6 and 10 November" if given == "6 and 8" else ""
+        assert so_far(page)["LUFTHANSA"] == f"{theirs} 183 flights · 11 cancelled{dates} · 7 delayed an hour or more"
+
+
+def test_the_next_flights_chance_follows_its_halfs_slot():
+    """No flight ahead, after a pass: the new version's figure, its level in it. LH 694 has flown 10 times, never late,
+    and no other flight of Lufthansa's is in these rows. Its airline: 100 x 149 / 3,029 over 110, 4.47%; its own: 20 x
+    that over 30, 2.98%; three times that is 8.94%."""
+    fs = lh694()
+    level = Figures(level=3.0, yes=1.4, no=0.98, on=True)
+
+    def of(*passed: str, kept: bool = True) -> list[str]:
+        page = page_of(*fs, updated=NOV_LAST, records=records_of(fs, NOV_LAST, LH=LUFTHANSA), recipe=NEW,
+                       change=decided(passed, kept=kept, delays=level, cancellations=level))
+        return shown(div(page, '<div class="none-ahead">'))
+    late, gone = "Chance its next flight is delayed an hour or more: ", "Chance its next flight is cancelled: "
+    assert of() == [f"{gone}about 15%", f"{late}about 3%"]  # the first version's
+    assert of("delays") == of("delays", kept=False) == [f"{gone}about 15%", f"{late}about 9%"]
+    # (4 + 20 x (4 + 100 x 104 / 6,115) / 114) / 34 = 0.14706, by 71 / 4,472 over 104 / 6,115, and three times that
+    assert of("cancellations") == [f"{gone}about 41%", f"{late}about 3%"]
+
+
+# --- bad weather and its credit --------------------------------------------------------------------
+
+LATE_HIGHER = "Its chance of a delay is higher because of that."
+
+
+def weather_lines(page: str) -> list[str]:
+    return [t for t, _ in lines(page) if t.startswith("Bad weather")]
+
+
+def marked(page: str) -> dict[str, str]:
+    """Each day's data-weather, by the day's anchor."""
+    return {el.attrs["id"]: kid.attrs["data-weather"] for el in tree(page).walk() if "day" in el.classes
+            for kid in el.kids if "data-weather" in kid.attrs}
+
+
+def test_the_weather_line_only_where_it_raised_a_chance():
+    """W-page-17 to 20: a flag of yes, for a chance the day shows, its half new with its weather, the figure on, the yes
+    number above 1 and above the no number. Anything less, and nothing is said."""
+    def of(flag: Flag = BAD, fs=None, passed=("delays",), kept: bool = True, delays: Figures = STORMY, **kw) -> list[str]:
+        page = lo155_decided(fs, *passed, kept=kept, flags={"lo1117": flag}, delays=delays, **kw)
+        assert page.count('class="weather"') == len(weather_lines(page))
+        return weather_lines(page)
+    credit = "Weather data by Open-Meteo.com."
+    home = f"Bad weather is expected at Ben Gurion around this flight's time. {LATE_HIGHER} {credit}"
+    away = f"Bad weather is expected in Warsaw around the time this flight is due to leave there. {LATE_HIGHER} {credit}"
+    both = f"Bad weather is expected at both ends of this flight, Ben Gurion and Warsaw. {LATE_HIGHER} {credit}"
+    assert of() == [home] and of(Flag("yes", ("WAW",))) == [away] and of(Flag("yes", ("TLV", "WAW"))) == [both]
+    assert of(FINE) == of(NOT_KNOWN) == []
+    assert of(delays=STORMY._replace(yes=1.0)) == []
+    assert of(delays=STORMY._replace(yes=1.1, no=1.2)) == of(delays=STORMY._replace(yes=1.1, no=1.1)) == []
+    assert of(delays=STORMY._replace(yes=1.1, no=1.0)) == [home]
+    assert of(kept=False) == of(delays=STORMY._replace(on=False)) == of(passed=()) == []
+    assert of(fs=lo155_late(17)) == []  # a day already DELAYED shows the first version's cancellation chance alone
+    # by which chances it raised
+    gone = "Its chance of being cancelled is higher because of that."
+    assert of(passed=("cancellations",)) == [home.replace(LATE_HIGHER, gone)]
+    assert of(passed=BOTH) == [home.replace(LATE_HIGHER, "Both of its chances are higher because of that.")]
+    assert of(passed=BOTH, fs=lo155_late(17)) == [home.replace(LATE_HIGHER, gone)]
+    assert of(passed=BOTH, cancellations=STORMY._replace(yes=0.9)) == [home]
+    assert of(passed=BOTH, delays=STORMY._replace(on=False)) == [home.replace(LATE_HIGHER, gone)]
+
+
+def test_a_departures_weather_line_and_a_flight_to_ben_gurion_itself():
+    """The other airport, Ben Gurion too in three odd rows of the list, is then named once, by W-page-17."""
+    def of(flag: Flag, **kw) -> list[str]:
+        fs = [flight("up", AHEAD, outcome="open", **kw)]
+        return weather_lines(page_of(*fs, recipe=NEW, change=decided(("delays",), flags={"up": flag})))
+    assert of(Flag("yes", ("JFK",)))[0].startswith(
+        "Bad weather is expected in New York around the time this flight is due to land there. Its")
+    assert of(BAD, airport="TLV", city_en="TEL AVIV")[0].startswith(
+        "Bad weather is expected at Ben Gurion around this flight's time. Its")
+
+
+def test_the_weather_line_stands_in_its_days_chances_after_the_pairs():
+    """W-page-22, on the top day and on a later one, so that it moves and hides with its day; the city as data and the
+    credit's link after it."""
+    page = lo155_decided(None, "delays", flags={"lo1117": Flag("yes", ("TLV", "WAW")), "lo1118": Flag("yes", ("WAW",)),
+                                                "lo1119": FINE})
+    for anchor, said in (("2026-11-17-1945-WAW", "at both ends of this flight, Ben Gurion and "),
+                         ("2026-11-18-1945-WAW", "in ")):
+        part = div(day_block(page, anchor), '<div class="chances" data-weather="yes">')
+        after = part[part.rindex("</div>\n<p"):]
+        assert after.startswith(f'</div>\n<p class="weather">Bad weather is expected {said}<span class="d">Warsaw</span>')
+        assert after.endswith(f"{LATE_HIGHER} {CREDIT}</p>\n</div>")
+    assert weather_lines(day_block(page, "2026-11-19-1945-WAW")) == []
+
+
+def test_every_day_that_used_a_flag_is_marked_and_the_credit_stands():
+    """W-page-21: a flag of no is a use too; the credit follows the flight data's source in the footer, and each
+    bad-weather line."""
+    top, second = "2026-11-17-1945-WAW", "2026-11-18-1945-WAW"
+
+    def footer(page: str) -> int:
+        return page[page.index("<footer>"):].count(f"published on data.gov.il. {CREDIT} This site is unofficial")
+    page = lo155_decided(None, "delays", flags={"lo1117": FINE})
+    assert marked(page) == {top: "no"} and weather_lines(page) == []
+    assert page.count(CREDIT) == footer(page) == 1
+    page = lo155_decided(None, "delays", flags={"lo1117": BAD, "lo1118": FINE})
+    assert marked(page) == {top: "yes", second: "no"}
+    assert page.count(CREDIT) == 2 and footer(page) == 1 and len(weather_lines(page)) == 1
+    # a flag that a chance used and that raised nothing
+    page = lo155_decided(None, "delays", flags={"lo1117": BAD}, delays=STORMY._replace(yes=1.0))
+    assert marked(page) == {top: "yes"} and page.count(CREDIT) == footer(page) == 1 and weather_lines(page) == []
+    # none used: not known, no number yet, left out, the first version's, or a chance the day does not show
+    storm = {f"lo11{d}": BAD for d in (17, 18, 19)}
+    for bare in (lo155_decided(None, "delays"), lo155_decided(None, "delays", flags=storm, kept=False),
+                 lo155_decided(None, "delays", flags=storm, delays=STORMY._replace(on=False)),
+                 lo155_decided(None, flags=storm, failed=BOTH),
+                 lo155_decided(lo155_late(17, 18, 19), "delays", flags=storm),
+                 lo155_decided(lo155(ahead=()), *BOTH)):  # no flight ahead
+        assert marked(bare) == {} and "eather" not in bare
+    # the cancellation's use marks a day already DELAYED
+    assert marked(lo155_decided(lo155_late(17), "cancellations", flags={"lo1117": FINE})) == {top: "no"}
+    assert views.layout("t", "", "../", LAST_FETCH) == views.layout("t", "", "../", LAST_FETCH, credit=False)
 
 
 # --- day page --------------------------------------------------------------------------------------
@@ -2765,6 +3130,9 @@ def every_page() -> dict[str, str]:
         "day, numbers listed as cancelled in a flight that departed": bracket_day(),
         "cancellations, a warning by C9": views.cancellations_page(lists(*ey_ly()), LAST_FETCH),
         "cancellations, none": views.cancellations_page([], LAST_FETCH),
+        "a line for each chance, and bad weather": lo155_decided(
+            None, *BOTH, flags={"lo1117": Flag("yes", ("TLV", "WAW")), "lo1118": Flag("yes", ("WAW",)), "lo1119": FINE}),
+        "the cancellation line alone new": lh694_decided(),
     }
 
 

@@ -3,6 +3,7 @@ docs/forecast-model.md, "As it stood then", rule 1): worked out once, for the pa
 as they were while the blend's chance is the one shown; and the folder of stored files the build reads. Made-up models,
 weights and weather. All times are naive UTC."""
 import gzip
+import hashlib
 import inspect
 import json
 import os
@@ -20,15 +21,16 @@ from model import build as model_build
 from model_helpers import write_snapshot
 from publisher import open_meteo
 from publisher_helpers import OFF
+from test_forecast_free_rules import verdict
 from test_forecast_weather import reply
 from test_timeline_build import closing_model, delay_model
 from test_timeline_flights import first, flight, then
 from test_timeline_words import israeli_machine  # noqa: F401  (a fixture: run as on the owner's Mac)
-from timeline import airports, blend, build, chances, counting, forecast, pooled, sentences, words
+from timeline import airports, blend, build, chances, check, counting, forecast, pooled, sentences, trial, words
 from timeline.chances import NO_CHANCE, Day, Three
 from timeline.forecast import PageChances
-from timeline.inputs import Folder, weather_body, weather_key
-from timeline.recipe import HALVES, LIMITS, LIVE, Recipe, Weights
+from timeline.inputs import Folder, verdict_key, weather_body, weather_key
+from timeline.recipe import HALVES, LIMITS, LIVE, Limits, Recipe, Weights
 from timeline.weather import Flag
 
 HOUR = timedelta(hours=1)
@@ -135,7 +137,7 @@ def render(model: tuple, inputs: Path | None = None, recipe: Recipe = ON) -> bui
 
 def by_hand(monkeypatch, model: tuple) -> dict[str, str | bytes]:
     """The site with each page's chances worked out here, by the blend's two functions."""
-    def page(given: tuple, key: blend.Key, airline: str) -> PageChances:
+    def page(given: tuple, key: blend.Key, airline: str, *_) -> PageChances:
         blended, ahead, last = given
         records = blended.numbers[key], blended.airlines[SOLD_BY.get(key, key[0])], blended.airport
 
@@ -182,6 +184,62 @@ def test_with_weights_and_no_start_every_page_is_as_before(models, stored, monke
     assert given and all(three.model not in (None, three.blend) for three in given)  # there was another to show
 
 
+STARTED = Recipe(ON.weights, LIMITS, datetime(2026, 11, 8, 22))  # its test has started, with nothing scored yet
+
+
+def ruled(folder: Path, *verdicts: trial.Verdict) -> Path:
+    """`folder` with these verdicts stored beside its weather."""
+    for v in verdicts:
+        path = folder / verdict_key(v.half)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(trial.body(v))
+    return folder
+
+
+@pytest.mark.parametrize("name", ["closing", "busy"])
+@pytest.mark.parametrize("failed", [(), ("delays",), ("cancellations",), HALVES],
+                         ids=["no verdict", "the delays failed", "the cancellations failed", "both failed"])
+def test_until_a_half_passes_the_page_is_todays(models, tmp_path, monkeypatch, name, failed):
+    """Byte for byte, the whole site: the owner's condition. The weather was kept, the test has started."""
+    folder = ruled(store(tmp_path, *RUNS), *(verdict(half, passed=False) for half in failed))
+    site = render(models[name], folder, STARTED)
+    assert tuple(site.forecast.verdicts) == failed
+    assert site.files == by_hand(monkeypatch, models[name])
+
+
+def test_a_stored_pass_and_the_stored_weather_change_the_pages(models, tmp_path):
+    """From the two stored files to the words: AB 100's flight in 30 hours has strong gusts at Ben Gurion, the figure of
+    the late flights in those storms is on, and the delay's new version holds its slot."""
+    before = render(models["busy"], store(tmp_path, *RUNS), STARTED)
+    after = render(models["busy"], ruled(tmp_path, verdict("delays")), STARTED)
+    figures = after.forecast.figures["delays"]
+    assert figures.on and figures.yes > 1 > figures.no
+    page = after.files[AB100]
+    assert ('<p class="weather">Bad weather is expected at Ben Gurion around this flight&#x27;s time. Its chance of a '
+            'delay is higher because of that. <a href="https://open-meteo.com/">Weather data by Open-Meteo.com.</a></p>'
+            ) in page
+    stormy = after.forecast.days["stormy"]
+    word, figure = words.about(stormy.delay.model).split(" ")
+    assert f'<span class="q">{word}</span> <b class="n">{figure}</b>' in page and stormy.delay.model > stormy.delay.blend
+    # the weather file alone changes the page too: with tonight's gone, nothing is said and nothing credited
+    (tmp_path / weather_key(RUN)).unlink()
+    assert "eather" not in render(models["busy"], tmp_path, STARTED).files[AB100]
+    changed = {path for path in after.files if after.files[path] != before.files[path]}
+    assert changed == {path for path, page in before.files.items() if path.startswith("flight/") and "Worked out" in page}
+    out = tmp_path / "site"
+    build.write_site(after.files, out)
+    assert check.scan(out) == [] and check.missing_notices(out) == []
+
+
+def test_no_byte_of_the_chance_file_changed(models, stored):
+    """What a page's lines need of the records is beside the counts, never in the chance file: this digest is of the file
+    as the code before those lines wrote it (commit d58376e). Its text, since gzip's bytes may change with the machine."""
+    result = render(models["busy"], stored, Recipe(ON.weights, Limits(60, 1000, 1), None)).forecast
+    text = gzip.decompress(result.body(WRITTEN, "a build", "a commit"))
+    assert (len(text), hashlib.sha256(text).hexdigest()) == (
+        5157, "237355f4f1e68bbcc20f9d8b9b3167c3444514ab6c9eba2e5c5367020bb31fad")
+
+
 def test_every_build_reads_the_live_recipe_unless_told():
     for made in (build.render, build.build, build.main):
         assert inspect.signature(made).parameters["recipe"].default is LIVE
@@ -219,7 +277,7 @@ def test_a_page_shows_the_chance_that_holds_each_slot(models, monkeypatch):
         return [figure.split("<")[0] for figure in part[:part.index("</div>")].split('<b class="n">')[1:]]
 
     def shown(**changes) -> str:
-        def page(result: forecast.Result, key: blend.Key, airline: str) -> PageChances:
+        def page(result: forecast.Result, key: blend.Key, airline: str, *_) -> PageChances:
             days = {fid: replace(day, cancel=dict.fromkeys(day.cancel, cancel), delay=delay)
                     for fid, day in result.days.items()}
             return PageChances(days, coming | changes, {"cancellations": "model", "delays": "plain"})

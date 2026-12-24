@@ -22,6 +22,7 @@ from pathlib import Path
 import pytest
 from botocore.exceptions import ClientError
 
+import test_publisher_verdict as verdicts
 import timeline.build
 from model.build import TABLES
 from model.stage import fingerprint
@@ -384,6 +385,23 @@ def test_the_proof_builds_from_the_listed_inputs(check, forecast_state, forecast
     assert "stored weather, chance and verdict files read by both: 2" in out.splitlines()
     assert out.splitlines()[-1] == check.IDENTICAL and err == ""
     assert forecast_state.ops == [("list", "dry-run/"), ("read", NEXT), ("read", WEATHER), ("read", CHANCES)]
+
+
+def test_the_proof_can_fail_on_the_stored_files(check, tmp_path, monkeypatch, capsys):
+    """On a model whose pages change with them: the two sites are identical when this machine builds from the files the
+    dry run lists, and differ in every flight page when its list lacks the verdict."""
+    world = verdicts.follows_a_verdict(tmp_path / "night", monkeypatch)
+    verdicts.night(world, never, mode="dry_run", clock=lambda: NOW + MINUTE)
+    code, out, err = run_main(check, capsys, world.state, world.models, tmp_path / "all", verdicts.build)
+    assert (code, err) == (0, "") and out.splitlines()[-1] == check.IDENTICAL
+    doc = dry_run(world.state, NEXT)
+    listed = [file for file in doc["inputs"] if file["key"] != verdicts.DELAYS]
+    assert len(listed) == len(doc["inputs"]) - 1
+    set_dry_run(world.state, doc | {"inputs": listed}, NEXT)
+    code, out, err = run_main(check, capsys, world.state, world.models, tmp_path / "without it", verdicts.build)
+    pages = sorted(file["key"] for file in doc["files"] if file["key"].startswith("flight/"))
+    assert (code, err) == (1, "") and len(pages) > 20
+    assert [line for line in out.splitlines() if "differs" in line] == [f"differs: {key}" for key in pages]
 
 
 CHANGED = "has changed since the dry run read it"

@@ -449,6 +449,27 @@ def test_links_are_ink():
                 assert decls["color"] == "var(--ink)", (at, part)
 
 
+@pytest.mark.parametrize("width", [1280, 390])
+def test_one_heavy_rule_closes_the_two_worked_out_lines(width):
+    """The rule under a flight page's chances (docs/site-redesign.md, "Look A") closes the slot, so of a line for the
+    cancellation and one for the delay only the lower has it. The upper's rules come after the plain ones and name one
+    class more, so they win at every width."""
+    on = [(sel, decls) for at, sel, decls in RULES if applies(at, width)]
+    assert any(decls.get("border-bottom") == "3px solid var(--ink)" for sel, decls in on if sel == ".worked")
+    assert declared((), ".worked.upper") == {"padding-bottom": "0", "border-bottom": "0"}
+    assert declared((), ".worked.upper + .worked").get("border-top") == "0"
+    assert not [sel for sel, decls in on if "upper" in sel and "3px" in decls.get("border-bottom", "")]
+
+
+def test_the_weather_line_is_plain_text_under_the_chances():
+    """Never red, which is for a cancelled thing, and smaller than the lines on what the chances rest on."""
+    for width in (1280, 390):
+        size = {sel: font_px(decls["font-size"], width) for at, sel, decls in RULES
+                if applies(at, width) and "font-size" in decls and sel in (".weather", ".later .weather", ".worked")}
+        assert size[".later .weather"] <= size[".weather"] <= size[".worked"]
+    assert "color" not in declared((), ".weather")
+
+
 def test_the_heavier_weight_words():
     """docs/site-redesign.md, "Type": column heads, "Updated …", "What changed" and "Pick a day" are ordinary words in
     the heavier weight."""

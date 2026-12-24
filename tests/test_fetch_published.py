@@ -17,6 +17,7 @@ import boto3
 import pytest
 from botocore.exceptions import ClientError, ProfileNotFound
 
+import test_publisher_verdict as verdicts
 from model.build import TABLES
 from nightly.bucket import MemoryBucket, S3Bucket
 from publisher.bucket import MemorySiteBucket
@@ -114,6 +115,27 @@ def test_a_build_from_the_two_folders_is_the_published_site(fetch, night, tmp_pa
     build(out / "model", out / "site", out / "inputs")
     pages = files_in(out / "site")
     assert pages.pop(MARKER) and pages == night.site.objects and len(pages) > 10
+
+
+def test_the_build_follows_the_fetched_files(tool, tmp_path, monkeypatch):
+    """A site whose pages change with the stored files: built from all that is fetched it is the published one, and with
+    the verdict left out every flight page is another."""
+    world, out = verdicts.follows_a_verdict(tmp_path / "night", monkeypatch), tmp_path / "published"
+    assert tool.main(["--state-bucket", STATE_BUCKET, "--model-bucket", MODEL_BUCKET, "--out", str(out)],
+                     opener={STATE_BUCKET: world.state, MODEL_BUCKET: world.models}.__getitem__,
+                     recipe=verdicts.STARTED) == 0
+
+    def pages(name: str) -> dict[str, bytes]:
+        verdicts.build(out / "model", out / name, out / "inputs")
+        built = files_in(out / name)
+        assert built.pop(MARKER)
+        return built
+    assert pages("site") == world.site.objects
+    (out / "inputs" / verdicts.DELAYS).unlink()
+    other = pages("without it")
+    assert other.keys() == world.site.objects.keys()
+    assert {path for path in other if other[path] != world.site.objects[path]} == {
+        path for path in other if path.startswith("flight/")}
 
 
 def test_with_no_file_stored_the_folder_is_there_and_empty(fetch, state, tmp_path):

@@ -241,6 +241,12 @@ main > .table-card { margin-top: 32px; }
 #now .one .fl { margin-bottom: 0; padding-bottom: 10px; }
 #now .one > :nth-child(n+4) { padding-left: var(--gap); border-left: 1px solid var(--ink); }
 .worked { margin-top: 20px; padding-bottom: 20px; border-bottom: 3px solid var(--ink); font-size: 1.375rem; line-height: 1.34; }
+/* A line for each chance: the heavy rule closes the two of them, so the upper one has none. */
+.worked.upper { padding-bottom: 0; border-bottom: 0; }
+.worked.upper + .worked { margin-top: 12px; padding-top: 0; border-top: 0; }
+/* Bad weather, under the chances of the day it raised them on. */
+.weather { margin-top: 16px; max-width: 46em; font-size: 1.1875rem; line-height: 1.4; }
+.later .weather { margin-top: 6px; font-size: 1.0625rem; }
 
 /* The lines in smaller type: whose history it is in the heavier weight, then its counts. */
 .s-line, .aa > p, #now .passed {
@@ -414,6 +420,7 @@ details .quoted { margin-top: 2px; padding-top: 8px; border-top: 1px solid var(-
   #now .one .fv { padding-bottom: 10px; }
   #now .one > :nth-child(n+4) { padding-left: 0; border-left: 0; }
   .worked { margin-top: 4px; padding: 12px 0 14px; border-top: 1px solid var(--ink); font-size: 1.0625rem; line-height: 1.4; }
+  .weather { margin-top: 10px; font-size: 1.0625rem; }
   .s-line, .aa > p, #now .passed { padding: 10px 0 11px; font-size: 1.0625rem; line-height: 1.4; }
   .fresh { padding-top: 12px; font-size: 1.0625rem; }
   #now .own { margin-top: 14px; }

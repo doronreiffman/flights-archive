@@ -10,7 +10,8 @@ import pytest
 from counting_helpers import T, board
 from test_blend import AP, LAST, made, model, number, tally  # noqa: F401  (model is a fixture)
 from timeline import blend, counting, rates
-from timeline.pooled import CAP, Count, Figures, Past, Records, chance, counts, figures, pooled, raw, records
+from timeline.pooled import (CAP, NONE_CANCELLED, Cancelled, Count, Figures, Past, Records, cancelled, chance, counts,
+                             figures, pooled, raw, records)
 from timeline.recipe import Weights
 
 approx = pytest.approx
@@ -130,6 +131,30 @@ def test_a_cancelled_flight_waits_its_48_hours():
     assert later.numbers["cancellations"][LY1] == Count(1, 2)  # a, 48 hours past its time
     assert (blended.numbers[LY1].cancelled, blended.numbers[LY1].flights) == (2, 4)
     assert later.closed_until == T(5, 0)
+
+
+def test_the_cancelled_flights_behind_a_count_are_the_closed_ones():
+    """Their Israel days and the last one's time, for a page's words: of the flights the count holds and no other, so
+    that a bad week and "since" speak of the flights the line counts. The blend's own hold two more."""
+    late = dict(airline="LH", flight_no="694", direction="A")
+    r, blended = of(number("a", T(2, 23), "canceled", **late),  # 01:00 on the 3rd in Israel
+                    number("b", T(1, 9), "canceled", **late), number("c", T(3, 9), **late),
+                    number("d", T(5, 9), "canceled", **late), number("e", T(6, 9), "canceled", **late),  # not closed
+                    number("f", T(3, 12), "canceled", airline="LH", flight_no="695"), number("g", T(3, 13)))
+    lh694 = ("LH", "694", "A")
+    own, theirs = cancelled(r, lh694, "LH")
+    assert own == Cancelled((T(1, 0).date(), T(3, 0).date()), T(2, 23))
+    assert theirs == Cancelled((T(1, 0).date(), T(3, 0).date(), T(3, 0).date()), T(3, 12))  # both directions
+    counted = counts("cancellations", r, lh694, "LH")
+    assert [len(c.cancelled_days) for c in (own, theirs)] == [c.k for c in counted[:2]] == [2, 3]
+    assert len(blended.numbers[lh694].cancelled_days) == 4 and blended.numbers[lh694].last_cancelled == T(6, 9)
+    # the blend's rule for a bad week reads them as it reads its own
+    assert blend.bad_week(own) == (T(1, 0).date(), T(3, 0).date())
+    assert cancelled(r, LY1, "LY") == (NONE_CANCELLED, NONE_CANCELLED) and blend.bad_week(NONE_CANCELLED) is None
+    # one flight under two numbers is each number's, and its airline's once
+    pair, _ = of(*(number(no, T(3, 0), "canceled", airline=airline, flight_no=no)
+                   for airline, no in (("LO", "155"), ("LY", "9255"))))
+    assert cancelled(pair, ("LY", "9255", "D"), "LO") == (Cancelled((T(3, 0).date(),), T(3, 0)),) * 2
 
 
 def test_the_time_left_curve_is_the_blends():

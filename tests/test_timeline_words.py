@@ -1,4 +1,5 @@
 """Every sentence, label and time helper of the redesigned site (docs/site-redesign.md, "Words"). Expected values by hand."""
+import re
 import time
 from datetime import date, datetime, timedelta
 
@@ -825,6 +826,311 @@ def test_the_strip_words():
     assert words.mark_name(date(2026, 11, 17), "UPCOMING") == "Tuesday 17 November, upcoming"
 
 
+# --- a line for each chance, once a half's new version holds its slot (docs/forecast-model-words.md, W-page) ---------
+# Each expected text is the approved one with its slots filled by hand.
+
+SINCE, UPTO = date(2026, 10, 27), datetime(2026, 12, 21, 1, 30)  # the first record's day; 03:30 on the 21st in Israel
+WEEK = (date(2026, 11, 6), date(2026, 11, 9))
+EARLY = "early on 21 December"
+
+
+def worked(half, leads, number, airline, *, spoken="Lufthansa", second="airline", new=True, ahead=True,
+           direction="D", upto=UPTO, listed_since=True) -> words.Worked:
+    return words.worked_line(words.Basis(
+        half=half, new=new, leads=leads, number=number, airline=airline, spoken=spoken, second=second,
+        direction=direction, since=SINCE, upto=upto if new and half == "cancellations" else None, ahead=ahead,
+        listed_since=listed_since))
+
+
+def cancel(leads, number, airline=LH, **kw) -> words.Worked:
+    return worked("cancellations", leads, number, airline, **kw)
+
+
+def delay(leads, number, airline, **kw) -> str:
+    line = worked("delays", leads, number, airline, **kw)
+    assert (line.names_number_week, line.names_airline_week) == (False, False)
+    # the same with a flight ahead or none
+    assert worked("delays", leads, number, airline, **kw | {"ahead": False}) == line
+    return line.text
+
+
+def flown(name, flights, delayed=0):
+    """A record of flights that flew."""
+    return words.History(name, flights, 0, delayed, None)
+
+
+def test_counted_to(israeli_machine):
+    assert words.counted_to(datetime(2026, 12, 21, 3, 59)) == "early on 21 December"  # 05:59 in Israel
+    assert words.counted_to(datetime(2026, 12, 21, 4, 0)) == "21 December at 06:00"
+    assert words.counted_to(datetime(2026, 12, 21, 7, 46, 45)) == "21 December at 09:46"
+    assert words.counted_to(datetime(2026, 12, 20, 22, 0)) == "early on 21 December"  # midnight, the next day's
+    assert words.counted_to(datetime(2026, 12, 20, 21, 59)) == "20 December at 23:59"
+    assert words.counted_to(datetime(2026, 7, 5, 3, 0)) == "5 July at 06:00"  # summer time, UTC+3
+
+
+def test_the_lead_words():
+    """W-page-14."""
+    assert words.LEAD_WORDS == {"cancellations": "Cancellation:", "delays": "Delay:"}
+
+
+def test_w_page_1_and_3_its_own_history_leads():
+    own = f"Worked out from this flight's history up to {EARLY}"
+    for number, counted in ((hist("LO 155", 56), "none of its 56 flights was cancelled"),
+                            (hist("LO 155", 22, 1), "1 of its 22 flights was cancelled"),
+                            (hist("LO 155", 1022, 3), "3 of its 1,022 flights were cancelled"),
+                            (hist("LO 155", 1, 1), "its 1 flight was cancelled"),
+                            (hist("LO 155", 1), "its 1 flight was not cancelled")):
+        assert cancel("number", number, LOT, spoken="LOT") == words.Worked(
+            f"{own} ({counted}), LOT's history, and how soon it leaves.", False, False)
+        assert cancel("number", number, LOT, spoken="LOT", ahead=False) == words.Worked(
+            f"{own} ({counted}) and LOT's history.", False, False)
+    # an airline with fewer flights than its weight: the airport is named in its place
+    few = hist("LO 155", 56)
+    assert cancel("number", few, LOT, second="airport").text == (
+        f"{own} (none of its 56 flights was cancelled), all airlines at Ben Gurion, and how soon it leaves.")
+    assert cancel("number", few, LOT, second="airport", ahead=False).text == (
+        f"{own} (none of its 56 flights was cancelled) and all airlines at Ben Gurion.")
+    assert cancel("number", few, LOT, spoken=None).text.endswith("), its airline's history, and how soon it leaves.")
+    # after 06:00 in Israel the moment has its time
+    assert cancel("number", few, LOT, upto=datetime(2026, 12, 21, 7, 46)).text.startswith(
+        "Worked out from this flight's history up to 21 December at 09:46 (none of")
+
+
+def test_w_page_2_and_4_its_own_history_leads_with_one_bad_week():
+    own = (f"Worked out from this flight's history up to {EARLY}: 4 of its 19 flights were cancelled, all between 6 "
+           "and 9 November.")
+    number = hist("LH 694", 19, 4, 0, WEEK)
+    assert cancel("number", number) == words.Worked(
+        f"{own} Also from Lufthansa's history, and how soon it leaves.", True, False)
+    assert cancel("number", number, second="airport") == words.Worked(
+        f"{own} Also from all airlines at Ben Gurion, and how soon it leaves.", True, False)
+    assert cancel("number", number, ahead=False, listed_since=False) == words.Worked(
+        f"{own} It hasn't been on the airport's list since.", True, False)
+    assert cancel("number", number, ahead=False) == words.Worked(own, True, False)
+    assert "since" not in cancel("number", number, listed_since=False).text  # a flight ahead is on the list
+
+
+def test_w_page_5_its_airline_leads():
+    short = f"because LH 697's own history is still short (2 flights counted from 27 October to {EARLY})."
+    first = f"Worked out mostly from Lufthansa's history, {short}"
+    for ahead in (True, False):
+        assert cancel("airline", hist("LH 697", 2, 1), ahead=ahead) == words.Worked(
+            f"{first} Lufthansa cancelled 11 of its 183 flights in that time, all between 6 and 10 November.",
+            False, True)
+    assert cancel("airline", hist("LH 697", 2, 2, 0, WEEK), hist("LUFTHANSA", 1624, 10)) == words.Worked(
+        f"{first} Lufthansa cancelled 10 of its 1,624 flights in that time.", False, False)
+    assert cancel("airline", hist("LH 697", 2), hist("LUFTHANSA", 183)).text == (
+        f"{first} Lufthansa cancelled none of its 183 flights in that time.")
+    assert f"is still short (1 flight counted from 27 October to {EARLY})." in cancel("airline", hist("LH 697", 1)).text
+    assert cancel("airline", hist("LH 697", 0), hist("LUFTHANSA", 183)).text == (
+        "Worked out mostly from Lufthansa's history, because no flight of LH 697 could be counted from 27 October to "
+        f"{EARLY}. Lufthansa cancelled none of its 183 flights in that time.")
+    # no spoken name: the airport's own
+    assert cancel("airline", hist("IZ 992", 2), hist("ARKIA ISRAELI AIRLINES", 140, 1), spoken=None).text == (
+        "Worked out mostly from its airline's history, because IZ 992's own history is still short (2 flights counted "
+        f"from 27 October to {EARLY}). ARKIA ISRAELI AIRLINES cancelled 1 of its 140 flights in that time.")
+
+
+def test_w_page_6_and_7_all_flights_lead():
+    everyone = "from all airlines at Ben Gurion, because"
+    for ahead in (True, False):
+        def of(number: int, airline: int, **kw) -> words.Worked:
+            return cancel("airport", hist("LH 697", number), hist("LUFTHANSA", airline), ahead=ahead, **kw)
+        short = f"LH 697's own history is still short (2 flights counted from 27 October to {EARLY})"
+        assert of(2, 40) == words.Worked(
+            f"Worked out mostly {everyone} {short} and so is Lufthansa's (40 flights).", False, False)
+        assert of(1, 1).text == (
+            f"Worked out mostly {everyone} LH 697's own history is still short (1 flight counted from 27 October to "
+            f"{EARLY}) and so is Lufthansa's (1 flight).")
+        assert of(2, 40, spoken=None).text.endswith("and so is its airline's (40 flights).")
+        # its airline with none, the number with some (the owner, 2026-12-24)
+        assert of(2, 0).text == f"Worked out mostly {everyone} {short} and none of Lufthansa's could be counted."
+        assert of(0, 40).text == (f"Worked out mostly {everyone} no flight of LH 697 could be counted from 27 October "
+                                  f"to {EARLY}, and only 40 of Lufthansa's.")
+        assert of(0, 0).text == (f"Worked out {everyone} no flight of LH 697, and none of Lufthansa's, could be "
+                                 f"counted from 27 October to {EARLY}.")
+
+
+def test_w_page_8_none_leads():
+    mix = f"Worked out from a mix: this flight's history up to {EARLY}"
+    number = hist("LH 697", 12, 3)
+    assert cancel("mix", number) == words.Worked(
+        f"{mix} (3 of its 12 flights were cancelled), Lufthansa's history, all airlines at Ben Gurion, and how soon it "
+        "leaves.", False, False)
+    assert cancel("mix", number, ahead=False) == words.Worked(
+        f"{mix} (3 of its 12 flights were cancelled), Lufthansa's history, and all airlines at Ben Gurion.",
+        False, False)
+    bad = hist("LH 697", 12, 3, 0, WEEK)
+    assert cancel("mix", bad) == words.Worked(
+        f"{mix} (3 of its 12 flights were cancelled, all between 6 and 9 November), Lufthansa's history, all airlines "
+        "at Ben Gurion, and how soon it leaves.", True, False)
+    assert cancel("mix", bad, ahead=False, listed_since=False).text == (
+        f"{mix} (3 of its 12 flights were cancelled, all between 6 and 9 November), Lufthansa's history, and all "
+        "airlines at Ben Gurion.")
+    for cancelled, said in ((1, "its 1 flight was cancelled"), (0, "its 1 flight was not cancelled")):
+        one = cancel("mix", hist("LH 697", 1, cancelled), spoken=None).text
+        assert f"{mix} ({said}), its airline's history, " in one
+
+
+def test_w_page_9_a_delays_own_history_leads():
+    for number, counted in ((flown("LH 697", 22), "22 flights that flew, none delayed an hour or more"),
+                            (flown("LH 697", 1022, 3), "1,022 flights that flew, 3 delayed an hour or more"),
+                            (flown("LH 697", 1, 1), "1 flight that flew, 1 delayed an hour or more"),
+                            (flown("LH 697", 1), "1 flight that flew, none delayed an hour or more")):
+        for new in (True, False):  # W-page-16: it serves the first version as it is
+            assert delay("number", number, flown("LUFTHANSA", 203), new=new) == (
+                f"Worked out from this flight's history ({counted}) and Lufthansa's history.")
+    own = "Worked out from this flight's history (22 flights that flew, none delayed an hour or more) and "
+    few = flown("LUFTHANSA", 40)
+    assert delay("number", flown("LH 697", 22), few, spoken=None) == f"{own}its airline's history."
+    assert delay("number", flown("LH 697", 22), few, second="airport") == f"{own}all departures at Ben Gurion."
+    assert delay("number", flown("LH 697", 22), few, second="airport", direction="A") == (
+        f"{own}all arrivals at Ben Gurion.")
+
+
+def test_w_page_10_a_delays_airline_leads():
+    short = "because LH 697's own history is still short (2 flights that flew since 27 October)."
+    assert delay("airline", flown("LH 697", 2), flown("LUFTHANSA", 203, 9)) == (
+        f"Worked out mostly from Lufthansa's departures, {short} 203 of Lufthansa's departures flew, and 9 of them "
+        "were delayed an hour or more.")
+    assert delay("airline", flown("LH 697", 2), flown("LUFTHANSA", 1203, 1), direction="A") == (
+        f"Worked out mostly from Lufthansa's arrivals, {short} 1,203 of Lufthansa's arrivals flew, and 1 of them was "
+        "delayed an hour or more.")
+    assert delay("airline", flown("LH 697", 0), flown("LUFTHANSA", 203)) == (
+        "Worked out mostly from Lufthansa's departures, because there's no record yet of LH 697 flying. 203 of "
+        "Lufthansa's departures flew, and none of them was delayed an hour or more.")
+    assert "(1 flight that flew since 27 October)" in delay("airline", flown("LH 697", 1), flown("LUFTHANSA", 203))
+    one = "Worked out mostly from its airline's departures, because there's no record yet of LH 697 flying. "
+    assert delay("airline", flown("LH 697", 0), flown("LUFTHANSA", 1, 1), spoken=None) == (
+        f"{one}1 of its airline's departures flew, and it was delayed an hour or more.")
+    assert delay("airline", flown("LH 697", 0), flown("LUFTHANSA", 1), spoken=None) == (
+        f"{one}1 of its airline's departures flew, and it wasn't delayed an hour or more.")
+
+
+def test_w_page_11_and_12_all_flights_lead_a_delay():
+    short = "LH 697's own history is still short (2 flights that flew since 27 October)"
+    departures = "from all departures at Ben Gurion, because"
+    assert delay("airport", flown("LH 697", 2), flown("LUFTHANSA", 40)) == (
+        f"Worked out mostly {departures} {short} and so is Lufthansa's (40 departures that flew).")
+    assert delay("airport", flown("LH 697", 2), flown("LUFTHANSA", 1)) == (
+        f"Worked out mostly {departures} {short} and so is Lufthansa's (1 departure that flew).")
+    assert delay("airport", flown("LH 697", 1), flown("LUFTHANSA", 1), direction="A") == (
+        "Worked out mostly from all arrivals at Ben Gurion, because LH 697's own history is still short (1 flight that "
+        "flew since 27 October) and so is Lufthansa's (1 arrival that flew).")
+    # its airline with none, the number with some (the owner, 2026-12-24)
+    assert delay("airport", flown("LH 697", 2), flown("LUFTHANSA", 0)) == (
+        f"Worked out mostly {departures} {short} and there's no record yet of any of Lufthansa's departures.")
+    assert delay("airport", flown("LH 697", 0), flown("LUFTHANSA", 40)) == (
+        f"Worked out mostly {departures} there's no record yet of LH 697 flying, and only 40 of Lufthansa's departures "
+        "flew.")
+    for new in (True, False):  # W-page-16: it serves the first version as it is
+        assert delay("airport", flown("LH 697", 0), flown("LUFTHANSA", 0), new=new) == (
+            f"Worked out {departures} there's no record yet of LH 697 flying, or of any of Lufthansa's departures.")
+    assert delay("airport", flown("LH 697", 0), flown("LUFTHANSA", 0), spoken=None, direction="A") == (
+        "Worked out from all arrivals at Ben Gurion, because there's no record yet of LH 697 flying, or of any of its "
+        "airline's arrivals.")
+
+
+def test_w_page_13_none_leads_a_delay():
+    mix = "Worked out from a mix: this flight's history "
+    assert delay("mix", flown("LH 697", 12, 3), flown("LUFTHANSA", 203)) == (
+        f"{mix}(12 flights that flew, 3 delayed an hour or more), Lufthansa's history, and all departures at Ben "
+        "Gurion.")
+    assert delay("mix", flown("LH 697", 1), flown("LUFTHANSA", 203), spoken=None, direction="A") == (
+        f"{mix}(1 flight that flew, none delayed an hour or more), its airline's history, and all arrivals at Ben "
+        "Gurion.")
+
+
+def test_w_page_15_the_first_versions_cancellation_line_is_todays():
+    """Every form as it is, with no "up to": its lead word stands beside it."""
+    bad = hist("LH 694", 14, 4, 0, LH694.week)
+    for number, airline, spoken in ((LO155, LOT, "LOT"), (hist("LH 695", 21, 3), LH, None), (bad, LH, "Lufthansa"),
+                                    (hist("LH 697", 2, 1), LH, "Lufthansa"), (hist("LO 157", 5), LOT, "LOT"),
+                                    (hist("IZ 992", 2), hist("ARKIA", 40), None), (hist("XX 1", 0), hist("XX", 0), None)):
+        for ahead in (True, False):
+            for listed_since in (True, False):
+                assert cancel("number", number, airline, spoken=spoken, new=False, ahead=ahead,
+                              listed_since=listed_since) == line(number, airline, spoken, ahead, listed_since)
+
+
+def test_w_page_16_the_first_versions_delay_line():
+    """Its airline's flights in both directions: "history" and "flights" in place of "departures"."""
+    short = "because LH 697's own history is still short (2 flights that flew since 27 October)"
+    never = "because there's no record yet of LH 697 flying"
+
+    def first(leads, number, airline, **kw):
+        return delay(leads, flown("LH 697", number), flown("LUFTHANSA", *airline), new=False, **kw)
+    assert first("airline", 2, (203, 9)) == (
+        f"Worked out mostly from Lufthansa's history, {short}. 203 of Lufthansa's flights flew, and 9 of them were "
+        "delayed an hour or more.")
+    assert first("airline", 0, (203, 1), direction="A") == (
+        f"Worked out mostly from Lufthansa's history, {never}. 203 of Lufthansa's flights flew, and 1 of them was "
+        "delayed an hour or more.")
+    assert first("airline", 0, (203,), spoken=None).startswith(f"Worked out mostly from its airline's history, {never}.")
+    everyone = "Worked out mostly from all departures at Ben Gurion,"
+    assert first("airport", 2, (40,)) == f"{everyone} {short} and so is Lufthansa's (40 flights that flew)."
+    assert first("airport", 2, (1,)) == f"{everyone} {short} and so is Lufthansa's (1 flight that flew)."
+    assert first("airport", 2, (0,)) == f"{everyone} {short} and there's no record yet of any of Lufthansa's flights."
+    assert first("airport", 0, (40,)) == f"{everyone} {never}, and only 40 of Lufthansa's flights flew."
+
+
+def test_the_names_in_a_line_go_through_data_and_the_rest_through_text():
+    """Taken out of every form, the names leave the site's own words, each once through `text`."""
+    records = [(n, a) for n in (0, 1, 2, 30) for a in (0, 1, 2, 300)]
+    for half in ("cancellations", "delays"):
+        for leads in ("number", "airline", "airport", "mix"):
+            for spoken in ("O'Air", None):
+                for n, a in records:
+                    b = words.Basis(half, True, leads, hist("X' 1", n), hist("O'AIR LTD", a), spoken, "airline", "D",
+                                    SINCE, UPTO, True, True)
+                    marked = words.worked_line(b, lambda s: s.replace("'", "’"), lambda s: f"<{s}>").text
+                    plain = words.worked_line(b).text
+                    assert marked.replace("<", "").replace(">", "").replace("’", "'") == plain
+                    assert "'" not in re.sub(r"<[^>]*>", "", marked), marked
+                    assert set(re.findall(r"<([^>]*)>", marked)) <= {"X' 1", "O'Air", "O'AIR LTD"}
+
+
+def note(city=None, home=False, arrival=False, raised=("delays",)) -> str:
+    return words.bad_weather(words.WeatherNote(city=city, arrival=arrival, home=home, raised=raised))
+
+
+def test_w_page_17_to_20_the_bad_weather_line():
+    late = "Its chance of a delay is higher because of that."
+    assert note(home=True) == f"Bad weather is expected at Ben Gurion around this flight's time. {late}"
+    assert note(home=True, arrival=True) == note(home=True)
+    assert note(city="Warsaw") == (
+        f"Bad weather is expected in Warsaw around the time this flight is due to land there. {late}")
+    assert note(city="Warsaw", arrival=True) == (
+        f"Bad weather is expected in Warsaw around the time this flight is due to leave there. {late}")
+    for arrival in (True, False):
+        assert note(city="Warsaw", home=True, arrival=arrival) == (
+            f"Bad weather is expected at both ends of this flight, Ben Gurion and Warsaw. {late}")
+    assert note(home=True, raised=("cancellations",)).endswith(
+        "time. Its chance of being cancelled is higher because of that.")
+    assert note(home=True, raised=("delays", "cancellations")).endswith(
+        "time. Both of its chances are higher because of that.")
+    marked = words.bad_weather(words.WeatherNote("Côte d'Azur", False, True, ("delays",)), lambda s: s.upper(),
+                               lambda s: f"<{s}>")
+    assert marked == (f"BAD WEATHER IS EXPECTED AT BOTH ENDS OF THIS FLIGHT, BEN GURION AND <Côte d'Azur>. "
+                      f"{late.upper()}")
+
+
+def test_w_page_21_the_credit():
+    assert (words.WEATHER_CREDIT, words.WEATHER_URL) == ("Weather data by Open-Meteo.com.", "https://open-meteo.com/")
+
+
+def every_new_line() -> list[str]:
+    """Every form of the two lines, for the upload check: each lead, with none, one, some and many flights."""
+    counts = (0, 1, 2, 300)
+    leading = ("number", "airline", "airport", "mix")
+    return [words.worked_line(words.Basis(half, new, leads, hist("LH 697", n, k, k, WEEK if k > 1 else None),
+                                          hist("LUFTHANSA", a, k, k, WEEK if k > 1 else None), spoken, second, d,
+                                          SINCE, UPTO, ahead, False)).text
+            for half in words.LEAD_WORDS for new in (True, False) for leads in leading
+            for n in counts for a in counts for k in (0, 1, 2) for spoken in ("Lufthansa", None)
+            for second in ("airline", "airport") for d in "DA" for ahead in (True, False)]
+
+
 def figure_texts() -> list[str]:
     """What the figure-carrying lines say over this section's cases, for the upload check."""
     day = date(2026, 10, 27)
@@ -852,6 +1158,10 @@ def figure_texts() -> list[str]:
         for ahead in (True, False):
             texts.append(words.worked_out(q, w, spoken, ahead, False).text)
         texts += words.so_far(q, True)
+    texts += [f"{lead} {t}" for lead in words.LEAD_WORDS.values() for t in every_new_line()]
+    texts += [f"{note(city, home, arrival, raised)} {words.WEATHER_CREDIT}"
+              for city, home in ((None, True), ("Warsaw", False), ("Warsaw", True)) for arrival in (True, False)
+              for raised in (("delays",), ("cancellations",), ("delays", "cancellations"))]
     return texts
 
 

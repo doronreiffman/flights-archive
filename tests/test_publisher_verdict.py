@@ -40,7 +40,7 @@ from test_publisher_forecast import CHANCES, PLACES, RUN, Service, bad, never, p
 from test_publisher_handler import (NOTE, SECOND, STATE, SUMMARY_KEYS, World, next_build, prime_state, site_writes,
                                     state_doc)
 from test_timeline_flights import first, flight, then
-from timeline import blend, chances, forecast, inputs, pooled, trial
+from timeline import airports, blend, chances, forecast, inputs, pooled, trial
 from timeline.chances import InputError, Three
 from timeline.inputs import chances_key, verdict_key, weather_body, weather_key
 from timeline.recipe import HALVES, LIMITS, Recipe
@@ -391,6 +391,21 @@ def stored(state: MemoryBucket, half: str, **changes) -> bytes:
     body = trial.body(made_up(half, **changes))
     state.force(verdict_key(half), body)
     return body
+
+
+def follows_a_verdict(root: Path, patch: pytest.MonkeyPatch) -> World:
+    """A published night whose pages change with its stored files, for the tests of the scripts that build a site again
+    from them: made_model in place of every downloaded one while `patch` lasts, and a stored pass of the delays, by
+    which every flight page gives the new version's chance of a delay and its line."""
+    for module in (timeline.build, forecast_files):
+        patch.setattr(module, "load", lambda model_dir: made_model())
+    for code, position in PLACES.items():
+        patch.setitem(airports.POSITIONS, code, position)
+    world = World(config(root), model_bucket(small_model(root)), MemorySiteBucket(),
+                  MemoryBucket(STATE_BUCKET, {OLD: old_chances()}))
+    stored(world.state, "delays")
+    assert night(world)["action"] == "published" and b"<b>Delay:</b> Worked out" in world.site.objects[LH100]
+    return world
 
 
 def test_an_unchanged_run_sends_a_waiting_verdicts_email(world):  # noqa: F811
