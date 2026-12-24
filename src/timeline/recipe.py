@@ -34,7 +34,9 @@ class Limits(NamedTuple):
 
 
 LIMITS = Limits(60, 400, 1)  # by the count of scripts/weather_limits.py, 2026-12-24, before any result was set beside them
-WEIGHTS: dict[str, Weights] = {}  # by half; learned once, before the tag
+# By half; learned once, before the tag, on the lists up to 24 December 2026, 01:32 UTC (timeline.learn).
+WEIGHTS: dict[str, Weights] = {"delays": Weights(airline=20, number=10),
+                               "cancellations": Weights(airline=500, number=200)}
 
 
 @dataclass(frozen=True)

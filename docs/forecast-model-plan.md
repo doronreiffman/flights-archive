@@ -779,6 +779,10 @@ Every AWS command uses `--profile flights-sam --region il-central-1`, after `aws
 
 49. **The bad-weather limits stand at gusts of 60 km/h, visibility under 400 metres and 1 cm of snow**, my call for now: they can move until the tag. The count stopped where its rule says I decide: visibility had moved three times and four airports were still above 1 in 5. Grenoble's eight flights fall on two foggy days; without Grenoble the count takes the same three steps to the same end. A step more, to 200 metres, would leave only Grenoble above, and flag 3.5% of the flights at the airports counted, Ben Gurion aside, instead of 5.3%. The tests that spelled out the old limit now hold limits of their own, so that the recipe's can move.
 
+**2026-12-24, during Task 23.**
+
+50. **The weights are 20 for the airline and 10 for the number for delays, 500 and 200 for cancellations**, accepted by me that day. 500 is the highest value the design tries, so I was asked whether to go on, and did; the range was not widened after a result had been seen. With weights this large a cancellation's chance rests mostly on its airline and on all flights: a number's own history leads only from 200 closed flights, and the longest that day held 59 flights that flew. For delays the lead over the blend is small, as the design expected.
+
 ## Questions for the owner
 
 1. **Should the new steps run for some nights before the rules are frozen?** Recommended: yes, until five nights in a row are clean, whatever that takes. It costs about a quarter of a cent a night and moves the start by those nights. Without it the first real night is also the first time AWS calls the weather service and writes a chance file, and a fault then found in a held file costs a whole version. During those nights "How this works" still says "The site doesn't look at the weather or the news": true of every chance it shows, though the site is already fetching weather. If you would rather change it first, W-how-8's first line names no tag and can go live with M4. If you say no to the rehearsal, Task 26 shrinks to its deploy, drill, dry run and proof.

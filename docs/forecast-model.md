@@ -4,7 +4,7 @@ Grade: it runs unattended every night and shows public figures, so it gets teste
 
 Cost: about 8 cents a month added at list price, about 30 cents a year on ("Cost"). No new stack, function, schedule or dependency.
 
-Status: a design, approved by me on 2026-12-23. Written that day by an agent (Fable 5.2) to my decisions of that day and reviewed the same day by a fresh one (Opus 5.6), then by a second outside reader whose findings another agent (Fable 5.2) checked. What held up is folded in, with my answers to the questions the reviews left. Both halves, their test, decision night and their pages are built and switched off; no weight is learned yet. "(designer's call)" marks what the design chose by itself.
+Status: a design, approved by me on 2026-12-23. Written that day by an agent (Fable 5.2) to my decisions of that day and reviewed the same day by a fresh one (Opus 5.6), then by a second outside reader whose findings another agent (Fable 5.2) checked. What held up is folded in, with my answers to the questions the reviews left. Both halves, their test, decision night and their pages are built; the weights were learned on 2026-12-24 ("What is learned, and when"). Until the start of the test no page changes. "(designer's call)" marks what the design chose by itself.
 
 Data: flights from the Israel Airports Authority, published on data.gov.il (dataset `flydata`); weather from Open-Meteo. Counts are of archived boards, not official figures. (M) marks a count made for this design on model build `20261210T074913Z-6beddde9` ("Sources").
 
@@ -56,6 +56,8 @@ For delays, a flight once the list has shown it departed or landed, as the blend
 ## What is learned, and when
 
 **Once, before the tag: the weights A and N**, one pair for each half (designer's call). Each past flight in the 24-hour row gets the chance the formula without the level and the weather would have given it on the last night before its 24-hour point, from the records as they stood then. The Brier score, the average squared gap between a chance and what happened (1 or 0), is taken over them; lower is better. Each weight is tried at 5, 10, 20, 50, 100, 200 and 500, and the pair with the lowest score wins (on a tie, the larger). The blend's own formula is scored beside the winner on the same nights. If 5 or 500 wins, or the winner is not ahead of the blend, I am told before the tag. The cancellation half's scores stay out of the repository until the frozen record's gate. The winning pair is written into the tagged code and stays for the whole version, so a chance never moves overnight because a weight did.
+
+Learned on 2026-12-24, on the lists up to 01:32 UTC that day, and accepted by me: for delays 20 for the airline and 10 for the number; for cancellations 500 and 200. The delay pair's score was 0.070309 and the blend's 0.070474, over 17,300 flights from the records of 53 nights. That lead is small enough to be luck: over nights drawn again at random it runs from 0.00004 behind to 0.00038 ahead (95%), and it was ahead on 34 of the 53. None of those flights was already an hour late on its night's list. For cancellations 500 is the highest value tried. I was told, as the rule asks, and went on.
 
 **Every night, from that night's data model:**
 
