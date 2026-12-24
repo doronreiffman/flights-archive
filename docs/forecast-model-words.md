@@ -154,6 +154,9 @@ If both halves drop the weather and the fetch ends, the paragraph becomes:
 
 > In place of a range, the words “Worked out from” at the top of a flight's page say what a chance rests on:
 
+Later in the same paragraph, "The lines below it give plain counts" becomes:
+> The lines below give plain counts
+
 **W-how-4.** Today, `src/timeline/views.py:676`: "This site shows only what is worked out from them."
 > This site shows what is worked out from them, never the saved versions themselves.
 
@@ -179,7 +182,7 @@ Today, `src/timeline/views.py:615`: "A tested version is planned to take this on
 > A new version was written to take this one's place. Its test is described below, under “The test of the new version”.
 
 When only the delay is new, the cancellation's text keeps the second of these three, and its first paragraph (`:608`) speaks for that chance alone, since the delay may use the weather:
-> It only counts what the airport's list has shown. The chance of being cancelled comes from three histories: the flight number's own, its airline's, and all flights at Ben Gurion. Each is a count of flights that flew and flights that were marked cancelled. This chance doesn't use the weather or the news.
+> The first version only counts what the airport's list has shown. The chance of being cancelled comes from three histories: the flight number's own, its airline's, and all flights at Ben Gurion. Each is a count of flights that flew and flights that were marked cancelled. This chance doesn't use the weather or the news.
 
 **W-how-9. When a chance is new, a first paragraph** (D or C), by state of the two halves. Under it, the block of each chance, the cancellation first.
 Delay passed, cancellation undecided:
@@ -284,7 +287,7 @@ Pass:
 > Delays: the new version passed, on {verdict date}. The chance of a delay on this site now comes from it.
 
 Fail:
-> Delays: the new version did not pass, on {verdict date}. The chance of a delay on this site still comes from the first version. This version won't get a second try. A later one would be a new test, on new flights.
+> Delays: the new version did not pass, on {verdict date}. The chance of a delay on this site still comes from the first version. The new version won't get a second try. A later one would be a new test, on new flights.
 
 Both:
 > The test took in {T} flights that flew, scheduled up to {close date}. {K} of them were delayed an hour or more.
@@ -300,15 +303,15 @@ Both:
 
 > The average error: not passed. The new version's is {B}, and the first version's is {B1}. It had to be lower.
 
-> The highest chances: passed. Of the {t} flights with the new version's highest chances, {x} were delayed. Of the first version's {t}, {y} were.
+> The highest chances: passed. Of the {t} flights with the new version's highest chances, {x} were delayed. Of the {t} with the first version's highest chances, {y} were.
 
-> The highest chances: not passed. Of the {t} flights with the new version's highest chances, {x} were delayed. Of the first version's {t}, {y} were.
+> The highest chances: not passed. Of the {t} flights with the new version's highest chances, {x} were delayed. Of the {t} with the first version's highest chances, {y} were.
 
 One line under them, once on the page, under the first half's results:
 > An error is the gap between a chance and what happened, multiplied by itself, so that a big miss counts for more.
 
 When a count in the last line is not whole, one more under it:
-> Some flights had exactly the same chance at the cut, so each of them counts as part of a flight. That is why a number here can have a decimal.
+> Where the one flight in ten ends, some flights had exactly the same chance, so each of them counts as part of a flight. That is why a number here can have a decimal.
 
 Figures print with as many decimals as it takes for the two sides of a comparison to differ, or the page would say "passed" over two equal numbers.
 
@@ -320,7 +323,7 @@ Figures print with as many decimals as it takes for the two sides of a compariso
 > On average error, the two came out level.
 
 **W-how-24. The weather's own result**, in every verdict: kept, left out, or level.
-> The weather stayed in. With it, the new version's average error was {Bw}. Without it, it was {Bo}. That's enough to keep it, but it doesn't prove that it helps.
+> The weather stayed in the new version. With it, the new version's average error was {Bw}. Without it, it was {Bo}. That's enough to keep it, but it doesn't prove that it helps.
 
 > The weather was left out. With it, the new version's average error was {Bw}. Without it, it was {Bo}. It didn't help, so the results here are for the new version without it.
 
@@ -338,7 +341,9 @@ Figures print with as many decimals as it takes for the two sides of a compariso
 A cell reads "14 (4.2%)", or "3" below 10. Under it:
 > How to read it. In the row “2% to 5%”, between 2 and 5 of every 100 flights should have been delayed. The nearer the table comes to that, the more accurate the chances are. A percentage is given only where 10 or more were delayed. A chance right on an edge is in the higher row.
 
-> Each flight is in the table once, with the last chance saved for it at least a day before its time. Only flights that first showed up on the list on or after {start date} are in it.
+With two tables: "should have been delayed (in the first table) or cancelled (in the second)" and "only where 10 or more were delayed or cancelled".
+
+> Each flight is in the table once for each version, with the last chance saved for it at least a day before its time. Only flights that first showed up on the list on or after {start date} are in it.
 
 > Both versions are still worked out every night, so the table goes on comparing them.
 
@@ -595,3 +600,5 @@ Some of them, filled in:
 8. **The front page's introduction.** "Based on every flight at Ben Gurion Airport since 27 October" leaves out the weather once a chance uses it. Recommended: add "and on the weather expected" from that night (W-page-24). Otherwise the sentence stays, and is short of the truth.
 
 **My answers, 2026-12-24:** as recommended to 1 to 6 and to 8, and the words in this document are approved as written. 7 waits for my own reading of data.gov.il's terms (the plan's Task 22).
+
+**The same day, once the pages were built and read through in every state:** I approved three endings for a number whose airline has no flights yet (W-page-6, 11 and 16) and eight small changes on "How this works", each written into its line above: W-how-3 ("The lines below"), W-how-8 ("The first version only counts"), W-how-21 ("The new version won't get a second try"), W-how-22 (the first version's highest chances, and where the one flight in ten ends), W-how-24 ("stayed in the new version") and W-how-25 (the words under two tables, and "once for each version").
