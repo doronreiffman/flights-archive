@@ -63,7 +63,7 @@ def test_the_airports_positions():
         assert places[code] == pytest.approx((lat, lon), abs=0.1)
     assert all(re.fullmatch("[A-Z]{3}", code) for code in places) and list(places) == sorted(places)
     assert all(-90 <= lat <= 90 and -180 <= lon <= 180 for lat, lon in places.values())
-    assert len(set(places.values())) == len(places) == 1152
+    assert len(set(places.values())) == len(places) == 3264
 
 
 # --- the held files --------------------------------------------------------------------------------
