@@ -762,6 +762,11 @@ Every AWS command uses `--profile flights-sam --region il-central-1`, after `aws
 41. **W-page-11 and 12 end in "flying" too**, my words of that day, for the reason in 35.
 42. **For M4: the night's function should stop when the site it built is at another stage of the test than the one it knows of** (no start, a start, a half passed). The upload check reads the stage from the site itself, so a whole site of before the start would pass after it.
 
+**2026-12-24, during Task 20.**
+
+43. **The positions come from OurAirports**, whose page says "All data is released to the Public Domain" (read that day). The published model of that day has 110 airports, four more than the plan counted on 10 December. 109 have a row, each in the country the airport's list gives. UUB has none: it is Ramenskoye, another name of ZIA, used once, for one flight on 30 November. It stays out, so such a flight's weather reads unknown. The list's own code for Luanda, LAD, stands for the older of the city's two airports; the file says it has no scheduled flights now, and the newer one is about 36 km away. The list's code decides.
+44. **The table holds every large airport with scheduled flights**, my call: 1,147 of them, and the five others on the list. 25 airports joined the list after its first week, so a table of today's alone would leave each new route without its weather until the next version. No weather is asked for an airport with no flight ahead, so it costs nothing.
+
 ## Questions for the owner
 
 1. **Should the new steps run for some nights before the rules are frozen?** Recommended: yes, until five nights in a row are clean, whatever that takes. It costs about a quarter of a cent a night and moves the start by those nights. Without it the first real night is also the first time AWS calls the weather service and writes a chance file, and a fault then found in a held file costs a whole version. During those nights "How this works" still says "The site doesn't look at the weather or the news": true of every chance it shows, though the site is already fetching weather. If you would rather change it first, W-how-8's first line names no tag and can go live with M4. If you say no to the rehearsal, Task 26 shrinks to its deploy, drill, dry run and proof.

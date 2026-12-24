@@ -2,6 +2,7 @@
 the files its tag holds, and what those files may import. Expected values by hand."""
 import ast
 import hashlib
+import re
 import sys
 from datetime import datetime, time
 from pathlib import Path
@@ -9,7 +10,7 @@ from pathlib import Path
 import pytest
 
 from test_timeline_words import israeli_machine  # noqa: F401  (a fixture: run as on the owner's Mac)
-from timeline import words
+from timeline import airports, words
 from timeline.recipe import LIMITS, LIVE, Recipe, Weights
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -51,6 +52,18 @@ def starts_a_day(start: datetime | None) -> bool:
 def test_a_start_is_an_israel_midnight(israeli_machine):
     assert starts_a_day(LIVE.start)
     assert starts_a_day(START) and not starts_a_day(datetime(2027, 2, 1))  # midnight UTC is 02:00 in Israel
+
+
+# --- where the airports are ------------------------------------------------------------------------
+
+def test_the_airports_positions():
+    """Three by hand, from a map: two figures the wrong way round, or a row of another airport, would be far off."""
+    places = airports.POSITIONS
+    for code, lat, lon in (("TLV", 32.0, 34.9), ("JFK", 40.6, -73.8), ("ATH", 37.9, 23.9)):
+        assert places[code] == pytest.approx((lat, lon), abs=0.1)
+    assert all(re.fullmatch("[A-Z]{3}", code) for code in places) and list(places) == sorted(places)
+    assert all(-90 <= lat <= 90 and -180 <= lon <= 180 for lat, lon in places.values())
+    assert len(set(places.values())) == len(places) == 1152
 
 
 # --- the held files --------------------------------------------------------------------------------

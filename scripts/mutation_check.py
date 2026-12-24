@@ -248,6 +248,7 @@ RECORD_CHECK = ("scripts/record_check.py", ["tests/test_record_check.py"])
 # The forecast model (docs/forecast-model.md). The recipe's values and switches; and the free rules it uses, each broken
 # where it lives and caught by the one file the recipe's tag holds, whatever else catches it.
 RECIPE = ("src/timeline/recipe.py", ["tests/test_forecast_recipe.py"])
+AIRPORTS = ("src/timeline/airports.py", ["tests/test_forecast_recipe.py"])
 FREE_RULES = ["tests/test_forecast_free_rules.py"]
 FREE_DISPLAY = ("src/timeline/display.py", FREE_RULES)
 FREE_FLIGHTS = ("src/timeline/flights.py", FREE_RULES)
@@ -1810,6 +1811,8 @@ COLLECTOR_MUTATIONS = {
     "forecast: a past flight's weather at its last time": (CHANCES, 'c.t + A_DAY_AHEAD', 'f.key[2]'),
     "forecast: a past flight by another of its numbers": (CHANCES, 'blend.lead(c.flight, by_id)', 'by_id[c.flight.numbers[0]]'),
     "forecast: a cancelled flight among the past delays": (CHANCES, '            if f.result == "operated":\n', '            if True:\n'),
+    "forecast: an airport's two figures the wrong way round": (AIRPORTS, '"ATH": (37.9364, 23.9445)', '"ATH": (23.9445, 37.9364)'),
+    "forecast: one airport at another's place": (AIRPORTS, '"LGW": (51.1487, -0.1857)', '"LGW": (51.4707, -0.4599)'),
     "forecast: a weather file read once a flight": (CHANCES, '        readings = hours(run)\n        for c in by_run[run]:\n', '        for c in by_run[run]:\n            readings = hours(run)\n'),
     "forecast: stored figures rounded": (CHANCES, 'return None if three == NO_CHANCE else three', 'return None if three == NO_CHANCE else Three(*(x and round(x, 12) for x in three))'),
     "forecast: a chance file in another format read": (CHANCES, '    if doc.get("format") != FORMAT:\n', '    if False:\n'),
