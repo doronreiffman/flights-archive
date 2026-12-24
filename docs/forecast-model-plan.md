@@ -650,6 +650,8 @@ Every AWS command uses `--profile flights-sam --region il-central-1`, after `aws
 - **What that does to the test:** code from before the tag stores no chance the test reads (a rehearsal file, or none), so those nights score fewer flights and the closing comes later. One such night loses almost none, two or more in a row lose the flights that met no other night. If the fix is in a free file, the version goes on. If it is in a held file, `forecast-v1` ends as withdrawn, said so on "How this works", and a second version starts with its own tag and start.
 - **After a verdict:** the stored verdict stands; nobody deletes or edits it. A wrong page is a free file: go back at once to a commit from before M4, whose code reads no verdict and shows the blend in both slots, then repair forward, and the stored verdict takes its slot again. A wrong verdict is a held file: the version ends as withdrawn.
 - **The weather service is down or refuses:** the night goes on without it, and the third such night in a row turns the check red with the site published. A second run that day says "unchanged" and turns it green again: green then does not mean the weather is back. Its module is free and may be repaired mid-test. A stored weather or chance file that cannot be read or written is another matter: it stops the night before the upload.
+- **The check goes red on decision night with the site published:** the email went out, but the note that it did could not be written. The next run sends that email once more and writes the note.
+- **Every night stops and the reason names a stored verdict:** the file cannot be read, or says it is another version's or half's. Yesterday's site stays up. Nobody edits the file: the session finds out how it came to be there first.
 - **To stop everything:** `sh scripts/deploy_publish.sh DISABLED`. What is stored stays.
 
 ## Coverage: the design's sections
@@ -729,7 +731,12 @@ Every AWS command uses `--profile flights-sam --region il-central-1`, after `aws
 
 26. **A verdict's file also says which model build and commit it was taken on.** The email took them from the night that sends it, which is false when the first send failed and a later night sends it. The night that takes a verdict writes them in; nothing is decided by them and no page reads them. `notes.verdict_email` takes the verdict, the other half's and the file's key.
 27. **`trial.decide` is a night's whole reading of a half's test:** the scored flights, the close, the stored verdict or tonight's, and the table, in the held file. For an undecided half it returns nothing at all. `forecast_files.untold` takes the verdicts already read.
-28. **Each half reads every chance file, so a night a year on takes about a minute more on the Mac**, at most about 110 seconds on Lambda by the measured ratio, of its 900. The design said "a few seconds". Accepted: one pass for both halves would change scoring code that has just been checked twice. The made-up year peaked at 1.6 GB of memory.
+28. **Each half reads every chance file, so a night a year on takes about a minute more on the Mac**, at most about 110 seconds on Lambda by the measured ratio, of its 900. The design said "a few seconds". Accepted: one pass for both halves would change scoring code that has just been checked twice. At the design's price that is at most about 14 cents a month more, a year on. The made-up year peaked at 1.6 GB of memory.
+
+**2026-12-24, after the whole-branch review of the second merge** (Fable; ready with small fixes, no fault found in the code; a version's whole life was played through on made-up data, with rollbacks).
+
+29. **The learned scores of each half go to a folder of their own**, `<out>/<half>/<last sighting>.json`, so that nobody sent to read the delay scores opens the cancellation ones. This replaces Deviation 9's path.
+30. **When the weather fetch ends (`forecast.fetch_over`)** is held by its result in `tests/test_forecast_free_rules.py`, beside `slot`: ended too early, it would take the weather from a half still under test. The refusal of a stored verdict that names no build sits in the free `forecast_files.py`, since nothing is decided by the name.
 
 ## Questions for the owner
 
