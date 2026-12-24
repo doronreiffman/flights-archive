@@ -511,6 +511,14 @@ def test_the_weather_line_is_plain_text_under_the_chances():
     assert "color" not in declared((), ".weather")
 
 
+def test_on_a_phone_the_credit_does_not_sit_on_the_rule_under_it():
+    """There the lines under the chances begin with a hairline, and the weather line above it ends in the linked credit.
+    The space is the weather line's own, so a page without one keeps its look."""
+    assert declared((PHONE,), ".worked")["border-top"] == "1px solid var(--ink)"
+    space = declared((PHONE,), "#now .weather")
+    assert set(space) == {"margin-bottom"} and font_px(space["margin-bottom"], PHONE_WIDTH) >= 12
+
+
 def test_the_heavier_weight_words():
     """docs/site-redesign.md, "Type": column heads, "Updated …", "What changed" and "Pick a day" are ordinary words in
     the heavier weight."""
