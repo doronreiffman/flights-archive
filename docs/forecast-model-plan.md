@@ -651,7 +651,7 @@ Every AWS command uses `--profile flights-sam --region il-central-1`, after `aws
 - **After a verdict:** the stored verdict stands; nobody deletes or edits it. A wrong page is a free file: go back at once to a commit from before M4, whose code reads no verdict and shows the blend in both slots, then repair forward, and the stored verdict takes its slot again. A wrong verdict is a held file: the version ends as withdrawn.
 - **The weather service is down or refuses:** the night goes on without it, and the third such night in a row turns the check red with the site published. A second run that day says "unchanged" and turns it green again: green then does not mean the weather is back. Its module is free and may be repaired mid-test. A stored weather or chance file that cannot be read or written is another matter: it stops the night before the upload.
 - **The check goes red on decision night with the site published:** the email went out, but the note that it did could not be written. The next run sends that email once more and writes the note.
-- **Every night stops and the reason names a stored verdict:** the file cannot be read, or says it is another version's or half's. Yesterday's site stays up. Nobody edits the file: the session finds out how it came to be there first.
+- **Every night stops and the reason names a stored verdict:** the file cannot be read, says it is another version's or half's, or does not name the build it was taken on. Yesterday's site stays up. Nobody edits the file: the session finds out how it came to be there first.
 - **To stop everything:** `sh scripts/deploy_publish.sh DISABLED`. What is stored stays.
 
 ## Coverage: the design's sections
@@ -735,7 +735,7 @@ Every AWS command uses `--profile flights-sam --region il-central-1`, after `aws
 
 **2026-12-24, after the whole-branch review of the second merge** (Fable; ready with small fixes, no fault found in the code; a version's whole life was played through on made-up data, with rollbacks).
 
-29. **The learned scores of each half go to a folder of their own**, `<out>/<half>/<last sighting>.json`, so that nobody sent to read the delay scores opens the cancellation ones. This replaces Deviation 9's path.
+29. **The learned scores of each half go to a folder of their own**, `<out>/<half>/<last sighting>.json`, so that nobody sent to read the delay scores opens the cancellation ones. This replaces the path in the ninth entry of these Deviations.
 30. **When the weather fetch ends (`forecast.fetch_over`)** is held by its result in `tests/test_forecast_free_rules.py`, beside `slot`: ended too early, it would take the weather from a half still under test. The refusal of a stored verdict that names no build sits in the free `forecast_files.py`, since nothing is decided by the name.
 
 ## Questions for the owner
