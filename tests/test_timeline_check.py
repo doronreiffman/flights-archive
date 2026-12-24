@@ -10,7 +10,10 @@ import pytest
 
 from model.report import ATTRIBUTION
 from test_blend import AP  # the design's airport: the total, the rows and the delays, each with a range
+from test_timeline_views import (FAIL, LOT, NEAR, NEW, NOV_LAST, PASS, STATES, decided, how, how_facts, lo155,
+                                 lo155_late, made_up, page_of, records_of)
 from timeline import check, counting, display, record, views, words
+from timeline.weather import Flag
 from timeline.words import ESTIMATES, PLACEHOLDER, SOURCE_SHORT, UNOFFICIAL
 
 SRC = Path(__file__).parent.parent / "src"
@@ -428,3 +431,233 @@ def test_lines_near_a_banned_phrase_pass(tmp_path):
 def test_a_whole_odds_word_inside_an_airlines_data_span_passes(tmp_path):
     site = make(tmp_path, {"index.html": '<p><span class="d">RISK AIR</span> <span class="d">ODDS AIRLINES</span></p>'})
     assert check.scan(site) == []
+
+
+# --- once the new version's test has a start (docs/forecast-model-words.md, "W-check") ----------------------------
+
+NEW_FOOTER = FOOTER.replace(ESTIMATES, words.estimates(True))
+CREDIT = f'<a href="{words.WEATHER_URL}">{words.WEATHER_CREDIT}</a>'
+CREDITED = NEW_FOOTER.replace(SOURCE_SHORT, f"{SOURCE_SHORT} {CREDIT}")
+TODAYS, NOT_DECIDED = how(), how(facts=how_facts())  # "How this works" before the start, and from it
+DELAY_PASSED = how(facts=how_facts(made_up("delays", PASS)))
+CANCELLED_CHANCE, DELAYED_CHANCE = "<p>Chance it's cancelled: 2%</p>", "<p>Chance it's delayed an hour or more: 5%</p>"
+ONE_LINE = "<p>Worked out from this flight's history.</p>"
+CANCELLATION_LINE = "<p><b>Cancellation:</b> Worked out from this flight's history.</p>"
+DELAY_LINE = "<p><b>Delay:</b> Worked out mostly from LOT's arrivals.</p>"
+NO_CANCELLATION_LINE = ("flight/a.html", '"Cancellation: Worked out from" line')
+NO_DELAY_LINE = ("flight/a.html", '"Delay: Worked out from" line')
+BAD_WEATHER = ("<p>Bad weather is expected at Ben Gurion around this flight's time. Its chance of a delay is higher "
+               f"because of that. {CREDIT}</p>")
+
+
+def found(tmp_path, explainer: str | None, page: str = "", name: str = "flight/a.html") -> tuple[list, list]:
+    """What the check says of a site of this "How this works" (none when None) and one other page: the texts it
+    refuses, and the lines it misses."""
+    folder = tmp_path / str(len(list(tmp_path.iterdir())))
+    site = make(folder, {name: page} | ({} if explainer is None else {"how-it-works.html": explainer}))
+    return check.scan(site), check.missing_notices(site)
+
+
+@pytest.mark.parametrize("explainer", [
+    TODAYS, None, TODAYS.replace("</main>", f"<h2>News</h2><p>{words.THE_TEST}</p></main>"),
+    TODAYS.replace("</main>", f"<h2>See “{words.THE_TEST}”</h2></main>")],
+    ids=["today's page", "no such page", "a mention", "a heading that mentions it"])
+def test_without_the_tests_own_heading_todays_rules_hold(tmp_path, explainer):
+    """Today's site passes, the footer of after the start does not, and one line serves both chances."""
+    chances_ = CANCELLED_CHANCE + DELAYED_CHANCE
+    assert found(tmp_path, explainer, chances_ + ONE_LINE + FOOTER) == ([], [])
+    assert found(tmp_path, explainer, chances_ + ONE_LINE + NEW_FOOTER) == ([], [("flight/a.html", "estimates line")])
+    assert found(tmp_path, explainer, chances_ + FOOTER) == ([], [("flight/a.html", "worked-out line")])
+
+
+@pytest.mark.parametrize("text, said", [
+    ('<div class="chances" data-weather="no"></div>', "data-weather= (the test has no start)"),
+    ('<div class="chances" data-weather="yes"></div>', "data-weather= (the test has no start)"),
+    ("<p>Bad weather\n is <b>expected</b> in Athens</p>", "Bad weather is expected (the test has no start)"),
+    ("<p><b>Cancellation:</b> Worked out from its history.</p>", "Cancellation: Worked out (no half has passed)"),
+    ("<p><b>Delay:</b> Worked out mostly from its history.</p>", "Delay: Worked out (no half has passed)")])
+def test_before_the_start_nothing_new_goes_up(tmp_path, text, said):
+    """On any page, "How this works" too."""
+    for name in ("flight/a.html", "index.html", "day/x.html"):
+        assert found(tmp_path, TODAYS, text + FOOTER, name) == ([(name, said)], [])
+    assert found(tmp_path, TODAYS.replace("</main>", f"{text}</main>"), FOOTER) == ([("how-it-works.html", said)], [])
+
+
+def test_words_near_the_new_ones_pass_before_the_start(tmp_path):
+    page = "<p>if bad weather is expected</p><p>Cancellation: worked out</p><p>The delay: Worked out</p>" + FOOTER
+    assert found(tmp_path, TODAYS, page) == ([], [])
+
+
+def test_from_the_start_every_page_needs_the_new_footer(tmp_path):
+    """The start is read before any page is, those that come before "How this works" in order too."""
+    for name in ("cancellations.html", "flight/a.html", "index.html"):
+        assert found(tmp_path, NOT_DECIDED, "<p>ok</p>" + NEW_FOOTER, name) == ([], [])
+        assert found(tmp_path, NOT_DECIDED, "<p>ok</p>" + FOOTER, name) == ([], [(name, "estimates line")])
+    old = NOT_DECIDED.replace(words.estimates(True), ESTIMATES)
+    assert found(tmp_path, old, NEW_FOOTER) == ([], [("how-it-works.html", "estimates line")])
+
+
+def test_the_start_is_read_through_the_headings_own_markup(tmp_path):
+    marked = NOT_DECIDED.replace(f"<h2>{words.THE_TEST}</h2>", f'<h2 id="test">\n{words.THE_TEST}\n</h2>')
+    assert marked != NOT_DECIDED
+    assert found(tmp_path, marked, NEW_FOOTER) == ([], [])
+
+
+# --- a line for each chance ---
+
+@pytest.mark.parametrize("verdicts", [
+    (), (made_up("delays", FAIL),), (made_up("cancellations", FAIL),),
+    (made_up("delays", FAIL), made_up("cancellations", FAIL))], ids=["none", "delays", "cancellations", "both"])
+def test_until_a_half_passes_one_line_is_enough_and_a_lead_word_is_refused(tmp_path, verdicts):
+    explainer, chances_ = how(facts=how_facts(*verdicts)), CANCELLED_CHANCE + DELAYED_CHANCE
+    assert found(tmp_path, explainer, chances_ + ONE_LINE + NEW_FOOTER) == ([], [])
+    assert found(tmp_path, explainer, chances_ + NEW_FOOTER) == ([], [("flight/a.html", "worked-out line")])
+    assert found(tmp_path, explainer, chances_ + CANCELLATION_LINE + DELAY_LINE + NEW_FOOTER) == (
+        [("flight/a.html", "Cancellation: Worked out (no half has passed)"),
+         ("flight/a.html", "Delay: Worked out (no half has passed)")], [])
+
+
+def test_only_a_verdicts_own_line_is_a_pass(tmp_path):
+    """The other sentences that tell of a pass, and one that says so of no half."""
+    said = ("<p>Both chances come from the new version, which passed its test.</p><p>If the new version passed, this "
+            "page would say so.</p><p>Delays: the new version did not pass, on 27 March 2027.</p>")
+    explainer = NOT_DECIDED.replace("</main>", f"{said}</main>")
+    assert found(tmp_path, explainer, CANCELLED_CHANCE + DELAYED_CHANCE + ONE_LINE + NEW_FOOTER) == ([], [])
+
+
+@pytest.mark.parametrize("verdicts", [
+    (made_up("delays", PASS),), (made_up("cancellations", PASS),),
+    (made_up("delays", FAIL), made_up("cancellations", NEAR)),
+    (made_up("delays", PASS), made_up("cancellations", PASS))],
+    ids=["the delay", "the cancellation", "the cancellation, the delay failed", "both"])
+def test_once_a_half_has_passed_each_chance_needs_its_own_line(tmp_path, verdicts):
+    explainer, both = how(facts=how_facts(*verdicts)), CANCELLED_CHANCE + DELAYED_CHANCE
+
+    def missed(page: str) -> list:
+        refused, missing = found(tmp_path, explainer, page + NEW_FOOTER)
+        assert refused == []
+        return missing
+    assert missed(both + CANCELLATION_LINE + DELAY_LINE) == []
+    assert missed(both + CANCELLATION_LINE) == [NO_DELAY_LINE] and missed(both + DELAY_LINE) == [NO_CANCELLATION_LINE]
+    assert missed(both) == missed(both + ONE_LINE) == [NO_CANCELLATION_LINE, NO_DELAY_LINE]
+    # a line with no chance of its kind, as beside days already late, and a page that shows no chance
+    assert missed(CANCELLED_CHANCE + CANCELLATION_LINE + DELAY_LINE) == []
+    assert missed(CANCELLED_CHANCE + CANCELLATION_LINE) == missed(DELAYED_CHANCE + DELAY_LINE) == missed("") == []
+
+
+def test_the_chances_are_read_in_any_case_and_the_lines_with_their_capitals(tmp_path):
+    def missed(page: str, name: str = "flight/a.html") -> list:
+        return found(tmp_path, DELAY_PASSED, page + NEW_FOOTER, name)[1]
+    for headline in ("CHANCE IT'S DELAYED", "tomorrow: chance it&#x27;s <b>delayed</b>",
+                     "Chance its next flight is delayed"):
+        assert missed(f"<p>{headline}</p>") == [NO_DELAY_LINE], headline
+    assert missed("<p>Chance its next flight is cancelled</p>") == [NO_CANCELLATION_LINE]
+    for line in ("delay: worked out from", "Delay: worked out from", "Delay: Worked out by hand",
+                 "Delay Worked out from", "Its chance of a delay: Worked out from"):
+        assert missed(f"{DELAYED_CHANCE}<p>{line} its history.</p>") == [NO_DELAY_LINE], line
+    # the front page's table heads owe no line
+    assert missed(f"<th>Chance it's cancelled</th>{DELAYED_CHANCE}", "index.html") == []
+
+
+# --- the weather's credit and its line ---
+
+@pytest.mark.parametrize("flag", ["yes", "no"])
+def test_a_page_whose_chance_used_the_weather_needs_the_credit(tmp_path, flag):
+    """The words and the link, whether or not the page mentions the weather."""
+    page = f'<div class="chances" data-weather="{flag}"></div>'
+    missing = [("flight/a.html", "weather credit (0 of 1)")]
+    assert found(tmp_path, DELAY_PASSED, page + CREDITED) == ([], [])
+    assert found(tmp_path, DELAY_PASSED, page + NEW_FOOTER) == ([], missing)
+    for half in (words.WEATHER_CREDIT, CREDIT.replace(words.WEATHER_URL, "https://example.com/")):
+        assert found(tmp_path, DELAY_PASSED, page + CREDITED.replace(CREDIT, half)) == ([], missing)
+    assert found(tmp_path, DELAY_PASSED, page + CREDITED.replace(words.WEATHER_CREDIT, "Weather data")) == ([], missing)
+
+
+def test_each_bad_weather_line_needs_a_credit_beside_the_footers(tmp_path):
+    marked = '<div class="chances" data-weather="yes">'
+    bare = BAD_WEATHER.replace(f" {CREDIT}", "")
+    assert bare != BAD_WEATHER
+    for lines, page, given in ((1, bare, 1), (2, BAD_WEATHER + bare, 2)):
+        assert found(tmp_path, DELAY_PASSED, marked + BAD_WEATHER * lines + CREDITED) == ([], [])
+        assert found(tmp_path, DELAY_PASSED, marked + page + CREDITED) == (
+            [], [("flight/a.html", f"weather credit ({given} of {lines + 1})")])
+        assert found(tmp_path, DELAY_PASSED, marked + BAD_WEATHER * lines + NEW_FOOTER) == (
+            [], [("flight/a.html", f"weather credit ({lines} of {lines + 1})")])
+
+
+def test_a_bad_weather_line_needs_its_mark_and_its_second_sentence(tmp_path):
+    marked = '<div class="chances" data-weather="yes">'
+    no_mark = [("flight/a.html", 'data-weather="yes" that goes with "Bad weather is expected"')]
+    assert found(tmp_path, DELAY_PASSED, BAD_WEATHER + CREDITED) == ([], no_mark)
+    assert found(tmp_path, DELAY_PASSED, marked.replace("yes", "no") + BAD_WEATHER + CREDITED) == ([], no_mark)
+    alone = BAD_WEATHER.replace("higher because of that", "higher")
+    assert found(tmp_path, DELAY_PASSED, marked + alone + CREDITED) == (
+        [], [("flight/a.html", '"higher because of that" that goes with "Bad weather is expected"')])
+
+
+def test_bad_weather_is_read_with_its_capital(tmp_path):
+    """"How this works" says "if bad weather is expected" and "whether bad weather is expected"."""
+    assert "bad weather is expected" in check.plain(check.strip_tags(DELAY_PASSED))
+    assert found(tmp_path, DELAY_PASSED, "<p>if bad weather is expected</p>" + NEW_FOOTER) == ([], [])
+
+
+@pytest.mark.parametrize("over", [False, True], ids=["the fetch runs", "the fetch is over"])
+def test_how_this_works_needs_the_credit_the_licence_and_the_line_on_the_change(tmp_path, over):
+    verdicts = [made_up(half, FAIL, kept=False) for half in ("delays", "cancellations")] if over else []
+    page = how(facts=how_facts(*verdicts))
+    said = "This site changed the data" if over else "This site changes the data"
+    assert page.count(said) == 1 and found(tmp_path, page, NEW_FOOTER) == ([], [])
+    for text, which in (("Weather data by Open-Meteo.com", "weather credit (0 of 1)"),
+                        ('href="https://open-meteo.com/"', "weather credit (0 of 1)"),
+                        ('href="https://creativecommons.org/licenses/by/4.0/"', "link to the weather's licence"),
+                        (said, '"This site changes the data" line')):
+        assert found(tmp_path, page.replace(text, ""), NEW_FOOTER) == ([], [("how-it-works.html", which)]), text
+    # no other page owes them
+    assert found(tmp_path, page, "<p>ok</p>" + NEW_FOOTER, "index.html") == ([], [])
+
+
+def test_the_word_rules_stand_after_a_pass(tmp_path):
+    """W-check-6: "forecast" is refused on a traveller's page as before, and so is the rest."""
+    page = "<p>The forecast: Cancelled at 10:00, observed by us</p>" + NEW_FOOTER
+    assert found(tmp_path, DELAY_PASSED, page) == (
+        [("flight/a.html", word) for word in ("cancelled at", "us", "observed", "forecast")], [])
+
+
+# --- the pages themselves ---
+
+def test_the_73_pages_pass(tmp_path):
+    """"How this works" in every state of the test (tests/test_timeline_views.py), each as a site of its own."""
+    assert len(STATES) == 73
+    for name, verdicts in STATES.items():
+        page = how(facts=how_facts(*verdicts))
+        assert found(tmp_path, page, NEW_FOOTER) == ([], []), name
+
+
+def test_a_flight_page_of_every_state_passes(tmp_path):
+    """The real page of a flight with three days ahead: bad weather on two of them, or not known; one day already late,
+    or all three; none ahead. Its lines and its credits are the ones its own "How this works" calls for. A flight page
+    changes only with which halves passed and whether the weather was kept, so one state of each is enough."""
+    flags = {"lo1117": Flag("yes", ("TLV", "WAW")), "lo1118": Flag("yes", ("WAW",)), "lo1119": Flag("no", ())}
+    states = {(tuple(sorted(v.half for v in verdicts if v.passed)),
+               any(v.passed and v.weather_kept for v in verdicts)): verdicts for verdicts in STATES.values()}
+    assert len(states) == 7  # no pass; and with the weather and without it, either half's and both
+    for n, ((passed, used), verdicts) in enumerate(states.items()):
+        pages = [page_of(*fs, updated=NOV_LAST, records=records_of(fs, NOV_LAST, LO=LOT), recipe=NEW, started=True,
+                         change=decided(passed, kept=used, flags=given))
+                 for fs in (lo155(), lo155_late(17), lo155_late(17, 18, 19), lo155(ahead=())) for given in (flags, {})]
+        assert pages[0].count("Bad weather is expected") == 2 * used and pages[0].count(CREDIT) == 3 * used
+        site = make(tmp_path / str(n), {f"flight/{i}.html": page for i, page in enumerate(pages)} | {
+            "how-it-works.html": how(facts=how_facts(*verdicts))})
+        assert check.scan(site) == [] and check.missing_notices(site) == [], (passed, used)
+
+
+def test_the_cli_names_the_page_and_the_line(tmp_path, capsys):
+    page = f'<div data-weather="no">{CANCELLED_CHANCE}{DELAYED_CHANCE}</div>{CANCELLATION_LINE}{NEW_FOOTER}'
+    site = make(tmp_path, {"flight/a.html": page, "how-it-works.html": DELAY_PASSED})
+    assert check.main([str(site)]) == 1
+    assert capsys.readouterr().err.splitlines() == [
+        'flight/a.html: missing the "Delay: Worked out from" line',
+        "flight/a.html: missing the weather credit (0 of 1)"]
+    (site / "how-it-works.html").write_text(TODAYS, encoding="utf-8")
+    assert check.main([str(site)]) == 1
+    assert "flight/a.html: 'Cancellation: Worked out (no half has passed)'" in capsys.readouterr().err

@@ -3703,17 +3703,21 @@ def test_no_page_trips_the_word_rules(name):
 
 
 BUILT_BY_WITH_I = "Doron Reiffman. I built this to learn"
+AFTER_A_PASS = ("a line for each chance, and bad weather", "the cancellation line alone new")  # of every_page()'s
 
 
 def test_a_built_by_line_saying_i_passes_the_helper_and_the_upload_check(tmp_path, monkeypatch):
     """The owner's wording may say "I": timeline.check takes the built-by line out before its "I" rule, and so
-    does hits(). Both modules are patched, as the owner's one edit to words.py reaches both."""
+    does hits(). Both modules are patched, as the owner's one edit to words.py reaches both. The site checked is one of
+    before the test's start, so the pages of after a pass are not in it: the check refuses such a mix."""
     for module in (words, check):
         monkeypatch.setattr(module, "BUILT_BY", BUILT_BY_WITH_I)
     pages = every_page()
     for i, (name, page) in enumerate(pages.items()):
         assert f"Built by {BUILT_BY_WITH_I}" in page, name
         assert hits(name, page) == [], name
-        (tmp_path / (check.EXPLAINER if name == "how it works" else f"page-{i}.html")).write_text(page, encoding="utf-8")
+        if name not in AFTER_A_PASS:
+            (tmp_path / (check.EXPLAINER if name == "how it works" else f"page-{i}.html")).write_text(
+                page, encoding="utf-8")
     assert check.scan(tmp_path) == [] and check.missing_notices(tmp_path) == []
     assert check.main([str(tmp_path)]) == 0

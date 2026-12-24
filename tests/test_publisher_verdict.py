@@ -40,7 +40,7 @@ from test_publisher_forecast import CHANCES, PLACES, RUN, Service, bad, never, p
 from test_publisher_handler import (NOTE, SECOND, STATE, SUMMARY_KEYS, World, next_build, prime_state, site_writes,
                                     state_doc)
 from test_timeline_flights import first, flight, then
-from timeline import airports, blend, chances, check, forecast, inputs, pooled, trial, words
+from timeline import airports, blend, chances, forecast, inputs, pooled, trial, words
 from timeline.chances import InputError, Three
 from timeline.inputs import chances_key, verdict_key, weather_body, weather_key
 from timeline.recipe import HALVES, LIMITS, Recipe
@@ -73,11 +73,11 @@ FAILS_DROPPED = Three(0.5, 0.125, 0.25), Three(0.5, 0.875, 0.75)
 # --- a made-up model and its stored chances ------------------------------------------------------------------------
 
 def made_model(late: int = 8, on_time: int = 8, cancelled: int = 8,
-               last: datetime = LAST) -> tuple[list[dict], list[dict], list[dict]]:
+               last: datetime = LAST, due: datetime = DUE) -> tuple[list[dict], list[dict], list[dict]]:
     """LH 100's 14 flights of 24 to 30 November, first listed before the start, two of them an hour late and two
     cancelled, so that there is a chance to give; `on_time` flights of LOT, `late` of El Al, an hour late each, and
-    `cancelled` of Israir, all first listed on the 4th and due a few minutes apart on the 7th and the 8th in turn, in
-    that order; and LH 100 again 30 hours after LAST. The newest list is from `last`."""
+    `cancelled` of Israir, all first listed on the 4th and due a few minutes apart from `due` and a day later in
+    turn, in that order; and LH 100 again 30 hours after LAST. The newest list is from `last`."""
     table, obs = [], []
 
     def add(fid: str, sched: datetime, since: datetime, **kw) -> dict:
@@ -97,7 +97,7 @@ def made_model(late: int = 8, on_time: int = 8, cancelled: int = 8,
     listed = datetime(2026, 12, 4, 12)
     for place, (airline, many) in enumerate((("LO", on_time), ("LY", late), ("IZ", cancelled))):
         for n in range(many):
-            sched = DUE + n % 2 * DAY + (3 * n + place) * MINUTE
+            sched = due + n % 2 * DAY + (3 * n + place) * MINUTE
             how = CANCELLED if airline == "IZ" else an_hour_late(sched, airline == "LY")
             seen = add(f"{airline} {n}", sched, listed, airline=airline, flight_no=str(200 + n), **how)
             if airline == "IZ":
@@ -111,18 +111,6 @@ def old_chances(delays: tuple[Three, Three] = KEPT, cancellations: tuple[Three, 
     ids = [f"{airline} {n}" for airline in ("LY", "LO", "IZ") for n in range(8)]
     return chance_file(WRITTEN, {fid: delays[not fid.startswith("LY")] for fid in ids},
                        {fid: cancellations[not fid.startswith("IZ")] for fid in ids}, recipe=STARTED)
-
-
-def check_after_the_start(patch: pytest.MonkeyPatch, started: bool = True) -> None:
-    """The upload check asks every page for the estimates line of before the test's start until its own rules follow the
-    start (docs/forecast-model-plan.md, Task 16, which takes this away). Until then a night here with a start gives it
-    the line its pages have."""
-    patch.setitem(check.NOTICES, "estimates line", words.estimates(started))
-
-
-@pytest.fixture(autouse=True)
-def the_check(monkeypatch):
-    check_after_the_start(monkeypatch)
 
 
 @pytest.fixture
@@ -413,7 +401,6 @@ def follows_a_verdict(root: Path, patch: pytest.MonkeyPatch) -> World:
         patch.setattr(module, "load", lambda model_dir: made_model())
     for code, position in PLACES.items():
         patch.setitem(airports.POSITIONS, code, position)
-    check_after_the_start(patch)
     world = World(config(root), model_bucket(small_model(root)), MemorySiteBucket(),
                   MemoryBucket(STATE_BUCKET, {OLD: old_chances()}))
     stored(world.state, "delays")
@@ -470,7 +457,6 @@ def test_the_verdicts_are_read_only_once_there_is_a_start(world, recipe, reads):
 def test_with_no_start_nothing_is_scored(world, bars, monkeypatch, mode):  # noqa: F811
     """A rehearsal: the chances are stored, and the test's one function is never asked."""
     bars(delays=1, cancellations=1)
-    check_after_the_start(monkeypatch, started=False)
     monkeypatch.setattr(trial, "decide", never)
     summary = night(world, build=functools.partial(build, recipe=ON), recipe=ON, mode=mode)
     assert ended(summary) == ("not decided", "not decided", "none") and world.mails == []
@@ -616,21 +602,20 @@ def test_the_nights_own_files_change_none_of_its_pages(world, bars, tmp_path):  
     assert again.forecast.taken == () and set(again.forecast.verdicts) == set(HALVES)
 
 
-def test_the_table_goes_on_growing_after_the_verdict(world, bars, lists, monkeypatch):  # noqa: F811
+def test_the_table_goes_on_growing_after_the_verdict(world, bars, lists):  # noqa: F811
     """The night of the 10th decides both halves on the flights of the 7th, which in Israel run past midnight into the
     8th: a verdict on one day's flights has no standard error. The night of the 11th follows the stored verdicts, and
     its tables hold the flights of a day later as well."""
     bars(delays=4, cancellations=4)
-    monkeypatch.setitem(globals(), "DUE", datetime(2026, 12, 7, 21, 50))
-    results = []
+    results, due = [], datetime(2026, 12, 7, 21, 50)
 
     def building(*args):
         results.append(build(*args))
         return results[-1]
 
-    lists(made_model(last=LAST - DAY))
+    lists(made_model(last=LAST - DAY, due=due))
     night(world, build=building, clock=lambda: NOW - DAY)
-    lists(made_model())
+    lists(made_model(due=due))
     next_build(world.models)
     night(world, build=building)
     deciding, after = (built.forecast for built in results)
@@ -725,7 +710,7 @@ def long_model(late: int, cancelled: int) -> tuple[tuple, bytes]:
     return (table, obs, board((datetime(2026, 11, 20), SPRING))), file
 
 
-def test_nothing_is_said_before_decision_night(world, lists, tmp_path, caplog, monkeypatch):  # noqa: F811
+def test_nothing_is_said_before_decision_night(world, lists, tmp_path, caplog):  # noqa: F811
     """By the real bars, one delayed and one cancelled flight short of them: the night says of the test only that
     neither half is decided. Its pages are those of a night on which no flight is scored, and but for the lines that
     come with the start, those of a rehearsal; its log, ping and summary are the rehearsal's too. One flight more of
@@ -736,7 +721,6 @@ def test_nothing_is_said_before_decision_night(world, lists, tmp_path, caplog, m
                   scored: bool = True) -> tuple[World, dict, dict]:
         tables, file = long_model(late, cancelled)
         lists(tables)
-        check_after_the_start(monkeypatch, started=recipe is STARTED)
         own = World(replace(world.cfg, work_dir=tmp_path / name), world.models, MemorySiteBucket(),
                     MemoryBucket(STATE_BUCKET, {chances_key(START + 4 * HOUR): file} if scored else {}))
         results = []

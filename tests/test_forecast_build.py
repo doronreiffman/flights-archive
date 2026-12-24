@@ -255,8 +255,7 @@ def test_a_stored_pass_and_the_stored_weather_change_the_pages(models, tmp_path)
                                              if path.startswith("flight/") and "Worked out" in page}
     out = tmp_path / "site"
     build.write_site(after.files, out)
-    assert check.scan(out) == []
-    assert {which for _, which in check.missing_notices(out)} == {"estimates line"}  # the check asks for today's yet
+    assert check.scan(out) == [] and check.missing_notices(out) == []
 
 
 def test_the_front_page_names_the_weather_only_while_a_slot_uses_it(models, tmp_path):

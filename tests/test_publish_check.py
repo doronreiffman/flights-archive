@@ -80,7 +80,6 @@ def forecast_side(tmp_path_factory) -> Iterator[tuple[dict[str, bytes], dict[str
     with pytest.MonkeyPatch.context() as placed:
         for code, position in PLACES.items():
             placed.setitem(airports.POSITIONS, code, position)
-        verdicts.check_after_the_start(placed)
         world = World(config(root), model_bucket(small_model(root)), MemorySiteBucket(), MemoryBucket(STATE_BUCKET))
         world.night(started_build, fetch=Service(), recipe=STARTED)
         world.night(started_build, fetch=never, recipe=STARTED, mode="dry_run", clock=lambda: NOW + MINUTE)

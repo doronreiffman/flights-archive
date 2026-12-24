@@ -1,7 +1,8 @@
 """Check a built site before upload (docs/site-redesign.md, "Anti-goals" and "Footer (every page)"): no wording
 that claims more than the airport's list showed, no voice of an institution, no data-collection words outside
 how-it-works.html, not the built-by placeholder, and the source line, the unofficial line (docs/terms.md, clauses
-6 and 8) and the estimates line on every page, with the full attribution on how-it-works.html.
+6 and 8) and the estimates line on every page, with the full attribution on how-it-works.html; and, once the test of
+the new version of the chances has a start, what its pages must hold and may not say yet.
 
     PYTHONPATH=src .venv/bin/python -m timeline.check site
 
@@ -18,7 +19,20 @@ Rules for chances (docs/flight-lookup.md, "Tests and checks"): "chance" and "cha
 allowed; every other odds word (odds, probability, likely, risk, forecast, predict and their forms) is refused
 outside how-it-works.html, after the airport's data (DATA) is skipped; and a page under flight/ whose text holds a
 chance headline ("Chance it's cancelled", "Chance its next flight is delayed an hour or more" and the like, CHANCE)
-must hold a "Worked out from" line (one per page, not per chance).
+must hold a "Worked out from" line: one serves both chances until a half of the forecast model passes its test, and
+from then on each kind of chance needs its own, "Cancellation: Worked out from" or "Delay: Worked out from".
+
+Rules for the forecast model's pages (docs/forecast-model-words.md, "W-check"). How far its test has come is read from
+how-it-works.html, before any page is checked: the test has a start when that page has the section "The test of the new
+version", and a half has passed when a verdict there says "the new version passed".
+- Without a start, or without that page, every page needs the estimates line of before the test, and none may hold a
+  text that comes later: data-weather=, "Bad weather is expected", "Cancellation: Worked out", "Delay: Worked out".
+- With one, every page needs the new estimates line; how-it-works.html needs the weather's credit, the link to its
+  licence and "This site changes the data" ("changed", once the weather is fetched no more).
+- The build marks each day whose chances used the weather, data-weather="yes" or "no". A page with a mark needs the
+  credit, its words and its link, and once more for each "Bad weather is expected" on it. That line needs a mark of
+  "yes" and "higher because of that" on its page.
+- Until a half has passed, a page with either lead word is refused.
 
 Exit 0 clean, 1 on a hit or a missing line, 2 when there are no pages to check.
 """
@@ -26,9 +40,11 @@ import html
 import re
 import sys
 from pathlib import Path
+from typing import NamedTuple
 
 from model.report import ATTRIBUTION
-from timeline.words import BUILT_BY, ESTIMATES, PLACEHOLDER, SOURCE_SHORT, UNOFFICIAL
+from timeline.words import (BUILT_BY, LEAD_WORDS, LICENCE_URL, PLACEHOLDER, SOURCE_SHORT, THE_TEST, UNOFFICIAL,
+                            WEATHER_CREDIT, WEATHER_URL, estimates)
 
 BANNED = ("cancelled at", "canceled at", "delayed by", "operated by", "took off", "minutes late", "hours late",
           "pause in our collection")
@@ -36,7 +52,7 @@ BANNED = ("cancelled at", "canceled at", "delayed by", "operated by", "took off"
 # not read here: tests pin them (tests/test_timeline_style.py, tests/test_timeline_build.py).
 SCANNED = {".html", ".css", ".js"}
 EXPLAINER = "how-it-works.html"  # the one page that may say "I" and name how the data is collected
-NOTICES = {"source line": SOURCE_SHORT, "unofficial line": UNOFFICIAL, "estimates line": ESTIMATES}  # every page
+NOTICES = {"source line": SOURCE_SHORT, "unofficial line": UNOFFICIAL}  # every page, and the estimates line of its time
 EXPLAINER_NOTICES = {"full source line": ATTRIBUTION}  # on EXPLAINER only
 
 PRONOUNS = re.compile(r"\b(?:we|our|us)\b", re.I)  # every file
@@ -47,11 +63,24 @@ COLLECTION = re.compile(r"\b(?:board|boards|snapshot|snapshots|stored|observed|r
 # and checks")
 ODDS_WORDS = re.compile(r"\b(?:odds|probability|probable|likely|unlikely|risks?|risky"
                         r"|forecasts?|forecasting|predicts?|predicted|prediction)\b", re.I)
-# a flight page's chance headline, read on flatten(strip_tags(page)): it needs the "Worked out from" line
-CHANCE = re.compile(r"\bchance (?:it's|its next flight is) (?:cancelled|delayed)\b")
+# a flight page's chance headline, read on flatten(strip_tags(page)), and its kind: it needs a "Worked out from" line
+CHANCE = re.compile(r"\bchance (?:it's|its next flight is) (cancelled|delayed)\b")
 # the line's own start, case kept: the partner line's "...worked out from LOT's history." must not count
 WORKED_OUT = re.compile(r"\bWorked out (?:mostly )?from\b")
 FLIGHT_DIR = "flight/"
+
+# The forecast model's pages. Its test's section, by the heading alone: a page that mentions the section has no start.
+TEST_HEADING = re.compile(rf"<h2(?: [^>]*)?> ?{THE_TEST} ?</h2>")
+# a verdict's own line, not "the new version, which passed its test"
+PASSED = re.compile(r"\b(?:Delays|Cancellations): the new version passed\b")
+LEADS = {"cancelled": LEAD_WORDS["cancellations"], "delayed": LEAD_WORDS["delays"]}  # by CHANCE's kind
+MARK, MARK_YES = "data-weather=", 'data-weather="yes"'  # what a day's chances used; an attribute, so read as written
+BAD_WEATHER = "Bad weather is expected"  # with its capital: EXPLAINER says "if bad weather is expected"
+RAISED = "higher because of that"
+CREDIT, CREDIT_LINK = WEATHER_CREDIT.removesuffix("."), f'href="{WEATHER_URL}"'  # inside a sentence it has no full stop
+LICENCE_LINK = f'href="{LICENCE_URL}"'
+CHANGES = ("This site changes the data", "This site changed the data")  # while the weather is fetched, and after
+
 # The airport's data, which the word rules skip: views.d()'s spans (escaped, so no "<" inside), the front page's
 # search data (every "<" escaped) and each page's <title> (escaped; a flight page's title is the airline code, number
 # and city with a few fixed words). A span with markup inside, or any other element, is read like the site's text.
@@ -100,11 +129,37 @@ def _word_hits(name: str, raw: str) -> list[str]:
     return hits
 
 
+class Stage(NamedTuple):
+    """How far the forecast model's test has come."""
+    started: bool
+    passed: bool  # at least one half
+
+
+def _stage(site: Path) -> Stage:
+    """The site's stage as its EXPLAINER tells it; without that page, no start."""
+    page = Path(site) / EXPLAINER
+    raw = page.read_text(encoding="utf-8") if page.is_file() else ""
+    started = TEST_HEADING.search(plain(raw)) is not None
+    return Stage(started, started and PASSED.search(plain(strip_tags(raw))) is not None)
+
+
+def _too_early(raw: str, stage: Stage) -> list[str]:
+    """The texts of a later stage on a page, each with what has not happened yet."""
+    text, early = plain(strip_tags(raw)), []
+    if not stage.started and MARK in raw:
+        early.append(f"{MARK} (the test has no start)")
+    if not stage.started and BAD_WEATHER in text:
+        early.append(f"{BAD_WEATHER} (the test has no start)")
+    if not stage.passed:
+        early += [f"{lead} Worked out (no half has passed)" for lead in LEADS.values() if f"{lead} Worked out" in text]
+    return early
+
+
 def scan(site: Path) -> list[tuple[str, str]]:
     files = sorted(p for p in Path(site).rglob("*") if p.is_file() and p.suffix in SCANNED)
     if not any(p.suffix == ".html" for p in files):
         raise NoPages(f"no HTML pages under {site}")
-    hits = []
+    hits, stage = [], _stage(site)
     for path in files:
         name, raw = path.relative_to(site).as_posix(), path.read_text(encoding="utf-8")
         versions = (flatten(raw), flatten(strip_tags(raw)))
@@ -112,22 +167,55 @@ def scan(site: Path) -> list[tuple[str, str]]:
         if any(flatten(PLACEHOLDER) in v for v in versions):
             hits.append((name, "built-by placeholder"))
         hits += [(name, word) for word in _word_hits(name, raw)]
+        if path.suffix == ".html":
+            hits += [(name, what) for what in _too_early(raw, stage)]
     return hits
+
+
+def _worked_out(text: str, stage: Stage) -> list[str]:
+    """The "Worked out from" lines a flight page's chances need and it lacks. `text` keeps its capitals."""
+    kinds = set(CHANCE.findall(text.lower()))
+    if not stage.passed:
+        return ["worked-out line"] if kinds and not WORKED_OUT.search(text) else []
+    return [f'"{lead} Worked out from" line' for kind, lead in LEADS.items()
+            if kind in kinds and not re.search(rf"\b{lead} {WORKED_OUT.pattern}", text)]
+
+
+def _weather(name: str, raw: str, text: str) -> list[str]:
+    """What a page lacks of the lines that go with the weather, once the test has a start. `text` keeps its capitals."""
+    missing, lines = [], text.count(BAD_WEATHER)
+    owed = lines + 1 if lines or MARK in raw or name == EXPLAINER else 0  # one beside each line, and the page's own
+    given = min(text.count(CREDIT), raw.count(CREDIT_LINK))
+    if given < owed:
+        missing.append(f"weather credit ({given} of {owed})")
+    if lines and MARK_YES not in raw:
+        missing.append(f'{MARK_YES} that goes with "{BAD_WEATHER}"')
+    if lines and RAISED not in text:
+        missing.append(f'"{RAISED}" that goes with "{BAD_WEATHER}"')
+    if name == EXPLAINER and LICENCE_LINK not in raw:
+        missing.append("link to the weather's licence")
+    if name == EXPLAINER and not any(line in text for line in CHANGES):
+        missing.append(f'"{CHANGES[0]}" line')
+    return missing
 
 
 def missing_notices(site: Path) -> list[tuple[str, str]]:
     pages = sorted(p for p in Path(site).rglob("*.html") if p.is_file())
     if not pages:
         raise NoPages(f"no HTML pages under {site}")
-    missing = []
+    missing, stage = [], _stage(site)
+    notices = NOTICES | {"estimates line": estimates(stage.started)}
     for path in pages:
         name = path.relative_to(site).as_posix()
         raw = path.read_text(encoding="utf-8")
-        text = flatten(strip_tags(raw))
-        wanted = NOTICES | (EXPLAINER_NOTICES if name == EXPLAINER else {})
-        missing += [(name, which) for which, notice in wanted.items() if flatten(notice) not in text]
-        if name.startswith(FLIGHT_DIR) and CHANCE.search(text) and not WORKED_OUT.search(plain(strip_tags(raw))):
-            missing.append((name, "worked-out line"))
+        text = plain(strip_tags(raw))
+        wanted = notices | (EXPLAINER_NOTICES if name == EXPLAINER else {})
+        lacks = [which for which, notice in wanted.items() if flatten(notice) not in text.lower()]
+        if name.startswith(FLIGHT_DIR):
+            lacks += _worked_out(text, stage)
+        if stage.started:
+            lacks += _weather(name, raw, text)
+        missing += [(name, which) for which in lacks]
     return missing
 
 
