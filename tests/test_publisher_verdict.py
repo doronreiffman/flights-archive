@@ -731,26 +731,45 @@ def test_a_site_of_another_stage_stops_the_night(world, which, mode):  # noqa: F
     assert set(world.state.objects) - before <= {WEATHER}  # no chance file, no list of a dry run, no marker
 
 
+UNFOLLOWED = "the build left out a verdict stored before it, or holds another in its place"
+MISSES = {  # the half whose verdict is stored, what it says, and the one in the build's folder instead, if any
+    "a pass missed": ("delays", PASSED, None),
+    "a fail missed": ("cancellations", FAILED, None),
+    "a pass with another's figures": ("delays", PASSED, {"flights": 21701})}
+
+
 @pytest.mark.parametrize("mode", ["publish", "dry_run"])
 @pytest.mark.parametrize("told", [True, False], ids=["its email accepted", "its email waiting"])
-def test_a_stored_pass_the_build_missed_stops_the_night(world, told, mode):  # noqa: F811
-    """The build finds no verdict in its folder and the test does not close again, so its pages and its own verdicts
-    agree that nothing is decided. The night read the pass at its start."""
-    stored(world.state, "delays")
+@pytest.mark.parametrize("which", MISSES)
+def test_a_build_that_does_not_follow_a_stored_verdict_stops_the_night(world, which, told, mode):  # noqa: F811
+    """A stored verdict stands. The test does not close again, so nothing in such a build tells of the fault: its pages
+    and its own verdicts agree. The next run, whose build follows the verdict as it was stored, goes through."""
+    half, says, instead = MISSES[which]
+    body = stored(world.state, half, **says)
     if told:
-        world.state.force(TOLD["delays"], b"{}")
+        world.state.force(TOLD[half], b"{}")
     before = set(world.state.objects)
 
     def building(model_dir: Path, out_dir: Path, inputs_dir: Path) -> timeline.build.Built:
-        (inputs_dir / DELAYS).unlink()
+        (inputs_dir / verdict_key(half)).unlink()
+        if instead:
+            (inputs_dir / verdict_key(half)).write_bytes(trial.body(made_up(half, **says | instead)))
         built = build(model_dir, out_dir, inputs_dir)
-        assert built.forecast.verdicts == {}
+        handler._check_stage(out_dir, STARTED, built.forecast.verdicts)
         handler._check_wording(out_dir)
         return built
 
-    with pytest.raises(StageError, match=NO_PASS):
+    with pytest.raises(StageError) as stop:
         night(world, build=building, mode=mode)
+    assert str(stop.value) == f"{UNFOLLOWED}; the public site stays as it was"
+    assert world.pings[-1] == (f"{ADDRESS}/fail", f"StageError: {stop.value}")
     assert world.site.ops == [] and world.mails == [] and set(world.state.objects) - before <= {WEATHER}
+
+    summary = night(world, mode=mode, clock=LATER)
+    assert summary["action"] == {"publish": "published", "dry_run": "dry_run"}[mode]
+    assert summary["forecast"][half] == ("passed" if says["passed"] else "failed")
+    assert summary["forecast"]["verdict_email"] == ("none" if told or mode == "dry_run" else f"sent: {half}")
+    assert world.state.objects[verdict_key(half)] == body
 
 
 def test_tonights_pass_missing_from_the_site_is_not_stored(world, bars):  # noqa: F811

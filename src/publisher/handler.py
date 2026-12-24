@@ -21,7 +21,8 @@ the site is published, the state written and the summary logged. Weather that do
 With the recipe off none of this happens and no call is made for it.
 
 Before the wording check a night also compares how far the forecast's test has come, by its recipe and its verdicts (a
-start, a half passed), with what the built site shows, and stops when the two differ, as on any fault in a page.
+start, a half passed), with what the built site shows, and stops when the two differ, as on any fault in a page. It
+stops too when the build did not follow a verdict that was stored before it.
 
 Once the recipe has a start, the test of its two halves runs too ("Decision night"), each half by itself. Right after
 the state the night reads this version's two verdicts, if they are stored, and for each whether its email was accepted.
@@ -135,7 +136,7 @@ class WordingError(Exception):
 
 class StageError(Exception):
     """The built site shows another stage of the forecast model's test (a start, a half passed) than the one the night's
-    recipe and verdicts give."""
+    recipe and verdicts give, or was built without a verdict stored before it."""
 
 
 def parse_event(event) -> str:
@@ -201,6 +202,14 @@ def _check_age(board_time: datetime, now: datetime) -> None:
                      f"than the {MAX_AGE / timedelta(hours=1):.0f} allowed: either no new model has been built for "
                      "two nights or more, or a new one was built from boards this old, as when the collector has "
                      "stopped; the site stays as it was")
+
+
+def _check_followed(built: Mapping[str, Verdict], stored: Mapping[str, Verdict]) -> None:
+    """StageError unless the `built` verdicts hold every one the night read at its start, as it was `stored`: a stored
+    verdict stands. The reason leaves AWS, so it names no half."""
+    if any(built.get(half) != verdict for half, verdict in stored.items()):
+        raise StageError("the build left out a verdict stored before it, or holds another in its place; the public "
+                         "site stays as it was")
 
 
 def _check_stage(folder: Path, recipe: Recipe, verdicts: Mapping[str, Verdict]) -> None:
@@ -452,13 +461,13 @@ def _night(cfg: Config, models: Bucket, site: SiteBucket, state: Bucket, runtime
     # upload, and fails on the fault the real night would; it then sends nothing and stores nothing.
     emailed = previous["names_emailed"] if previous else []
     new, message = _compose(built.facts.names_waiting, emailed, board_time, build_id)
+    _check_followed(built.forecast.verdicts, verdicts)  # so the build's, below, are all there are
     # Tonight's verdicts say from here on which model build and commit they were taken on, which the site build does not
     # know, and are stored and emailed as these same objects. The emails are written here too, for the same reason as
     # the one above: on the verdicts the owner was never told of, and on tonight's.
     taken = {half: replace(built.forecast.verdicts[half], model_build=build_id, commit=cfg.commit)
              for half in built.forecast.taken}
-    # Those the night read at its start stay in: the build has them too, and one that missed a pass is stopped below.
-    verdicts = verdicts | built.forecast.verdicts | taken
+    verdicts = built.forecast.verdicts | taken
     letters = _letters([*untold, *taken], verdicts)
 
     with _timed(seconds, "check"):
