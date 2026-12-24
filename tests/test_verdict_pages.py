@@ -304,7 +304,9 @@ ALSO = (
     "{number} has only 2 flights so far. {Airline} cancelled {k} of its {a} flights, {week}.",
     "{number} has only 1 flight so far. {Airline} cancelled none of its {a} flights.",
     "{number} has no flights so far. {Airline} cancelled {k} of its {a} flights.",
-    "{number} has only 2 flights so far and its airline", "{number} has no flights so far and its airline",
+    "{number} has only 2 flights so far and its airline",
+    "Cancellation: Worked out mostly from all airlines at Ben Gurion, because {number} has no flights so far and its "
+    "airline only {a}.",
     "{delayed}) and all departures at Ben Gurion.", "{delayed}) and all arrivals at Ben Gurion.",
     "departures flew, and none of them was", "arrivals flew, and none of them was", "arrivals flew, and 1 of them was",
     "flights flew, and none of them was", "flights flew, and 1 of them was", "a mix: this flight's history (8 flights",
@@ -561,7 +563,7 @@ def test_the_index_gives_each_paragraph_once_under_its_place(tool):
                                        '<p>Of <span class="d">Swiss Air. S</span>&#x27;.</p>'
                                        '<p>Of <span class="d">Arkia</span>&#x27;s own.</p><p>17</p>')]
     every = {"first": (), "second": (one(tool),)}
-    first_, second = "While both are undecided. See it on a page", "Once either is decided. See it on a page"
+    first_, second = "While both are undecided. See it on a page", "Once one or both are decided. See it on a page"
     both = "In every state. See it on a page"
     assert read(tool.index(pages, today, "", every)) == [
         ("#", "How this works: at the top"), ("new", "Title", both),
@@ -696,11 +698,11 @@ def test_each_paragraph_says_when_it_stands(tool, made):
             "For now, both chances": "While both are undecided",
             "Delays: not decided yet.": "While the delays are undecided",
             "The total: passed. The new version's chances add up to 1,156 delayed": "When the delays' total fits",
-            "The average error: passed.": "When either average error passes",
-            "The average error: not passed.": "When either average error does not pass",
+            "The average error: passed.": "When the average error passes in one test or both",
+            "The average error: not passed.": "When the average error fails in one test or both",
             "… Of the 2,290 flights with the new version's": "When the cancellations' highest chances pass",
-            "The new version was ahead": "When the new version leads either test by what could be luck",
-            "The first version was ahead": "When the first version leads either test by what could be luck",
+            "The new version was ahead": "When the new version leads by what could be luck in one test or both",
+            "The first version was ahead": "When the first version leads by what could be luck in one test or both",
             "Delays: the new version did not pass": "When the delays did not pass",
             "Cancellations: the chances given": "Once the cancellations are decided",
             "The chance of a delay is worked out in steps.": "When the delays passed",
@@ -709,9 +711,9 @@ def test_each_paragraph_says_when_it_stands(tool, made):
             "One more thing comes from": "Unless both left the weather out",
             "One more thing came from": "When both left the weather out",
             "What bad weather means here.": "When a chance uses the weather",
-            "On average error, the two came out level.": "When the two versions are level in either test",
-            "The weather stayed": "When either test kept the weather",
-            "The weather was left out.": "When the weather made either average error worse",
+            "On average error, the two came out level.": "When the two versions are level in one test or both",
+            "The weather stayed": "When one test or both kept the weather",
+            "The weather was left out.": "When the weather made the average error worse in one test or both",
             "Where the one flight in ten ends": "When a count of the highest chances is not whole",
             "The chances on this site are estimates": "On every page",
             "Flight data: Israel Airports Authority, published on data.gov.il. Weather":
