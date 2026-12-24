@@ -786,6 +786,7 @@ Every AWS command uses `--profile flights-sam --region il-central-1`, after `aws
 **2026-12-25, Task 24's reading.**
 
 51. **I read one section of the made-up pages, not all of them**: "The test of the new version" as it stands while both halves are undecided, which is what the site says from the start of the test until the first verdict. It is fine as it is. The pages for the verdicts I skipped, so on a decision night a page goes live that I have not read as a whole. I had approved its sentences on 2026-12-24, and the page code is not among the files the tag holds, so a sentence that reads badly can be changed the next day without a new version.
+52. **The script that made those pages, and its tests, are removed before the merge**, my call, once the reading was done: about 1,800 lines and 61 planted bugs that every push would have run. The files table and Task 24 name them as they were built; the last commit that holds them is 6ffb75c. What they changed on the site stays: the space under the bad-weather line on a phone (`style.css`).
 
 ## Questions for the owner
 
