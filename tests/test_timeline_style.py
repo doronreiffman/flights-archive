@@ -432,6 +432,47 @@ def test_the_cancellations_table_stacks_on_a_phone_and_the_chance_table_does_not
                 assert not table_part.search(part) or ".cancellations" in part, (at, part)
 
 
+# A part of "How this works": the page sets its paragraphs, lists and tables in sections with no class.
+PART = "main > section:not([class])"
+
+
+@pytest.mark.parametrize("started", [False, True], ids=["no start", "both halves decided"])
+def test_how_this_works_has_its_space(started):
+    """The rules that part a page's paragraphs, set its headings under a heavy rule and space its lists reach the parts
+    of "How this works" too, with the same values at every width: each of its paragraphs, headings, lists and tables
+    stands right in a part, so none is left without its space. No other page has such a part, so none changes its
+    look."""
+    from test_timeline_views import FAIL, PASS, every_page, how, how_facts, made_up, main_of  # the views tests' pages
+    page = how(facts=how_facts(made_up("delays", PASS), made_up("cancellations", FAIL)) if started else None)
+    sections = [el for el in main_of(page).kids if el.tag == "section" and "class" not in el.attrs]
+    assert len(sections) == 10 + started and [el.tag for el in main_of(page).kids] == [
+        "h1", "p", *["section"] * len(sections)]
+    met = set()
+    for section in sections:
+        spaced = [el for el in section.walk() if el.tag in ("h2", "p", "ul", "ol") or "table-card" in el.classes]
+        assert section.kids[0].tag == "h2" and all(any(el is kid for kid in section.kids) for el in spaced)
+        met |= {".table-card" if el.classes else el.tag for el in spaced}
+    assert met == {"h2", "p", "ul", "ol"} | ({".table-card"} if started else set())
+
+    as_on_a_page = {"h2": "h2", "p": "p", "ul": "ul:not(.flights)", "ol": "ol", "ol > li + li": "ol > li + li",
+                    "ul > li + li": "ul:not(.flights) > li + li"}
+    for mine, theirs in as_on_a_page.items():
+        assert declared((), f"{PART} > {mine}") == declared((), f"main > {theirs}") != {}, mine
+        assert declared((PHONE,), f"{PART} > {mine}") == declared((PHONE,), f"main > {theirs}"), mine
+    assert declared((), f"{PART} > p").get("margin-top") == "14px"
+    assert declared((), f"{PART} > h2").get("border-top") == "3px solid var(--ink)"
+    assert declared((PHONE,), f"{PART} > h2") == {"margin-top": "40px"}
+    # an accuracy table has space above it, as a page's table has, and as much below, where the text goes on
+    above = declared((), "main > .table-card")["margin-top"]
+    assert declared((), f"{PART} > .table-card") == {"margin-top": above, "margin-bottom": above}
+    assert declared((), ".table-card").get("overflow-x") == "auto"  # too wide for a phone, it scrolls by itself
+
+    others = {name: other for name, other in every_page().items() if name != "how it works"}
+    assert any("<section" in other for other in others.values())
+    for name, other in others.items():
+        assert [el for el in main_of(other).kids if el.tag == "section" and "class" not in el.attrs] == [], name
+
+
 def test_the_masthead_dot_is_not_read_aloud():
     """The dot between the site's name and "Tel Aviv airport" is drawn by the sheet; its empty alternative text keeps
     a screen reader from reading it."""

@@ -746,6 +746,11 @@ Every AWS command uses `--profile flights-sam --region il-central-1`, after `aws
 34. **The bad-weather line also asks whether the chance is higher** (Task 14's review). The plan read the two weather numbers alone. A chance already at the 95% limit without the weather, on a route cancelled day after day, would then be called higher when it is not, against decision 13 of the design. It now has to be higher in every stretch the day shows.
 35. **W-page-16's new ending is "any of {airline's} flights flying"**, my words of that day: an airline whose only flights were cancelled is on record, and the same page says so.
 
+**2026-12-24, after Task 15's review.**
+
+36. **Eight small changes of words on "How this works"**, mine, after the page was read through in every state (the words document lists them): some sentences were true alone and misleading beside another state's.
+37. **The page's paragraphs and headings get their space back**, on my yes: since the page was split into sections, the style sheet's rules for space reached none of them, on the live site too. So this merge changes how that page looks at the next deploy, and no word of it.
+
 ## Questions for the owner
 
 1. **Should the new steps run for some nights before the rules are frozen?** Recommended: yes, until five nights in a row are clean, whatever that takes. It costs about a quarter of a cent a night and moves the start by those nights. Without it the first real night is also the first time AWS calls the weather service and writes a chance file, and a fault then found in a held file costs a whole version. During those nights "How this works" still says "The site doesn't look at the weather or the news": true of every chance it shows, though the site is already fetching weather. If you would rather change it first, W-how-8's first line names no tag and can go live with M4. If you say no to the rehearsal, Task 26 shrinks to its deploy, drill, dry run and proof.

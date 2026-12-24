@@ -2006,6 +2006,9 @@ COLLECTOR_MUTATIONS = {
     "forecast: a flight that flew among the cancelled ones behind a count": (POOLED, "        if k:\n            found.setdefault", "        if True:\n            found.setdefault"),
     "forecast: the first cancelled flight for the last": (POOLED, "max(f.key[2] for f in fs)", "min(f.key[2] for f in fs)"),
     "style: a heavy rule under each of the two lines": (STYLE, ".worked.upper { padding-bottom: 0; border-bottom: 0; }", ".worked.upper { padding-bottom: 0; }"),
+    "style: How this works without its space": (STYLE, "main > section:not([class]) > p, main > section", "main > section"),
+    "style: How this works without its heavy rules": (STYLE, "main > h2, main > section:not([class]) > h2 { margin-top: 56px;", "main > h2 { margin-top: 56px;"),
+    "style: How this works' headings a desktop's way apart on a phone": (STYLE, "  main > h2, main > section:not([class]) > h2 { margin-top: 40px; }", "  main > h2 { margin-top: 40px; }"),
     # "How this works", the front page and the footer once the forecast model's test has a start (docs/forecast-model-words.md,
     # W-how, W-mean and W-page-24): the facts given, which approved lines stand in which state, and the lines themselves
     "views: the test's section without a start": (VIEWS, "    if facts is not None:\n        opening = words.how_opening", "    facts = facts or HowFacts(\"forecast-v1\", updated.date(), updated.date(), updated, (60, 1000, 1), False, *(HalfFacts(half, (100, 14), \"blend\", None, None, None) for half in (DELAYS, CANCELLATIONS)))\n    if facts is not None:\n        opening = words.how_opening"),
@@ -2021,6 +2024,8 @@ COLLECTOR_MUTATIONS = {
     "views: the level of a half that is not new": (PAGE_FACTS, 'None if held == "blend" else result.figures[half])', "result.figures[half])"),
     "views: what an error is under each half": (VIEWS, "        if h.half == decided[0]:\n", "        if True:\n"),
     "views: how to read the table under each table": (VIEWS, "        if h.half == decided[-1]:\n", "        if True:\n"),
+    "views: two tables read in one half's word": (VIEWS, "words.how_to_read(tuple(decided),", "words.how_to_read((h.half,),"),
+    "views: the first version's start left to be heard as the new one's": (VIEWS, "airport, e(words.FIRST_COUNTS),", "airport, \"It only counts what the airport's list has shown.\","),
     "views: the line on the cut under each half": (VIEWS, "            cut_told = True\n", ""),
     "views: the line on the cut with whole counts": (VIEWS, "        if not cut_told and any(count.denominator != 1 for count in v.tenth):\n", "        if not cut_told:\n"),
     "views: a lead past luck called luck": (PAGE_FACTS, 'luck = h.verdict.luck or h.verdict.ahead == "level"', "luck = True"),

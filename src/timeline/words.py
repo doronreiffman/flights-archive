@@ -905,6 +905,7 @@ FROM_SAVED = "Every flight on this site, and what happened to it, comes from tho
 A_MIX = "It's a mix of several histories, made for one flight."
 RESTS_ON = ("In place of a range, the words “Worked out from” at the top of a flight's page say what a chance rests "
             "on:")
+LINES_BELOW = "The lines below give plain counts"
 # W-how-4
 NEVER_SAVED = "This site shows what is worked out from them, never the saved versions themselves."
 # W-how-5
@@ -917,6 +918,7 @@ FOUR_SIGNS = "Four signs being tested"
 NO_WEATHER = "The chances don't use the weather or the news."
 LEARNED = "The numbers in the new version, below, are learned from past flights."
 NEW_WRITTEN = f"A new version was written to take this one's place. Its test is described below, under “{THE_TEST}”."
+FIRST_COUNTS = "The first version only counts what the airport's list has shown."
 CANCELLATION_ALONE = ("The chance of being cancelled comes from three histories: the flight number's own, its "
                       "airline's, and all flights at Ben Gurion. Each is a count of flights that flew and flights that "
                       "were marked cancelled. This chance doesn't use the weather or the news.")
@@ -949,8 +951,8 @@ BOTH_FIRST = "For now, both chances on this site come from the first version."
 # W-how-22, the two lines under the three results
 AN_ERROR = ("An error is the gap between a chance and what happened, multiplied by itself, so that a big miss counts "
             "for more.")
-AT_THE_CUT = ("Some flights had exactly the same chance at the cut, so each of them counts as part of a flight. That "
-              "is why a number here can have a decimal.")
+AT_THE_CUT = ("Where the one flight in ten ends, some flights had exactly the same chance, so each of them counts as "
+              "part of a flight. That is why a number here can have a decimal.")
 # W-how-25: the table's bands of chance, which are trial.EDGES
 BANDS = ("under 1%", "1% to 2%", "2% to 5%", "5% to 10%", "10% to 20%", "20% to 50%", "50% or more")
 
@@ -1021,8 +1023,9 @@ def both_fixed(tag: str, text: Callable[[str], str] = str) -> str:
 # How a flight's chance is worked out
 
 def two_ways(new: tuple[str, ...], other_failed: bool) -> str:
-    """W-how-9: which version each chance comes from. `new` holds the halves whose new version passed, one or both;
-    `other_failed` is whether the other half's did not pass, or is not decided yet."""
+    """W-how-9: which version each chance comes from. `new` holds the halves whose new version passed, one or both. With
+    one, `other_failed` is true when the other half's did not pass and false while it is not decided yet; with both it
+    is not read."""
     if len(new) == len(_HALF):
         return "Both chances come from the new version, which passed its test."
     [half], [other] = new, _HALF.keys() - set(new)
@@ -1140,8 +1143,8 @@ def verdict(half: str, passed: bool, day: str) -> tuple[str, str]:
         return (f"{_HALF[half]}: the new version passed, on {day}.",
                 f"The chance of {_EVENT[half]} on this site now comes from it.")
     return (f"{_HALF[half]}: the new version did not pass, on {day}.",
-            f"The chance of {_EVENT[half]} on this site still comes from the first version. This version won't get a "
-            "second try. A later one would be a new test, on new flights.")
+            f"The chance of {_EVENT[half]} on this site still comes from the first version. The new version won't get "
+            "a second try. A later one would be a new test, on new flights.")
 
 
 def took_in(half: str, flights: int, close: datetime, happened: int) -> str:
@@ -1218,8 +1221,8 @@ def tenth_result(half: str, holds: bool, size: int, counts: tuple[Fraction, Frac
     chances, then by the first's."""
     new, first = apart(*counts)
     return (f"The highest chances: {'passed' if holds else 'not passed'}.",
-            f"Of the {_n(size)} flights with the new version's highest chances, {new} were {_DONE[half]}. Of the first "
-            f"version's {_n(size)}, {first} were.")
+            f"Of the {_n(size)} flights with the new version's highest chances, {new} were {_DONE[half]}. Of the "
+            f"{_n(size)} with the first version's highest chances, {first} were.")
 
 
 def luck_line(ahead: str) -> str:
@@ -1240,7 +1243,8 @@ def weather_result(kept: bool, errors: tuple[float, float]) -> tuple[str, str]:
                 "results here are for the new version without it.")
     both = f"With it, the new version's average error was {with_it}. Without it, it was {without}."
     if kept:
-        return "The weather stayed in.", f"{both} That's enough to keep it, but it doesn't prove that it helps."
+        return ("The weather stayed in the new version.",
+                f"{both} That's enough to keep it, but it doesn't prove that it helps.")
     return ("The weather was left out.",
             f"{both} It didn't help, so the results here are for the new version without it.")
 
@@ -1264,13 +1268,15 @@ def table_cell(k: int, n: int, floor: int) -> str:
     return f"{_n(k)} ({pct1(k, n)})" if k >= floor else _n(k)
 
 
-def how_to_read(half: str, floor: int, start: date) -> tuple[tuple[str, str], str, str]:
-    """The three paragraphs under the table, the first of them a pair."""
-    done = _DONE[half]
+def how_to_read(halves: tuple[str, ...], floor: int, start: date) -> tuple[tuple[str, str], str, str]:
+    """The three paragraphs under the last table, the first of them a pair. `halves` are the decided ones, in the order
+    of their tables: with two, the words serve both."""
+    ended = _DONE[halves[0]] if len(halves) == 1 else (
+        f"{_DONE[halves[0]]} (in the first table) or {_DONE[halves[1]]} (in the second)")
     return (("How to read it.",
-             f"In the row “2% to 5%”, between 2 and 5 of every 100 flights should have been {done}. The nearer the "
-             f"table comes to that, the more accurate the chances are. A percentage is given only where {floor} or "
-             f"more were {done}. A chance right on an edge is in the higher row."),
-            "Each flight is in the table once, with the last chance saved for it at least a day before its time. Only "
-            f"flights that first showed up on the list on or after {written(start)} are in it.",
+             f"In the row “2% to 5%”, between 2 and 5 of every 100 flights should have been {ended}. The nearer the "
+             f"table comes to that, the more accurate the chances are. A percentage is given only where {floor} or more "
+             f"were {' or '.join(_DONE[half] for half in halves)}. A chance right on an edge is in the higher row."),
+            "Each flight is in the table once for each version, with the last chance saved for it at least a day "
+            f"before its time. Only flights that first showed up on the list on or after {written(start)} are in it.",
             "Both versions are still worked out every night, so the table goes on comparing them.")
