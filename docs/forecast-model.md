@@ -188,7 +188,7 @@ On "How this works": the model part by part, with the weights and tonight's leve
 
 "How this works" keeps its sentence that a storm, a strike or a security closure is when these numbers are most wrong: a strike or a closure is in no input, and a bad storm is rated as an average one.
 
-Before the tag, I read pages built from made-up verdicts, for each half: a pass, a pass by the nearer total, and a fail, each with and without the luck sentence, with the weather used and not used, and with the other half undecided, passed and failed; and the page while both are undecided.
+Before the tag, pages were built from made-up verdicts, for each half: a pass, a pass by the nearer total, and a fail, each with and without the luck sentence, with the weather used and not used, and with the other half undecided, passed and failed; and the page while both are undecided. I read the last of these on 2026-12-25, its section on the test, and left the rest: their sentences were approved the day before, and a page's words can change during a test without a new version.
 
 ## Where it runs
 
