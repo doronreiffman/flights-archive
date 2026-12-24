@@ -174,10 +174,10 @@ def render(table: list[dict], obs: list[dict], snaps: list[dict], *, inputs: Fol
         files[f"day/{info.day:%Y-%m-%d}.html"] = views.day_page(info, by_day[info.day], last_check, started)
     for page, page_rows in sorted(by_page.items()):
         airline = views.page_flight(page_rows, last_check, page_flights[page]).airline
-        shown_there = forecast.page(worked_out, key(page_rows[0]), airline, page_rows,
-                                    views.said(page_rows, airline, records.published), summary.first_record)
+        spoken = views.said(page_rows, airline, records.published)
+        shown_there = forecast.page(worked_out, key(page_rows[0]), airline, page_rows, spoken, summary.first_record)
         files[page] = views.flight_page(page_rows, partners, others, last_check, records, page_flights[page], by_id,
-                                        shown_there, started)
+                                        spoken, shown_there, started)
     for name in ("search.js", "fromhere.js", "style.css"):
         files[name] = (STATIC / name).read_text(encoding="utf-8")
     for name in FONT_FILES:

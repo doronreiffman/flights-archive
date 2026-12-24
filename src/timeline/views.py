@@ -417,7 +417,7 @@ def said(rows: list[Row], airline: str, published: Mapping[str, str]) -> str | N
 
 def flight_page(rows: list[Row], partners: dict[str, tuple[Row, ...]],
                 others: dict[str, tuple[str, tuple[Row, ...]]], updated: datetime, records: blend.Records,
-                flights_: list[counting.Flight], by_id: dict[str, dict], shown: PageChances,
+                flights_: list[counting.Flight], by_id: dict[str, dict], spoken: str | None, shown: PageChances,
                 started: bool = False) -> str:
     """One flight number and direction (docs/site-redesign.md, "Flight page"; docs/flight-lookup.md, "Pages", Flight
     page), in the plan's markup contract: the title and the line under it; #now, holding the traveller's day, the
@@ -434,8 +434,8 @@ def flight_page(rows: list[Row], partners: dict[str, tuple[Row, ...]],
     flights (C1) and `by_id` the flights table by flight_id, for the partner line's number, C8's lead of the traveller's
     (or newest) day's flight. A day ahead that was given chances, one labelled UPCOMING, carries them prepared
     (_chances); any other day ahead carries none, and neither does a page whose next flight lacks a chance of either
-    kind, its airport having no rate to start from (Question 1's structure). The whole page says one name for its
-    airline (`said`). `started` is layout's, here as on every page."""
+    kind, its airport having no rate to start from (Question 1's structure). `spoken` is the one name the whole page
+    says for its airline (`said`). `started` is layout's, here as on every page."""
     by_time, ahead = _days(rows, updated)
     later = ahead[1:]
     past = [r for r in reversed(by_time) if r.sched_utc_final <= updated]
@@ -463,10 +463,9 @@ def flight_page(rows: list[Row], partners: dict[str, tuple[Row, ...]],
         grouping = blend.lead(grouped, by_id)
         lead = f"{grouping['airline']} {grouping['flight_no']}"
     support = _support(
-        forecast.history(number, mine), forecast.history(records.published[airline], theirs),
-        said(rows, airline, records.published), lead, words.headline(*next_flight, False) if next_flight else None,
-        bool(ahead), bool(carries), forecast.listed_since(rows, mine.last_cancelled), shown.lines, records.airport,
-        latest.direction, updated)
+        forecast.history(number, mine), forecast.history(records.published[airline], theirs), spoken, lead,
+        words.headline(*next_flight, False) if next_flight else None, bool(ahead), bool(carries),
+        forecast.listed_since(rows, mine.last_cancelled), shown.lines, records.airport, latest.direction, updated)
 
     def day(r: Row, is_ahead: bool, top: bool = False) -> str:
         prepared = "" if r.flight_id not in carries else _chances(

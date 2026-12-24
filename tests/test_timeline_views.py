@@ -82,10 +82,10 @@ def page_of(*fs, obs=None, only=None, updated=LAST_FETCH, records=None, recipe=O
     now = chances.moment(table, [], board(updated))._replace(blended=records)
     worked_out = change(forecast.work_out(now, ahead, Folder(None), recipe))
     airline = views.page_flight(own, updated, flights_).airline
-    shown = forecast.page(worked_out, build.key(own[0]), airline, own, views.said(own, airline, records.published),
-                          date(2026, 10, 27))
+    spoken = views.said(own, airline, records.published)
+    shown = forecast.page(worked_out, build.key(own[0]), airline, own, spoken, date(2026, 10, 27))
     return views.flight_page(own, flights.partners(listed, table), flights.others(listed), updated, records, flights_,
-                             {f["flight_id"]: f for f in table}, shown, started)
+                             {f["flight_id"]: f for f in table}, spoken, shown, started)
 
 
 def day_block(page: str, anchor: str) -> str:
@@ -1632,28 +1632,35 @@ def test_a_new_chance_leads_by_the_learned_weights():
     assert worked(lo155_decided(fs, "cancellations"))[1][0] == DELAY_LO155.replace("22 flights", "16 flights")
 
 
-def first_versions_page(flew: int, theirs: Tally) -> str:
-    """The page of LO 157, `flew` flights of its own and `theirs` of LOT's, while its delay chance still comes from the
-    first version and its cancellation chance from the new one."""
+def lo157_page(flew: int, theirs: Tally, passed: str = "cancellations", arrivals: int = 1000) -> str:
+    """The page of LO 157, `flew` flights of its own and `theirs` of LOT's, once the half `passed` alone is new: unless
+    told, its delay chance still comes from the first version. LOT has `arrivals` that flew for the new delay chance."""
     fs = [flight(f"lo{d:%m%d}", wall(d, 9, 0), outcome="landed", **LO | {"flight_no": "157"})
           for d in run_of(date(2026, 11, 1), flew)] + [
         flight("lo1118", wall(date(2026, 11, 18), 9, 0), outcome="open", **LO | {"flight_no": "157"})]
     return page_of(*fs, updated=NOV_LAST, records=records_of(fs, NOV_LAST, LO=theirs), recipe=NEW,
-                   change=decided(("cancellations",), airlines={"delays": {("LO", "A"): Count(0, 1000)}}))
+                   change=decided((passed,), airlines={"delays": {("LO", "A"): Count(0, arrivals)}}))
 
 
 def first_versions_delay(flew: int, airline_flew: int) -> str:
     """Its delay line, LOT with so many flights that flew."""
-    return worked(first_versions_page(flew, Tally(airline_flew, 0, airline_flew, 0, (), None)))[1][0]
+    return worked(lo157_page(flew, Tally(airline_flew, 0, airline_flew, 0, (), None)))[1][0]
 
 
-def test_an_airline_whose_only_flights_were_cancelled_is_on_record():
-    """W-page-16's ending (the owner, 2026-12-24): none of LOT's flights flew, which is not that there is no record of
-    them: its own line under it counts the two."""
-    page = first_versions_page(5, Tally(2, 2, 0, 0, (date(2026, 11, 6), date(2026, 11, 9)), datetime(2026, 11, 9, 7)))
-    assert worked(page)[1][0] == (
-        "Delay: Worked out mostly from all arrivals at Ben Gurion, because LO 157's own history is still short (5 "
-        "flights that flew since 27 October) and there's no record yet of any of LOT's flights flying.")
+@pytest.mark.parametrize("passed, flew, ending", [
+    ("cancellations", 5, "and there's no record yet of any of LOT's flights flying."),
+    ("delays", 5, "and there's no record yet of any of LOT's arrivals flying."),
+    ("cancellations", 0, "or of any of LOT's arrivals flying."), ("delays", 0, "or of any of LOT's arrivals flying.")],
+    ids=["the first version, W-page-16", "the new one, W-page-11", "the first, W-page-12", "the new one, W-page-12"])
+def test_an_airline_whose_only_flights_were_cancelled_is_on_record(passed, flew, ending):
+    """The endings say "flying" (the owner, 2026-12-24): none of LOT's flights flew, which is not that there is no
+    record of them: its own line under it counts the two."""
+    page = lo157_page(flew, Tally(2, 2, 0, 0, (date(2026, 11, 6), date(2026, 11, 9)), datetime(2026, 11, 9, 7)), passed,
+                      arrivals=0)
+    start = ("mostly from all arrivals at Ben Gurion, because LO 157's own history is still short (5 flights that flew "
+             "since 27 October)" if flew else
+             "from all arrivals at Ben Gurion, because there's no record yet of LO 157 flying,")
+    assert worked(page)[1][0] == f"Delay: Worked out {start} {ending}"
     assert ("LOT POLISH AIRLINES so far: 2 flights · 2 cancelled, all between 6 and 9 November · none delayed an hour or "
             "more") in shown(div(page, '<div class="support">'))
 

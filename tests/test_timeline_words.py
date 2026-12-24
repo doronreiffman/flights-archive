@@ -1021,16 +1021,17 @@ def test_w_page_11_and_12_all_flights_lead_a_delay():
         "flew since 27 October) and so is Lufthansa's (1 arrival that flew).")
     # its airline with none, the number with some (the owner, 2026-12-24)
     assert delay("airport", flown("LH 697", 2), flown("LUFTHANSA", 0)) == (
-        f"Worked out mostly {departures} {short} and there's no record yet of any of Lufthansa's departures.")
+        f"Worked out mostly {departures} {short} and there's no record yet of any of Lufthansa's departures flying.")
     assert delay("airport", flown("LH 697", 0), flown("LUFTHANSA", 40)) == (
         f"Worked out mostly {departures} there's no record yet of LH 697 flying, and only 40 of Lufthansa's departures "
         "flew.")
     for new in (True, False):  # W-page-16: it serves the first version as it is
         assert delay("airport", flown("LH 697", 0), flown("LUFTHANSA", 0), new=new) == (
-            f"Worked out {departures} there's no record yet of LH 697 flying, or of any of Lufthansa's departures.")
+            f"Worked out {departures} there's no record yet of LH 697 flying, or of any of Lufthansa's departures "
+            "flying.")
     assert delay("airport", flown("LH 697", 0), flown("LUFTHANSA", 0), spoken=None, direction="A") == (
         "Worked out from all arrivals at Ben Gurion, because there's no record yet of LH 697 flying, or of any of its "
-        "airline's arrivals.")
+        "airline's arrivals flying.")
 
 
 def test_w_page_13_none_leads_a_delay():

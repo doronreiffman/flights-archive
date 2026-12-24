@@ -725,14 +725,12 @@ def _delay_line(b: Basis, text: Callable[[str], str], data: Callable[[str], str]
     elif own.flights and theirs.flights:
         many = f"1 {kind[:-1]}" if theirs.flights == 1 else f"{_n(theirs.flights)} {kind}"
         line = f"mostly {everyone} {short} and so is {{airlines}} ({many} that flew)."
-    elif own.flights:
-        # none of them flew. A cancelled flight is on record all the same, so "flights" alone would be untrue
-        line = (f"mostly {everyone} {short} and there's no record yet of any of {{counted}}"
-                f"{'' if b.new else ' flying'}.")
+    elif own.flights:  # "flying" here and in the last form: a cancelled flight is on record all the same
+        line = f"mostly {everyone} {short} and there's no record yet of any of {{counted}} flying."
     elif theirs.flights:
         line = f"mostly {everyone} {never}, and only {_n(theirs.flights)} of {{counted}} flew."
     else:
-        line = f"{everyone} {never}, or of any of {{ways}}."
+        line = f"{everyone} {never}, or of any of {{ways}} flying."
     return _fill(text, f"Worked out {line}", **names)
 
 
