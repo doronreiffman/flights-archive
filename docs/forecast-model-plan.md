@@ -783,6 +783,10 @@ Every AWS command uses `--profile flights-sam --region il-central-1`, after `aws
 
 50. **The weights are 20 for the airline and 10 for the number for delays, 500 and 200 for cancellations**, accepted by me that day. 500 is the highest value the design tries, so I was asked whether to go on, and did; the range was not widened after a result had been seen. With weights this large a cancellation's chance rests mostly on its airline and on all flights: a number's own history leads only from 200 closed flights, and the longest that day held 59 flights that flew. For delays the lead over the blend is small, as the design expected.
 
+**2026-12-25, Task 24's reading.**
+
+51. **I read one section of the made-up pages, not all of them**: "The test of the new version" as it stands while both halves are undecided, which is what the site says from the start of the test until the first verdict. It is fine as it is. The pages for the verdicts I skipped, so on a decision night a page goes live that I have not read as a whole. I had approved its sentences on 2026-12-24, and the page code is not among the files the tag holds, so a sentence that reads badly can be changed the next day without a new version.
+
 ## Questions for the owner
 
 1. **Should the new steps run for some nights before the rules are frozen?** Recommended: yes, until five nights in a row are clean, whatever that takes. It costs about a quarter of a cent a night and moves the start by those nights. Without it the first real night is also the first time AWS calls the weather service and writes a chance file, and a fault then found in a held file costs a whole version. During those nights "How this works" still says "The site doesn't look at the weather or the news": true of every chance it shows, though the site is already fetching weather. If you would rather change it first, W-how-8's first line names no tag and can go live with M4. If you say no to the rehearsal, Task 26 shrinks to its deploy, drill, dry run and proof.
