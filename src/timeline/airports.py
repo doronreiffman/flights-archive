@@ -7,10 +7,11 @@ Source: airports.csv of OurAirports (https://ourairports.com/data/), downloaded 
 Public Domain, and comes with no guarantee of accuracy or fitness for use." Each code is the file's iata_code, its two
 figures rounded to four decimals (about 11 metres).
 
-The table holds every airport the file calls large and with scheduled flights, so that a route added during a test has
-its weather from the first day, and the others on Ben Gurion's list of 24 December 2026: GNB, HFA, LAD, TIV and VIT. The
-country of each airport on that list was compared with the list's own. Left out: UUB, which the list used for one
-flight. It is Ramenskoye, another name of ZIA, and the file has no such code.
+The table holds every airport the file calls large and with scheduled flights, so that most routes added during a test
+have their weather from the first day, and the others on Ben Gurion's list of 24 December 2026: GNB, HFA, LAD, TIV and
+VIT. The country of each airport on that list was compared with the list's own. Left out: the other airports the file
+calls medium, the smaller holiday islands among them; and UUB, which the list used for one flight. It is Ramenskoye,
+another name of ZIA, and the file has no such code.
 """
 from __future__ import annotations
 
