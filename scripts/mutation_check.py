@@ -289,6 +289,7 @@ DECISION_HANDLER = ("src/publisher/handler.py", DECISION)
 DECISION_FILES = ("src/publisher/forecast_files.py", DECISION)
 DECISION_TRIAL = ("src/timeline/trial.py", DECISION)
 DECISION_FORECAST = ("src/timeline/forecast.py", DECISION)
+DECISION_CHECK = ("src/timeline/check.py", DECISION)
 FREE_FORECAST = ("src/timeline/forecast.py", FREE_RULES)
 
 # name -> (file, text as it stands, the broken replacement) ; model entries use MODEL below
@@ -495,8 +496,8 @@ COLLECTOR_MUTATIONS = {
     "scripts not scanned": (CHECK, 'SCANNED = {".html", ".css", ".js"}', 'SCANNED = {".html"}'),
     "source line not required": (CHECK, 'NOTICES = {"source line": SOURCE_SHORT, "unofficial line": UNOFFICIAL}', 'NOTICES = {"unofficial line": UNOFFICIAL}'),
     "unofficial line not required": (CHECK, 'NOTICES = {"source line": SOURCE_SHORT, "unofficial line": UNOFFICIAL}', 'NOTICES = {"source line": SOURCE_SHORT}'),
-    "missing lines do not fail the check": (CHECK, "    return 1 if hits or missing else 0", "    return 1 if hits else 0"),
-    "banned phrases do not fail the check": (CHECK, "    return 1 if hits or missing else 0", "    return 1 if missing else 0"),
+    "missing lines do not fail the check": (CHECK, "    return 1 if hits or missing or wrong else 0", "    return 1 if hits or wrong else 0"),
+    "banned phrases do not fail the check": (CHECK, "    return 1 if hits or missing or wrong else 0", "    return 1 if missing or wrong else 0"),
     "check: pronouns as substrings": (CHECK, 'PRONOUNS = re.compile(r"\\b(?:we|our|us)\\b", re.I)', 'PRONOUNS = re.compile(r"(?:we|our|us)", re.I)'),
     "check: pronouns in one case only": (CHECK, 'PRONOUNS = re.compile(r"\\b(?:we|our|us)\\b", re.I)', 'PRONOUNS = re.compile(r"\\b(?:we|our|us)\\b")'),
     "check: data words as substrings": (CHECK, 'COLLECTION = re.compile(r"\\b(?:board|boards|snapshot|snapshots|stored|observed|receipt|receipts)\\b", re.I)', 'COLLECTION = re.compile(r"(?:board|boards|snapshot|snapshots|stored|observed|receipt|receipts)", re.I)'),
@@ -1967,6 +1968,22 @@ COLLECTOR_MUTATIONS = {
     "forecast: an unchanged run tells one verdict of two": (DECISION_HANDLER, '_tell(state, mailer, _letters(untold, verdicts))\n', '_tell(state, mailer, _letters(untold[:1], verdicts))\n'),
     "forecast: the table on the deciding night alone": (DECISION_FORECAST, 'tables={half: test.table for half, test in decided.items()})\n', 'tables={half: test.table for half, test in decided.items() if test.taken})\n'),
     "learn: the two halves' score files in one folder": (LEARN, 'path = out / half / f"{last:%Y%m%dT%H%M%SZ}.json"', 'path = out / f"{last:%Y%m%dT%H%M%SZ}-{half}.json"'),
+    # A site of another stage of the test than the night's, or by hand than the live recipe's: the wording check reads the
+    # stage from the site itself, so it passes one that is whole.
+    "forecast: a site of another stage let through": (DECISION_HANDLER, "        _check_stage(out, recipe, verdicts)  # first: at a wrong stage the wording check names pages, not the cause\n", ""),
+    "forecast: a dry run passes over the site's stage": (DECISION_HANDLER, "        _check_stage(out, recipe, verdicts)  #", "        mode == \"dry_run\" or _check_stage(out, recipe, verdicts)  #"),
+    "forecast: the stage looked at after the wording": (DECISION_HANDLER, "        _check_stage(out, recipe, verdicts)  # first: at a wrong stage the wording check names pages, not the cause\n        _check_wording(out)\n", "        _check_wording(out)\n        _check_stage(out, recipe, verdicts)\n"),
+    "forecast: tonight's pass not known to the stage": (DECISION_HANDLER, "        _check_stage(out, recipe, verdicts)  #", "        _check_stage(out, recipe, {half: v for half, v in verdicts.items() if half not in taken})  #"),
+    "forecast: a stored pass the build missed let through": (DECISION_HANDLER, "for half, verdict in stored.items()):", "for half, verdict in stored.items() if not verdict.passed):"),
+    "forecast: a stored fail the build missed let through": (DECISION_HANDLER, "for half, verdict in stored.items()):", "for half, verdict in stored.items() if verdict.passed):"),
+    "forecast: another verdict in a stored one's place let through": (DECISION_HANDLER, "any(built.get(half) != verdict for", "any(half not in built for"),
+    "forecast: a site of before the start let through": (DECISION_CHECK, "    if shown.started != started:\n", "    if shown.started and not started:\n"),
+    "forecast: a start the recipe has not let through": (DECISION_CHECK, "    if shown.started != started:\n", "    if started and not shown.started:\n"),
+    "forecast: a pass the site does not show let through": (DECISION_CHECK, "    if shown.passed != passed:\n", "    if shown.passed and not passed:\n"),
+    "forecast: a pass that no verdict gives let through": (DECISION_CHECK, "    if shown.passed != passed:\n", "    if passed and not shown.passed:\n"),
+    "forecast: a pass known only once both halves have one": (DECISION_CHECK, "    passed = any(verdict.passed", "    passed = all(verdict.passed"),
+    "check: a site of another start let through by hand": (CHECK, "    return 1 if hits or missing or wrong else 0\n", "    return 1 if hits or missing else 0\n"),
+    "check: the command speaks of a pass it cannot know": (CHECK, "    if verdicts is None:\n        return None\n", "    verdicts = verdicts or {}\n"),
     # the flight page: each chance with its own line, the weather where it raised one, and the credit
     "views: the first version's rule leads a new chance": (PAGE_FACTS, "lead, weight = leads(own.flights, theirs.flights, w), w.airline", "lead, weight = _first_leads(own.flights, theirs.flights), w.airline"),
     "views: a mix called mostly": (PAGE_FACTS, 'if 2 * part >= whole), "mix")', 'if 2 * part >= whole), "airline")'),

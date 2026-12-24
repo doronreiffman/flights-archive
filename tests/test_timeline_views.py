@@ -3730,4 +3730,4 @@ def test_a_built_by_line_saying_i_passes_the_helper_and_the_upload_check(tmp_pat
             (tmp_path / (check.EXPLAINER if name == "how it works" else f"page-{i}.html")).write_text(
                 page, encoding="utf-8")
     assert check.scan(tmp_path) == [] and check.missing_notices(tmp_path) == []
-    assert check.main([str(tmp_path)]) == 0
+    assert check.main([str(tmp_path)], recipe=NEW) == 0
