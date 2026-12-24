@@ -20,19 +20,21 @@ allowed; every other odds word (odds, probability, likely, risk, forecast, predi
 outside how-it-works.html, after the airport's data (DATA) is skipped; and a page under flight/ whose text holds a
 chance headline ("Chance it's cancelled", "Chance its next flight is delayed an hour or more" and the like, CHANCE)
 must hold a "Worked out from" line: one serves both chances until a half of the forecast model passes its test, and
-from then on each kind of chance needs its own, "Cancellation: Worked out from" or "Delay: Worked out from".
+from then on each kind of chance needs its own, "Cancellation: Worked out from" or "Delay: Worked out from". A page
+with a day ahead also holds, hidden, the chances and the lines for once every day has passed (fromhere.js). So this is
+asked twice, of the whole page and of what it shows without scripts: a hidden line does not stand in for a shown one.
 
 Rules for the forecast model's pages (docs/forecast-model-words.md, "W-check"). How far its test has come is read from
 how-it-works.html, before any page is checked: the test has a start when that page has the section "The test of the new
 version", and a half has passed when a verdict there says "the new version passed".
-- Without a start, or without that page, every page needs the estimates line of before the test, and none may hold a
-  text that comes later: data-weather=, "Bad weather is expected", "Cancellation: Worked out", "Delay: Worked out".
-- With one, every page needs the new estimates line; how-it-works.html needs the weather's credit, the link to its
-  licence and "This site changes the data" ("changed", once the weather is fetched no more).
+- Without a start, or without that page, every page needs the estimates line of before the test. With one, every page
+  needs the new one, and how-it-works.html the weather's credit, the link to its licence and "This site changes the
+  data" ("changed", once the weather is fetched no more).
+- Until a half has passed, no page may hold a lead word before its line, "Cancellation: Worked out" or "Delay: Worked
+  out", or the weather, data-weather= or "Bad weather is expected".
 - The build marks each day whose chances used the weather, data-weather="yes" or "no". A page with a mark needs the
   credit, its words and its link, and once more for each "Bad weather is expected" on it. That line needs a mark of
   "yes" and "higher because of that" on its page.
-- Until a half has passed, a page with either lead word is refused.
 
 Exit 0 clean, 1 on a hit or a missing line, 2 when there are no pages to check.
 """
@@ -68,6 +70,9 @@ CHANCE = re.compile(r"\bchance (?:it's|its next flight is) (cancelled|delayed)\b
 # the line's own start, case kept: the partner line's "...worked out from LOT's history." must not count
 WORKED_OUT = re.compile(r"\bWorked out (?:mostly )?from\b")
 FLIGHT_DIR = "flight/"
+# an element with the attribute `hidden`, to its closing tag. It would end early at an element of the same tag inside
+# it, as the front page's search box has; a flight page has none (tests/test_timeline_check.py reads them all)
+HIDDEN = re.compile(r"<(\w+)\b[^>]*\shidden(?=[\s>])[^>]*>.*?</\1>", re.S)
 
 # The forecast model's pages. Its test's section, by the heading alone: a page that mentions the section has no start.
 TEST_HEADING = re.compile(rf"<h2(?: [^>]*)?> ?{THE_TEST} ?</h2>")
@@ -104,6 +109,11 @@ def flatten(text: str) -> str:
 
 def strip_tags(text: str) -> str:
     return re.sub(r"<[^>]*>", " ", text)
+
+
+def shown_text(page: str) -> str:
+    """A flight page's text as it shows without scripts, plain."""
+    return plain(strip_tags(HIDDEN.sub(" ", page)))
 
 
 def _without_built_by(text: str) -> str:
@@ -144,15 +154,13 @@ def _stage(site: Path) -> Stage:
 
 
 def _too_early(raw: str, stage: Stage) -> list[str]:
-    """The texts of a later stage on a page, each with what has not happened yet."""
-    text, early = plain(strip_tags(raw)), []
-    if not stage.started and MARK in raw:
-        early.append(f"{MARK} (the test has no start)")
-    if not stage.started and BAD_WEATHER in text:
-        early.append(f"{BAD_WEATHER} (the test has no start)")
-    if not stage.passed:
-        early += [f"{lead} Worked out (no half has passed)" for lead in LEADS.values() if f"{lead} Worked out" in text]
-    return early
+    """What a page holds that none may before a half has passed: the weather, and a chance's own line."""
+    if stage.passed:
+        return []
+    text = plain(strip_tags(raw))
+    early = [MARK] if MARK in raw else []
+    early += [what for what in (BAD_WEATHER, *(f"{lead} Worked out" for lead in LEADS.values())) if what in text]
+    return [f"{what} (no half has passed)" for what in early]
 
 
 def scan(site: Path) -> list[tuple[str, str]]:
@@ -173,7 +181,7 @@ def scan(site: Path) -> list[tuple[str, str]]:
 
 
 def _worked_out(text: str, stage: Stage) -> list[str]:
-    """The "Worked out from" lines a flight page's chances need and it lacks. `text` keeps its capitals."""
+    """The "Worked out from" lines the chances in a flight page's text need and it lacks. `text` keeps its capitals."""
     kinds = set(CHANCE.findall(text.lower()))
     if not stage.passed:
         return ["worked-out line"] if kinds and not WORKED_OUT.search(text) else []
@@ -210,13 +218,19 @@ def missing_notices(site: Path) -> list[tuple[str, str]]:
         raw = path.read_text(encoding="utf-8")
         text = plain(strip_tags(raw))
         wanted = notices | (EXPLAINER_NOTICES if name == EXPLAINER else {})
-        lacks = [which for which, notice in wanted.items() if flatten(notice) not in text.lower()]
+        lacking = [which for which, notice in wanted.items() if flatten(notice) not in text.lower()]
         if name.startswith(FLIGHT_DIR):
-            lacks += _worked_out(text, stage)
+            lines = _worked_out(text, stage)
+            lacking += lines + [f"visible {line}" for line in _worked_out(shown_text(raw), stage) if line not in lines]
         if stage.started:
-            lacks += _weather(name, raw, text)
-        missing += [(name, which) for which in lacks]
+            lacking += _weather(name, raw, text)
+        missing += [(name, which) for which in lacking]
     return missing
+
+
+def lacks(which: str) -> str:
+    """A line of missing_notices as this command and the nightly publish (src/publisher/handler.py) both word it."""
+    return f"missing the {which}"
 
 
 def main(argv: list[str]) -> int:
@@ -229,7 +243,7 @@ def main(argv: list[str]) -> int:
     for name, phrase in hits:
         print(f"{name}: {phrase!r}", file=sys.stderr)
     for name, which in missing:
-        print(f"{name}: missing the {which}", file=sys.stderr)
+        print(f"{name}: {lacks(which)}", file=sys.stderr)
     return 1 if hits or missing else 0
 
 

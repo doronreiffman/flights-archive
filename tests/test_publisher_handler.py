@@ -312,7 +312,7 @@ def test_a_banned_phrase_or_a_missing_line_uploads_nothing(world, pages, how):
         changed = {"day/extra.html": b"<html><body><p>A page without its lines.</p></body></html>"}
     with pytest.raises(WordingError) as info:
         world.night(fake_build(pages | changed, FACTS, []))
-    named = "index.html: took off" if how == "took off" else "day/extra.html: source line"
+    named = "index.html: took off" if how == "took off" else "day/extra.html: missing the source line"
     assert named in str(info.value)
     assert world.site.ops == []  # no listing, no put and no delete
     assert world.state.objects == {}

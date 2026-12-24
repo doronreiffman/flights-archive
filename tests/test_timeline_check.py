@@ -1,17 +1,19 @@
 """The upload check run on the real site before every upload (docs/publishing.md; docs/site-redesign.md,
 "Anti-goals", "Footer (every page)" and "Tests and checks")."""
 import html
+import re
 import subprocess
 import sys
 from datetime import date, datetime
+from html.parser import HTMLParser
 from pathlib import Path
 
 import pytest
 
 from model.report import ATTRIBUTION
 from test_blend import AP  # the design's airport: the total, the rows and the delays, each with a range
-from test_timeline_views import (FAIL, LOT, NEAR, NEW, NOV_LAST, PASS, STATES, decided, how, how_facts, lo155,
-                                 lo155_late, made_up, page_of, records_of)
+from test_timeline_views import (BOTH, FAIL, LOT, NEAR, NEW, NOV_LAST, PASS, STATES, VOID, decided, every_page, how,
+                                 how_facts, lo155, lo155_late, made_up, page_of, records_of)
 from timeline import check, counting, display, record, views, words
 from timeline.weather import Flag
 from timeline.words import ESTIMATES, PLACEHOLDER, SOURCE_SHORT, UNOFFICIAL
@@ -471,21 +473,26 @@ def test_without_the_tests_own_heading_todays_rules_hold(tmp_path, explainer):
 
 
 @pytest.mark.parametrize("text, said", [
-    ('<div class="chances" data-weather="no"></div>', "data-weather= (the test has no start)"),
-    ('<div class="chances" data-weather="yes"></div>', "data-weather= (the test has no start)"),
-    ("<p>Bad weather\n is <b>expected</b> in Athens</p>", "Bad weather is expected (the test has no start)"),
+    ('<div class="chances" data-weather="no"></div>', "data-weather= (no half has passed)"),
+    ('<div class="chances" data-weather="yes"></div>', "data-weather= (no half has passed)"),
+    ("<p>Bad weather\n is <b>expected</b> in Athens</p>", "Bad weather is expected (no half has passed)"),
     ("<p><b>Cancellation:</b> Worked out from its history.</p>", "Cancellation: Worked out (no half has passed)"),
     ("<p><b>Delay:</b> Worked out mostly from its history.</p>", "Delay: Worked out (no half has passed)")])
-def test_before_the_start_nothing_new_goes_up(tmp_path, text, said):
-    """On any page, "How this works" too."""
-    for name in ("flight/a.html", "index.html", "day/x.html"):
-        assert found(tmp_path, TODAYS, text + FOOTER, name) == ([(name, said)], [])
-    assert found(tmp_path, TODAYS.replace("</main>", f"{text}</main>"), FOOTER) == ([("how-it-works.html", said)], [])
+def test_until_a_half_passes_nothing_new_goes_up(tmp_path, text, said):
+    """Before the start, from the start, and with both halves failed; on any page, "How this works" too."""
+    both_failed = how(facts=how_facts(made_up("delays", FAIL), made_up("cancellations", FAIL)))
+    for explainer, footer in ((TODAYS, FOOTER), (NOT_DECIDED, CREDITED), (both_failed, CREDITED)):
+        for name in ("flight/a.html", "index.html", "day/x.html"):
+            assert found(tmp_path, explainer, text + footer, name)[0] == [(name, said)]
+        itself = explainer.replace("</main>", f"{text}</main>")
+        assert found(tmp_path, itself, footer)[0] == [("how-it-works.html", said)]
+    # once one has, none of them is refused
+    assert found(tmp_path, DELAY_PASSED, text + CREDITED)[0] == []
 
 
-def test_words_near_the_new_ones_pass_before_the_start(tmp_path):
-    page = "<p>if bad weather is expected</p><p>Cancellation: worked out</p><p>The delay: Worked out</p>" + FOOTER
-    assert found(tmp_path, TODAYS, page) == ([], [])
+def test_words_near_the_new_ones_pass_before_them(tmp_path):
+    page = "<p>if bad weather is expected</p><p>Cancellation: worked out</p><p>The delay: Worked out</p>"
+    assert found(tmp_path, TODAYS, page + FOOTER) == found(tmp_path, NOT_DECIDED, page + NEW_FOOTER) == ([], [])
 
 
 def test_from_the_start_every_page_needs_the_new_footer(tmp_path):
@@ -557,6 +564,117 @@ def test_the_chances_are_read_in_any_case_and_the_lines_with_their_capitals(tmp_
         assert missed(f"{DELAYED_CHANCE}<p>{line} its history.</p>") == [NO_DELAY_LINE], line
     # the front page's table heads owe no line
     assert missed(f"<th>Chance it's cancelled</th>{DELAYED_CHANCE}", "index.html") == []
+
+
+# --- the line that a reader sees ---
+
+def lo155_page(passed=(), fs=None, started: bool = True) -> str:
+    """The real page of LO 155, with days ahead unless `fs` says, when these halves have passed."""
+    fs = lo155() if fs is None else fs
+    return page_of(*fs, updated=NOV_LAST, records=records_of(fs, NOV_LAST, LO=LOT), recipe=NEW, started=started,
+                   change=decided(passed))
+
+
+def without(page: str, *leads: str, hidden: bool = False) -> str:
+    """The page with its shown (or its hidden) "Worked out from" lines of these lead words taken out, one each; "" is
+    the one line of before a pass."""
+    for lead in leads:
+        start = f"<b>{lead}</b> Worked out" if lead else "Worked out"
+        page, cut = re.subn(rf'<p class="worked[^>"]*"{" hidden" if hidden else ""}>{start}.*?</p>\n', "", page)
+        assert cut == 1, lead
+    return page
+
+
+@pytest.mark.parametrize("passed", [("delays",), ("cancellations",), BOTH],
+                         ids=["the delay", "the cancellation", "both"])
+def test_a_hidden_line_does_not_stand_in_for_the_one_a_reader_sees(tmp_path, passed):
+    """A page with a day ahead also carries the lines for once every day has passed, hidden. They are no lines yet."""
+    explainer, page = how(facts=how_facts(*(made_up(half, PASS) for half in passed))), lo155_page(passed)
+    cancellation, delay = ("flight/a.html", 'visible "Cancellation: Worked out from" line'), (
+        "flight/a.html", 'visible "Delay: Worked out from" line')
+    assert found(tmp_path, explainer, page) == ([], [])
+    assert found(tmp_path, explainer, without(page, "Cancellation:")) == ([], [cancellation])
+    assert found(tmp_path, explainer, without(page, "Delay:")) == ([], [delay])
+    none = without(page, "Cancellation:", "Delay:")
+    assert found(tmp_path, explainer, none) == ([], [cancellation, delay])
+    # gone in both forms, a line is named once
+    assert found(tmp_path, explainer, without(none, "Cancellation:", "Delay:", hidden=True)) == (
+        [], [NO_CANCELLATION_LINE, NO_DELAY_LINE])
+
+
+@pytest.mark.parametrize("explainer, started", [(TODAYS, False), (NOT_DECIDED, True)], ids=["today", "from the start"])
+def test_nor_does_it_before_a_pass(tmp_path, explainer, started):
+    page = lo155_page(started=started)
+    assert found(tmp_path, explainer, page) == ([], [])
+    assert found(tmp_path, explainer, without(page, "")) == ([], [("flight/a.html", "visible worked-out line")])
+
+
+def test_with_no_flight_ahead_the_lines_are_the_ones_shown(tmp_path):
+    fs = lo155(ahead=())
+    page, todays = lo155_page(BOTH, fs), lo155_page(fs=fs, started=False)
+    assert " hidden" not in page + todays
+    assert found(tmp_path, DELAY_PASSED, page) == found(tmp_path, TODAYS, todays) == ([], [])
+    assert found(tmp_path, DELAY_PASSED, without(page, "Delay:")) == ([], [NO_DELAY_LINE])
+    assert found(tmp_path, TODAYS, without(todays, "")) == ([], [("flight/a.html", "worked-out line")])
+
+
+def test_a_page_whose_only_day_ahead_is_late_already_needs_no_delay_line_shown(tmp_path):
+    """It shows the cancellation chance alone. The delay's, of once the day has passed, is hidden with its line."""
+    page = lo155_page(BOTH, [f for f in lo155_late(17) if f["flight_id"] not in ("lo1118", "lo1119")])
+    assert page.count('<section class="day"') - page.count('<div class="chances"') > 1 == page.count("data-sched=")
+    assert page.count("<b>Delay:</b>") == page.count('none-ahead" hidden><b>Delay:</b>') == 1
+    assert found(tmp_path, DELAY_PASSED, page) == ([], [])
+    assert found(tmp_path, DELAY_PASSED, without(page, "Cancellation:")) == (
+        [], [("flight/a.html", 'visible "Cancellation: Worked out from" line')])
+
+
+class Reader(HTMLParser):
+    """The text a page shows without scripts, by its elements, however they are nested; and what is hidden."""
+    def __init__(self, page: str):
+        super().__init__()
+        self.open, self.shown, self.kinds = [], [], set()  # each open element's tag, and whether it is hidden
+        self.feed(page)
+        assert self.open == []
+
+    def handle_starttag(self, tag, attrs):
+        inside, own = any(hidden for _, hidden in self.open), "hidden" in dict(attrs)
+        if own:
+            assert not inside, f"hidden inside hidden: {tag} {attrs}"
+            self.kinds.add((tag, dict(attrs).get("class")))
+        self.shown.append(" ")
+        if tag not in VOID:
+            self.open.append((tag, own))
+
+    def handle_endtag(self, tag):
+        assert self.open.pop()[0] == tag
+        self.shown.append(" ")
+
+    def handle_data(self, data):
+        if not any(hidden for _, hidden in self.open):
+            self.shown.append(data)
+
+
+def test_what_the_check_takes_for_shown_is_what_a_parser_finds(tmp_path):
+    """On every flight page the views tests build and on those with a line for each chance: no hidden element ends early
+    or takes a shown one with it. A new kind of hidden element is to be looked at here."""
+    pages = [page for page in every_page().values() if '<div id="now">' in page]
+    pages += [lo155_page(passed, fs) for passed in ((), ("delays",), BOTH)
+              for fs in (lo155(), lo155_late(17), lo155_late(17, 18, 19), lo155(ahead=()))]
+    kinds = set()
+    for page in pages:
+        reader = Reader(page)
+        kinds |= reader.kinds
+        assert check.shown_text(page).split() == "".join(reader.shown).split()
+    assert len(pages) > 25 and kinds == {
+        ("div", "pair"), ("div", "none-ahead"), ("p", "worked none-ahead"), ("p", "worked upper none-ahead"),
+        ("p", "passed"), ("p", None), ("p", "more")}
+
+
+def test_only_the_hidden_attribute_hides(tmp_path):
+    for tag in ('<p class="hidden">', '<p class="a hidden">', '<p aria-hidden="true">', '<p data-hidden>'):
+        assert check.shown_text(f"{tag}seen</p>").split() == ["seen"], tag
+    for tag in ("<p hidden>", '<p hidden class="a">', '<p class="a"\n hidden>'):
+        assert check.shown_text(f"<i>{tag}un<b>seen</b></p></i><p>seen</p>").split() == ["seen"], tag
 
 
 # --- the weather's credit and its line ---

@@ -197,7 +197,7 @@ def _check_age(board_time: datetime, now: datetime) -> None:
 
 def _check_wording(folder: Path) -> None:
     """WordingError naming up to NAMED of the wording check's hits: banned wording, and required lines missing."""
-    found = check.scan(folder) + check.missing_notices(folder)
+    found = check.scan(folder) + [(name, check.lacks(which)) for name, which in check.missing_notices(folder)]
     if found:
         more = len(found) - NAMED
         raise WordingError(f"the wording check found {len(found)} problems in the built site: "
