@@ -2,9 +2,9 @@
 
 Grade: it runs unattended every night and shows public figures, so it gets tested code, a mutation check (the code is broken on purpose and a test must fail) and a fresh review before it ships. It stays small and cheap: nothing beyond the decisions below is built.
 
-Cost: about 8 cents a month added at list price, about 16 cents a year on ("Cost"). No new stack, function, schedule or dependency.
+Cost: about 8 cents a month added at list price, about 30 cents a year on ("Cost"). No new stack, function, schedule or dependency.
 
-Status: a design, approved by me on 2026-12-23. Written that day by an agent (Fable 5.2) to my decisions of that day and reviewed the same day by a fresh one (Opus 5.6), then by a second outside reader whose findings another agent (Fable 5.2) checked. What held up is folded in, with my answers to the questions the reviews left. The delay half and the formula of both halves are built and switched off; no weight is learned yet. "(designer's call)" marks what the design chose by itself.
+Status: a design, approved by me on 2026-12-23. Written that day by an agent (Fable 5.2) to my decisions of that day and reviewed the same day by a fresh one (Opus 5.6), then by a second outside reader whose findings another agent (Fable 5.2) checked. What held up is folded in, with my answers to the questions the reviews left. Both halves, their test and decision night are built and switched off; no weight is learned yet. "(designer's call)" marks what the design chose by itself.
 
 Data: flights from the Israel Airports Authority, published on data.gov.il (dataset `flydata`); weather from Open-Meteo. Counts are of archived boards, not official figures. (M) marks a count made for this design on model build `20261210T074913Z-6beddde9` ("Sources").
 
@@ -212,7 +212,7 @@ When something fails:
 
 AWS's list prices for il-central-1 as [nightly-site.md](nightly-site.md), "Cost", recorded them on 2026-12-10; not read again, so UNVERIFIED. Run lengths are assumed.
 
-- Lambda, the function's run time: 60 s more a night at $0.0000411 a second is $0.074 a month; at 120 s a year on, $0.148.
+- Lambda, the function's run time: 60 s more a night at $0.0000411 a second is $0.074 a month; at about 230 s a year on, the scoring included, $0.284.
 - Storage (Amazon S3): 2 writes and 2 listings a night, and about 730 reads a night a year on: under $0.001 a month now, about $0.01 then. The files, gzipped, about 80 MB after a year: $0.002.
 - Open-Meteo: $0, free for a site with no ads or subscriptions, under 10,000 calls a day, 5,000 an hour and 600 a minute; the fetch of past nights is paced under them. Ads or a subscription would end that.
 - healthchecks.io, email, schedule: nothing new.

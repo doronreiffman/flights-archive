@@ -6,7 +6,7 @@
 
 **Goal:** The nightly site publish works out a second, tested chance beside today's blend (the simple mix behind each flight's chance), stores both before it shows either, judges them by rules fixed in public beforehand, and puts the better one on the pages by itself: delays first, then cancellations.
 
-**Cost (the design's):** about 8 cents a month added at list price, about 16 cents a year on. Open-Meteo, the weather service, is free for a site with no ads. No new stack, function, schedule or dependency.
+**Cost (the design's):** about 8 cents a month added at list price, about 30 cents a year on. Open-Meteo, the weather service, is free for a site with no ads. No new stack, function, schedule or dependency.
 
 **Architecture:** The rules sit in seven small files beside `src/timeline/blend.py`, held with it to a tag (a name fixed to one commit) from the day the test starts. `timeline.build` calls them once a night and gets every chance from that one result: the pages and the stored copy both come from it. `src/publisher/` fetches the weather, keeps the stored files in its private bucket, and writes the night's chance file and any verdict before the first page goes up. Everything new is switched by two values in `src/timeline/recipe.py`, the learned weights and the start; until both weight pairs are filled in, a night does exactly what it does today, and until the start is set, no page changes.
 

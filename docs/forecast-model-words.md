@@ -1,6 +1,6 @@
 # The forecast model's words (q28)
 
-Status: approved by me on 2026-12-24, with my answers to its questions at the end. Written 2026-12-23 by an agent (Opus 5.6) and reviewed the same day by a fresh one; what held up is folded in. Nothing here is built or on the site. It holds the words for the design in [forecast-model.md](forecast-model.md). The build plan's tasks and tests quote them by id.
+Status: approved by me on 2026-12-24, with my answers to its questions at the end. Written 2026-12-23 by an agent (Opus 5.6) and reviewed the same day by a fresh one; what held up is folded in. The email is built; nothing here is on the site yet. It holds the words for the design in [forecast-model.md](forecast-model.md). The build plan's tasks and tests quote them by id.
 
 Grade: the site's own. Every page line is written to my test: a 60-year-old reads it aloud without pausing. Every page line below was run, with sample values in its slots, through `scan` in `src/timeline/check.py` as it stands: no hit.
 
