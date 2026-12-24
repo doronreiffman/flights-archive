@@ -54,6 +54,8 @@ No flight counted: "because no flight of {number} could be counted from {since} 
 
 No flight of the number counted: "because no flight of {number} could be counted from {since} to {upto}, and only {a} of {airline's}."
 
+Flights of the number counted, but none of the airline's (added and approved by me on 2026-12-24, as in W-page-11 and 16): it ends "({n flights} counted from {since} to {upto}) and none of {airline's} could be counted."
+
 **W-page-7. No flights at all.** Today, `src/timeline/words.py:549`: "Worked out from all airlines at Ben Gurion, because {n} and its airline have no flights so far."
 > Cancellation: Worked out from all airlines at Ben Gurion, because no flight of {number}, and none of {airline's}, could be counted from {since} to {upto}.
 
@@ -77,7 +79,9 @@ Never flown: "because there's no record yet of {number} flying." None delayed: "
 **W-page-11. All flights lead.**
 > Delay: Worked out mostly from all {departures} at Ben Gurion, because {number}'s own history is still short ({n flights} that flew since {since}) and so is {airline's} ({a} {departures} that flew).
 
-Never flown: "because there's no record yet of {number} flying, and only {a} of {airline's} {departures} flew."
+Never flown: "because there's no record yet of {number} flying, and only {a} of {airline's} {departures} flew." One flight of the airline: "(1 departure that flew)" or "(1 arrival that flew)".
+
+The number has flown, but none of the airline's {departures} has: it ends "({n flights} that flew since {since}) and there's no record yet of any of {airline's} {departures}."
 
 **W-page-12. None has flown.**
 > Delay: Worked out from all {departures} at Ben Gurion, because there's no record yet of {number} flying, or of any of {airline's} {departures}.
@@ -96,6 +100,8 @@ Never flown: "because there's no record yet of {number} flying, and only {a} of 
 > Delay: Worked out mostly from {airline's} history, because {number}'s own history is still short ({n flights} that flew since {since}). {a} of {airline's} flights flew, and {k} of them were delayed an hour or more.
 
 > Delay: Worked out mostly from all {departures} at Ben Gurion, because {number}'s own history is still short ({n flights} that flew since {since}) and so is {airline's} ({a} flights that flew).
+
+The number has flown, but none of the airline's flights has: as W-page-11, ending "any of {airline's} flights."
 
 ### Bad weather (D or C, for a half that kept the weather)
 
