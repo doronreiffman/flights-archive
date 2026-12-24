@@ -751,6 +751,12 @@ Every AWS command uses `--profile flights-sam --region il-central-1`, after `aws
 36. **Eight small changes of words on "How this works"**, mine, after the page was read through in every state (the words document lists them): some sentences were true alone and misleading beside another state's.
 37. **The page's paragraphs and headings get their space back**, on my yes: since the page was split into sections, the style sheet's rules for space reached none of them, on the live site too. So this merge changes how that page looks at the next deploy, and no word of it.
 
+**2026-12-24, after Task 16's review.**
+
+38. **The upload check reads what a reader sees.** Every flight page with a day ahead also carries its "Worked out from" lines for later, hidden, and the check took them for the shown ones: with every shown line cut, all 823 pages of the real site with a chance ahead passed. The design asks for a line "for each chance shown". The rule is now asked of the shown text too, for today's one line as well, so the next deploy brings a stricter check to the live site; it was run over the whole real site and 46 other built sites, and refused no good page. A page that loses only its hidden lines still passes.
+39. **No page may show the weather before a half has passed**, not only before the start: until then the site says that its chances don't use it.
+40. **The nightly error says "missing the ..."** for a missing line, as the command does. It used to name the line as if it had been found.
+
 ## Questions for the owner
 
 1. **Should the new steps run for some nights before the rules are frozen?** Recommended: yes, until five nights in a row are clean, whatever that takes. It costs about a quarter of a cent a night and moves the start by those nights. Without it the first real night is also the first time AWS calls the weather service and writes a chance file, and a fault then found in a held file costs a whole version. During those nights "How this works" still says "The site doesn't look at the weather or the news": true of every chance it shows, though the site is already fetching weather. If you would rather change it first, W-how-8's first line names no tag and can go live with M4. If you say no to the rehearsal, Task 26 shrinks to its deploy, drill, dry run and proof.

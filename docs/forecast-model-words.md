@@ -399,7 +399,9 @@ For the cancellation: "The chance of being cancelled comes from...". Both the sa
 
 Otherwise today's rule stands, and a page holding "Cancellation: Worked out" or "Delay: Worked out" is refused. The first pattern of each pair is read in lower case, as `CHANCE` is today, the second with its capitals. (P; it bites from D or C)
 
-**W-check-3. The credit.** The build marks each day whose chances used a flag with `data-weather="yes"` or `data-weather="no"`; the check cannot tell otherwise. A page whose source holds `data-weather="` must hold the text "Weather data by Open-Meteo.com" and `href="https://open-meteo.com/"`. A page that holds "Bad weather is expected" must hold them once more for each such line, beside the footer's. (D or C)
+Both rules, today's and the new one, are asked twice: of the page's whole text, and of what it shows without scripts. Every page with a day ahead also carries the lines for later, hidden, and a hidden line does not stand in for a missing one (added 2026-12-24, after the check's review; true of today's site too).
+
+**W-check-3. The credit.** The build marks each day whose chances used a flag with `data-weather="yes"` or `data-weather="no"`; the check cannot tell otherwise. A page whose source holds `data-weather="` must hold the text "Weather data by Open-Meteo.com" and `href="https://open-meteo.com/"`. A page that holds "Bad weather is expected" must hold them once more for each such line, beside the footer's. (D or C) Until a half has passed, a page that holds either is refused.
 
 **W-check-4. "How this works" always** holds the credit, `href="https://creativecommons.org/licenses/by/4.0/"` and "This site changes the data" ("changed", once the fetch has ended). (P)
 
