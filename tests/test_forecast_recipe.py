@@ -4,6 +4,7 @@ clock, chance or the network. Expected values by hand."""
 import ast
 import hashlib
 import re
+import runpy
 import sys
 from datetime import datetime, time
 from pathlib import Path
@@ -72,7 +73,7 @@ def test_the_learned_values_are_the_designs():
 
 def test_the_airports_positions():
     """Three by hand, from a map: two figures the wrong way round, or a row of another airport, would be far off."""
-    places = airports.POSITIONS
+    places = runpy.run_path(airports.__file__)["POSITIONS"]  # not the shared one: a row a test took out comes back last
     for code, lat, lon in (("TLV", 32.0, 34.9), ("JFK", 40.6, -73.8), ("ATH", 37.9, 23.9)):
         assert places[code] == pytest.approx((lat, lon), abs=0.1)
     assert all(re.fullmatch("[A-Z]{3}", code) for code in places) and list(places) == sorted(places)
