@@ -133,11 +133,17 @@ def told_key(half: str) -> str:
 
 def stored_verdicts(state: Bucket, recipe: Recipe) -> dict[str, Verdict]:
     """This version's stored verdicts, by half; no key is read while the recipe has no start. InputError for one that
-    cannot be read (trial.stored_verdict)."""
+    cannot be read (trial.stored_verdict), or does not say which model build and commit it was taken on: nothing is
+    decided by them, but its email names them."""
     if recipe.start is None:
         return {}
     bodies = {half: _stored(state, inputs.verdict_key(half)) for half in HALVES}
-    return {half: trial.stored_verdict(half, body) for half, body in bodies.items() if body is not None}
+    found = {half: trial.stored_verdict(half, body) for half, body in bodies.items() if body is not None}
+    for half, verdict in found.items():
+        if not (verdict.model_build and verdict.commit):
+            raise InputError(f"the stored verdict of {TAG} on {half} does not say which model build and commit it was "
+                             "taken on")
+    return found
 
 
 def untold(state: Bucket, verdicts: Mapping[str, Verdict]) -> list[Verdict]:

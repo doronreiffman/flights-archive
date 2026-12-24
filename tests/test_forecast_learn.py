@@ -686,7 +686,7 @@ def run(tmp_path, monkeypatch, capsys):
 
 def test_the_command_prints_its_lines_and_writes_every_score(israeli_machine, run):
     code, said, out = run(*two_airlines())
-    path = out / "20261120T000000Z" / "delays.json"  # by the last sighting: every fetched model's folder is `model`
+    path = out / "delays" / "20261120T000000Z.json"  # by the last sighting: every fetched model's folder is `model`
     assert (code, said.err) == (0, "")
     assert OURS < BLENDS and said.out == TEXT.format(ours=OURS, blends=BLENDS, path=path)
     written = json.loads(path.read_text(encoding="utf-8"))
@@ -697,7 +697,7 @@ def test_the_command_prints_its_lines_and_writes_every_score(israeli_machine, ru
     assert min(scores, key=lambda s: s["score"]) == {"airline": 5, "number": 500, "score": written["score"]}
     # a later model's scores stand beside these
     run(*two_airlines(), last=LAST + timedelta(hours=1, microseconds=5))
-    assert sorted(p.name for p in out.iterdir()) == ["20261120T000000Z", "20261120T010000Z"]
+    assert sorted(p.name for p in path.parent.iterdir()) == ["20261120T000000Z.json", "20261120T010000Z.json"]
 
 
 def test_no_flight_to_score_is_an_error_that_says_so(run):
@@ -728,10 +728,13 @@ def figures_in(said: str, path: Path) -> set[str]:
 
 def test_the_cancellation_learning_prints_no_score_and_no_count(israeli_machine, run):
     code, said, out = run(*five_airlines(), *scored_cancellations(), half="cancellations")
-    path = out / "20261120T000000Z" / "cancellations.json"
+    path = out / "cancellations" / "20261120T000000Z.json"
     assert (code, said.err) == (0, "") and said.out == CANCELLATIONS_TEXT.format(path=path)
     assert figures_in(said.out, path) == {"5"}
-    assert [p for p in out.rglob("*") if p.is_file()] == [path]  # its name says the list and the half
+    assert [p for p in out.rglob("*") if p.is_file()] == [path]
+    run(*five_airlines(), *scored_cancellations())  # nobody sent to read the delays' scores comes upon these
+    assert sorted(p.relative_to(out).as_posix() for p in out.rglob("*")) == [
+        "cancellations", "cancellations/20261120T000000Z.json", "delays", "delays/20261120T000000Z.json"]
     written = json.loads(path.read_text(encoding="utf-8"))
     assert (written["half"], written["weights"], written["flights"], written["nights"]) == (
         "cancellations", {"airline": 5, "number": 5}, 5, 2)
@@ -743,7 +746,7 @@ def test_the_cancellation_learning_prints_no_score_and_no_count(israeli_machine,
     (learned(50, 20, 0.0712, 0.0713), "no", "yes"), (learned(500, 20, 0.0714, 0.0713), "yes", "no"),
     (learned(10, 5, 0.0713, 0.0713), "yes", "no")])
 def test_the_cancellation_words_hold_the_pair_the_two_answers_and_the_path(found, at_an_end, ahead):
-    path = Path("learn/20261120T000000Z/cancellations.json")
+    path = Path("learn/cancellations/20261120T000000Z.json")
     said = learn.text("cancellations", found, LAST, path)
     assert figures_in(said, path) == {str(found.weights.airline), str(found.weights.number)}
     assert f"its lowest or its highest: {at_an_end}.\nThe pair is ahead of the blend: {ahead}.\n" in said

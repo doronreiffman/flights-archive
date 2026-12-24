@@ -4,8 +4,9 @@ pages and the stored chance file both read the Result made here, so the two cann
 Not part of the recipe, so it stays free to change, and it holds no rule: what a chance is, which flights count, as of
 which moment, what a flag says and how the night is put together are chances.py's and the files it calls; which flights
 are scored, whether a half's test has closed and its verdict are trial.py's. This file opens the stored files through
-inputs.Folder, hands them on, and keeps what comes back. Which chance a page shows after a verdict (`slot`) is here,
-held by what it returns (tests/test_forecast_free_rules.py). All times are naive UTC; no clock.
+inputs.Folder, hands them on, and keeps what comes back. Two rules are here all the same, held by what they return
+(tests/test_forecast_free_rules.py): which chance a page shows after a verdict (`slot`), and when the weather is asked
+for no more (`fetch_over`). All times are naive UTC; no clock.
 """
 from __future__ import annotations
 

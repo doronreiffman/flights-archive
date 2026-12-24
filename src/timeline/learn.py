@@ -288,7 +288,9 @@ def _run(model: Path, half: str, out: Path) -> str:
     table, obs, snaps = load(model)
     found = learn(half, table, obs, snaps)
     last = counting.last_sighting(snaps)
-    path = out / f"{last:%Y%m%dT%H%M%SZ}" / f"{half}.json"  # not the model folder's name, often just `model`
+    # A folder for each half, so that nobody sent to read the delays' scores comes upon the cancellations'. The file is
+    # not named by the model's folder, which is often just `model`.
+    path = out / half / f"{last:%Y%m%dT%H%M%SZ}.json"
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps({
         "half": half, "weights": found.weights._asdict(), "score": found.score, "blend_score": found.blend_score,
@@ -299,7 +301,7 @@ def _run(model: Path, half: str, out: Path) -> str:
 
 
 def main(argv: list[str] | None = None) -> int:
-    """Print the result and write it, with every pair's score, to <out>/<the model's last sighting>/<half>.json. Exit
+    """Print the result and write it, with every pair's score, to <out>/<half>/<the model's last sighting>.json. Exit
     0, or 2 with no model or no flight to score. Any other error of the cancellation half is told by its kind and the
     function it came from, exit 1: its own words and its traceback could hold a count, as the frozen counting's do."""
     parser = argparse.ArgumentParser(prog="python -m timeline.learn", description="The forecast model's weights, "
@@ -307,7 +309,7 @@ def main(argv: list[str] | None = None) -> int:
                                      "when\").")
     parser.add_argument("--model", type=Path, required=True, help="the model folder (data/model-<date>)")
     parser.add_argument("--half", choices=HALVES, required=True, help="which chance's weights to learn")
-    parser.add_argument("--out", type=Path, required=True, help="the folder that holds each model's scores")
+    parser.add_argument("--out", type=Path, required=True, help="the folder that holds each half's scores")
     args = parser.parse_args(argv)
     try:
         said = _run(args.model, args.half, args.out)

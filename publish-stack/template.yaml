@@ -38,7 +38,7 @@ Parameters:
 
 Resources:
   # What the function remembers between nights (state/), each dry run's file list (dry-run/), a dated note of every
-  # publish (published/) and the forecast's stored weather and chances (weather/ and chances/;
+  # publish (published/) and the forecast's stored weather, chance and verdict files (weather/ and chances/;
   # docs/forecast-model.md, "Where it runs"), kept out of the site bucket, where CloudFront serves every key
   # (section 5). Kept when the stack is deleted or the bucket replaced, and no rule expires its objects: the notes say
   # what was public when, and the forecast is scored from its chance files alone.
@@ -160,7 +160,8 @@ Resources:
               Effect: Allow
               Action: s3:PutObject
               Resource: !Sub "${StateBucket.Arn}/published/*"
-            # The forecast's weather and chance files: each written once and read back on later nights, never deleted.
+            # The forecast's weather, chance and verdict files: each written once and read back on later nights, never
+            # deleted.
             - Sid: KeepTheForecast
               Effect: Allow
               Action:

@@ -1659,7 +1659,7 @@ COLLECTOR_MUTATIONS = {
     "learn: a tie split by the computer's rounding": (LEARN, "return round(math.fsum(gaps) / len(gaps), PLACES)", "return math.fsum(gaps) / len(gaps)"),
     "learn: 500 not an end of the ladder": (LEARN, "in (LADDER[0], LADDER[-1]) for weight", "in LADDER[:1] for weight"),
     "learn: level with the blend counted as ahead": (LEARN, "return self.score < self.blend_score", "return self.score <= self.blend_score"),
-    "learn: the file named by the model's folder": (LEARN, "path = out / f\"{last:%Y%m%dT%H%M%SZ}\"", "path = out / model.name"),
+    "learn: the file named by the model's folder": (LEARN, 'path = out / half / f"{last:%Y%m%dT%H%M%SZ}.json"', 'path = out / half / f"{model.name}.json"'),
     # the forecast's trial
     "trial: an older file tried": (TRIAL, '        newest = stored.rows\n', '        newest = (newest or {}) | {fid: r for fid, r in stored.rows.items() if None not in _figures(half, r)}\n'),
     "trial: a file at the point left out": (TRIAL, 'row[len(found)].t < written:', 'row[len(found)].t <= written:'),
@@ -1905,8 +1905,8 @@ COLLECTOR_MUTATIONS = {
     "forecast: the verdicts read with no start": (DECISION_FILES, '    if recipe.start is None:\n        return {}\n', '    if not recipe.on:\n        return {}\n'),
     "forecast: the fetch asked for after its end": (DECISION_FILES, '    if over:\n', '    if False:\n'),
     "forecast: an ended fetch counted as failed nights": (DECISION_HANDLER, '        failed = 0 if over else forecast_files', '        failed = forecast_files'),
-    "forecast: the fetch ends with one half": (DECISION_FORECAST, '    return all(half in verdicts and not verdicts[half].weather_kept for half in HALVES)\n', '    return any(half in verdicts and not verdicts[half].weather_kept for half in HALVES)\n'),
-    "forecast: the fetch ends with both decided": (DECISION_FORECAST, '    return all(half in verdicts and not verdicts[half].weather_kept for half in HALVES)\n', '    return all(half in verdicts for half in HALVES)\n'),
+    "forecast: the fetch ends with one half": (FREE_FORECAST, '    return all(half in verdicts and not verdicts[half].weather_kept for half in HALVES)\n', '    return any(half in verdicts and not verdicts[half].weather_kept for half in HALVES)\n'),
+    "forecast: the fetch ends with both decided": (FREE_FORECAST, '    return all(half in verdicts and not verdicts[half].weather_kept for half in HALVES)\n', '    return all(half in verdicts for half in HALVES)\n'),
     "forecast: the test run with no start": (DECISION_FORECAST, '    tests = {} if recipe.start is None else', '    tests = {} if not recipe.on else'),
     "forecast: a fail shows the model": (FREE_FORECAST, '    if verdict is None or not verdict.passed:\n', '    if verdict is None:\n'),
     "forecast: a dropped weather still shown": (FREE_FORECAST, '    return "model" if verdict.weather_kept else "plain"\n', '    return "model"\n'),
@@ -1932,8 +1932,12 @@ COLLECTOR_MUTATIONS = {
     "forecast: a verdict stored without the build it was taken on": (DECISION_HANDLER, 'trial.body(verdict))\n', 'trial.body(replace(verdict, model_build=None, commit=None)))\n'),
     "forecast: tonight's email written before the verdict has its build": (DECISION_HANDLER, '    verdicts = built.forecast.verdicts | taken\n', '    verdicts = built.forecast.verdicts\n'),
     "forecast: a marker already there fails the night": (DECISION_FILES, '    except ConditionFailed:\n        log.info(', '    except ConditionFailed:\n        raise\n        log.info('),
-    "trial: a stored verdict that names no build followed": (TRIAL, '    if not (found.model_build and found.commit):\n', '    if False:\n'),
-    "trial: a stored verdict that names no commit followed": (TRIAL, '    if not (found.model_build and found.commit):\n', '    if not found.model_build:\n'),
+    "forecast: a stored verdict that names no build followed": (DECISION_FILES, '        if not (verdict.model_build and verdict.commit):\n', '        if not verdict.commit:\n'),
+    "forecast: a stored verdict that names no commit followed": (DECISION_FILES, '        if not (verdict.model_build and verdict.commit):\n', '        if not verdict.model_build:\n'),
+    "forecast: an unchanged run passes over a marker's fault": (DECISION_HANDLER, '                        forecast=_forecast(recipe, verdicts, email=verdict_email)) | _measured(\n            seconds, started, runtime, work, None, own, cfg.commit), fault\n', '                        forecast=_forecast(recipe, verdicts, email=verdict_email)) | _measured(\n            seconds, started, runtime, work, None, own, cfg.commit), None\n'),
+    "forecast: an unchanged run tells one verdict of two": (DECISION_HANDLER, '_tell(state, mailer, _letters(untold, verdicts))\n', '_tell(state, mailer, _letters(untold[:1], verdicts))\n'),
+    "forecast: the table on the deciding night alone": (DECISION_FORECAST, 'tables={half: test.table for half, test in decided.items()})\n', 'tables={half: test.table for half, test in decided.items() if test.taken})\n'),
+    "learn: the two halves' score files in one folder": (LEARN, 'path = out / half / f"{last:%Y%m%dT%H%M%SZ}.json"', 'path = out / f"{last:%Y%m%dT%H%M%SZ}-{half}.json"'),
 }
 
 MUTATIONS = {name: (MODEL, old, new) for name, (old, new) in MODEL_MUTATIONS.items()} | COLLECTOR_MUTATIONS

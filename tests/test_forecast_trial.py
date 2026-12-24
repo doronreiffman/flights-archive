@@ -552,16 +552,16 @@ def test_a_stored_verdict_of_another_version_or_half_is_refused():
             assert "217" not in str(stop.value)
 
 
-def test_a_stored_verdict_says_which_build_it_was_taken_on():
-    """`take` cannot know it, so a verdict reads back without; one that was stored that way is refused, since its email
-    would name none."""
+def test_a_verdict_reads_back_with_or_without_the_build_it_was_taken_on():
+    """`take` cannot know it, and nothing is decided by it: one stored without stands all the same, and is the night's
+    to refuse, before the build (forecast_files.stored_verdicts)."""
     v = rich()
     assert (v.model_build, v.commit) == (None, None) and read_verdict(body(v)) == v
     named = replace(v, **TAKEN_ON)
     assert read_verdict(body(named)) == named and json.loads(body(named)) == json.loads(body(v)) | TAKEN_ON
-    for missing in ({"model_build": None}, {"commit": None}, {"model_build": ""}, {"commit": ""}):
-        with pytest.raises(InputError, match="the stored verdict of forecast-v1 on delays .* taken on"):
-            stored_verdict("delays", body(replace(named, **missing)))
+    for stored in (v, named, replace(named, commit=None)):
+        assert stored_verdict("delays", body(stored)) == stored
+        assert decide("delays", night_of(), Files({}, {"delays": body(stored)}), START).verdict == stored
 
 
 def test_the_three_parts_on_cancelled_flights(monkeypatch):

@@ -410,6 +410,23 @@ def test_an_unchanged_run_sends_a_waiting_verdicts_email(world):  # noqa: F811
     assert world.pings[-1] == (ADDRESS, json.dumps(summary))
 
 
+def test_an_unchanged_run_tells_of_both_verdicts_though_a_marker_fails(world):  # noqa: F811
+    """As on a night that publishes: both emails go out, and the marker the bucket refused fails the run at its end."""
+    prime_state(world.state)
+    stored(world.state, "delays")
+    stored(world.state, "cancellations", passed=False)
+    world.state.fail[("put_new", TOLD["delays"])] = [RuntimeError("no marker")]
+    with pytest.raises(RuntimeError, match="no marker"):
+        night(world, never, build=never)
+    assert world.pings[-1] == (f"{ADDRESS}/fail", "RuntimeError: no marker")
+    assert subjects(world) == ["delay chance passed its test", "cancellation chance did not pass its test"]
+    assert set(TOLD.values()) & set(world.state.objects) == {TOLD["cancellations"]}
+
+    summary = night(world, never, build=never)
+    assert (summary["action"], *ended(summary)) == ("unchanged", "passed", "failed", "sent: delays")
+    assert subjects(world)[2:] == ["delay chance passed its test"]
+
+
 @pytest.mark.parametrize("recipe, reads", [(ON, []), (STARTED, [("read", DELAYS), ("read", CANCELLATIONS)])],
                          ids=["no start", "a start"])
 def test_the_verdicts_are_read_only_once_there_is_a_start(world, recipe, reads):  # noqa: F811
@@ -475,13 +492,18 @@ def test_a_dry_run_on_decision_night_shows_the_verdict_and_stores_nothing(world,
 
 
 def test_a_verdict_of_the_wrong_name_or_form_stops_the_night(world):  # noqa: F811
-    for body in (b"not a verdict", trial.body(made_up("cancellations")), trial.body(made_up("delays", version="v0"))):
+    unnamed = [made_up("delays", **missing) for missing in ({"model_build": None}, {"commit": None},
+                                                            {"model_build": ""}, {"commit": ""})]
+    for body in (b"not a verdict", trial.body(made_up("cancellations")), trial.body(made_up("delays", version="v0")),
+                 *map(trial.body, unnamed)):
         world.state.force(DELAYS, body)
         for primed in (False, True):
             if primed:
                 prime_state(world.state)
-            with pytest.raises(InputError, match="the stored verdict of forecast-v1 on delays"):
+            with pytest.raises(InputError, match="the stored verdict of forecast-v1 on delays") as stop:
                 night(world, never, build=never)
+            assert (str(stop.value) == "the stored verdict of forecast-v1 on delays does not say which model build and "
+                    "commit it was taken on") == (body in map(trial.body, unnamed))
         del world.state.objects[STATE]
     assert world.site.ops == [] and world.mails == []
 
@@ -563,6 +585,29 @@ def test_the_nights_own_files_change_none_of_its_pages(world, bars, tmp_path):  
             if p.is_file() and p.name != timeline.build.MARKER}
     assert made == world.site.objects
     assert again.forecast.taken == () and set(again.forecast.verdicts) == set(HALVES)
+
+
+def test_the_table_goes_on_growing_after_the_verdict(world, bars, lists):  # noqa: F811
+    """The night of the 10th decides both halves on the flights of the 7th. The night of the 11th follows the stored
+    verdicts, and its tables hold the flights of the 8th as well."""
+    bars(delays=4, cancellations=4)
+    results = []
+
+    def building(*args):
+        results.append(build(*args))
+        return results[-1]
+
+    lists(made_model(last=LAST - DAY))
+    night(world, build=building, clock=lambda: NOW - DAY)
+    lists(made_model())
+    next_build(world.models)
+    night(world, build=building)
+    deciding, after = (built.forecast for built in results)
+    assert (deciding.taken, after.taken) == (HALVES, ())
+    assert {half: (v.flights, v.happened) for half, v in after.verdicts.items()} == {
+        "delays": (8, 4), "cancellations": (12, 4)}
+    assert [{half: found.flights for half, found in result.tables.items()} for result in (deciding, after)] == [
+        {"delays": 8, "cancellations": 12}, {"delays": 16, "cancellations": 24}]
 
 
 def test_both_halves_go_on_being_stored_after_a_verdict(world):  # noqa: F811
@@ -742,7 +787,6 @@ def every_error(folder: Path) -> list:
         lambda: trial.body(replace(v, close=NOW)), lambda: trial.body(replace(v, se=float("nan"))),
         lambda: trial.decide("cancellations", now, put(chances_key(WRITTEN + MINUTE), file()), START),
         lambda: trial.decide("cancellations", now, put(CANCELLATIONS, trial.body(replace(v, half="delays"))), START),
-        lambda: trial.decide("cancellations", now, put(CANCELLATIONS, trial.body(replace(v, commit=None))), START),
         *(functools.partial(trial.stored_verdict, "cancellations", body) for body in (
             b"217 of 61.5", *map(other, MISFITS.values()), other({"gaps": [61.5, "217"]}), other({"flights": 61.5}))),
         lambda: inputs.parse_key("weather/notes.txt"),

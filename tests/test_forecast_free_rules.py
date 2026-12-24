@@ -1,9 +1,9 @@
 """The free rules the forecast model's recipe uses, held by what they return on a small made-up model
 (docs/forecast-model.md, "The freeze"): a flight's label in lists, the hour rule, a number's own label, a page's
 rows, the flight whose airline a page takes, the days ahead the chances are worked out for, which stored files a night
-downloads and so its test can see, and which chance a page shows once a verdict stands. The files they live in may
-change; these results may not while the version is scored or shown. Expected values by hand; a label by its name in
-words.py, whose wording may change.
+downloads and so its test can see, which chance a page shows once a verdict stands, and when the weather is asked for
+no more. The files they live in may change; these results may not while the version is scored or shown. Expected values
+by hand; a label by its name in words.py, whose wording may change.
 
 The last sighting is LAST. Two numbers of one flight (counting rule C1) share their time, direction, airport, terminal,
 desks and expected time here. All times are naive UTC, two hours behind Israel's.
@@ -249,3 +249,15 @@ def test_the_chance_a_page_shows_after_a_verdict():
                 verdicts = ({} if name == "undecided" else {half: verdict(half, **changes)}) | (
                     {} if beside == "undecided" else {other: verdict(other, **others)})
                 assert forecast.slot(SimpleNamespace(verdicts=verdicts), half) == shown[name], (half, name, beside)
+
+
+def test_the_fetch_is_over_once_both_verdicts_left_the_weather_out():
+    """Over any sooner, a half still under test would lose its weather in silence."""
+    def verdicts(**kept: bool) -> dict[str, Verdict]:
+        return {half: verdict(half, weather_kept=yes) for half, yes in kept.items()}
+
+    for going_on in ({}, verdicts(delays=False), verdicts(cancellations=False), verdicts(delays=True),
+                     verdicts(delays=False, cancellations=True), verdicts(delays=True, cancellations=False),
+                     verdicts(delays=True, cancellations=True)):
+        assert not forecast.fetch_over(going_on)
+    assert forecast.fetch_over(verdicts(delays=False, cancellations=False))

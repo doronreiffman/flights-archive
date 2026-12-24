@@ -391,9 +391,8 @@ def read_verdict(body: bytes) -> Verdict:
 
 
 def stored_verdict(half: str, stored: bytes) -> Verdict:
-    """The verdict stored under this version's key for `half`. InputError, naming the two, when it cannot be read; when
-    it says it is another version's or another half's, since followed it would move the wrong chance; and when it does
-    not say which model build and commit it was taken on, as every stored one does."""
+    """The verdict stored under this version's key for `half`. InputError, naming the two, when it cannot be read or
+    says it is another version's or another half's: followed, it would move the wrong chance."""
     where = f"the stored verdict of {TAG} on {half}"
     try:
         found = read_verdict(stored)
@@ -401,8 +400,6 @@ def stored_verdict(half: str, stored: bytes) -> Verdict:
         raise InputError(f"{where}: {err}") from None
     if (found.version, found.half) != (TAG, half):
         raise InputError(f"{where} says it is of another version or another half")
-    if not (found.model_build and found.commit):
-        raise InputError(f"{where} does not say which model build and commit it was taken on")
     return found
 
 
