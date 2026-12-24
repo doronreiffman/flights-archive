@@ -42,7 +42,7 @@ from test_publisher_handler import (NOTE, SECOND, STATE, SUMMARY_KEYS, World, ne
                                     state_doc)
 from test_timeline_check import A_PASS, A_START, NO_PASS, NO_START
 from test_timeline_flights import first, flight, then
-from timeline import airports, blend, chances, check, forecast, inputs, pooled, trial, words
+from timeline import airports, blend, chances, check, forecast, inputs, pooled, sentences, trial, words
 from timeline.chances import InputError, Three
 from timeline.inputs import chances_key, verdict_key, weather_body, weather_key
 from timeline.recipe import HALVES, LIMITS, Recipe
@@ -602,6 +602,41 @@ def test_the_nights_own_files_change_none_of_its_pages(world, bars, tmp_path):  
             if p.is_file() and p.name != timeline.build.MARKER}
     assert made == world.site.objects
     assert again.forecast.taken == () and set(again.forecast.verdicts) == set(HALVES)
+
+
+def files(folder: Path) -> dict[str, bytes]:
+    return {p.relative_to(folder).as_posix(): p.read_bytes() for p in folder.rglob("*") if p.is_file()}
+
+
+@pytest.mark.parametrize("closing", [HALVES[:1], HALVES[1:], HALVES])
+def test_a_build_by_hand_takes_no_verdict(world, bars, lists, model_dir, tmp_path, monkeypatch, capsys,  # noqa: F811
+                                          closing):
+    """Its site would show a result that no stored file holds and no email told of. The message is the same whichever
+    half it was, and says nothing of how the test went. Once the night has stored the verdict, a build follows it."""
+    monkeypatch.setattr(sentences, "check", lambda readings: None)  # no made-up model clears sentence 5's floor
+    bars(**dict.fromkeys(closing, 8))
+
+    def by_hand(inputs_dir: Path) -> tuple[int, str, str]:
+        fetch_inputs(world.state, inputs_dir, STARTED)
+        code = timeline.build.main(["--model", str(model_dir), "--inputs", str(inputs_dir), "--out", str(out)],
+                                   recipe=STARTED)
+        return code, *capsys.readouterr()
+
+    out = tmp_path / "by-hand"
+    timeline.build.write_site({"index.html": "the site before"}, out)
+    before = files(out)
+    code, printed, said = by_hand(tmp_path / "that-night")
+    assert (code, printed) == (2, "")
+    assert said == ("A half's test would be decided by this build, and only the nightly function takes a verdict: it "
+                    "stores it before any page shows it. Nothing was written. Build from the last published build "
+                    "instead: scripts/fetch_published.py fetches its model and stored files.\n")
+    assert files(out) == before and not list(tmp_path.glob("by-hand.*"))
+
+    assert ended(night(world))[:2] == tuple("passed" if half in closing else "not decided" for half in HALVES)
+    a_day_later(world, lists)
+    code, printed, said = by_hand(tmp_path / "the-night-after")
+    assert (code, said) == (0, "") and "flight pages" in printed
+    assert b"<b>Delay:</b> Worked out" in files(out)[LH100]  # a pass is followed: each chance has its own line
 
 
 def test_the_table_goes_on_growing_after_the_verdict(world, bars, lists):  # noqa: F811

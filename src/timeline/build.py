@@ -9,7 +9,8 @@ docs/nightly-site.md, "The sentence checks").
 Every chance is worked out once a build (forecast.py), and handed back too, for the night to store. With the forecast's
 recipe on, the build also reads the folder of stored weather, chance and verdict files: --inputs
 (docs/forecast-model.md, "Where it runs"). On the first night a half's test has closed, its verdict comes back with the
-chances, and the pages of that build already follow it.
+chances, and the pages of that build already follow it. The command refuses such a build: only the night stores a
+verdict.
 """
 from __future__ import annotations
 
@@ -63,6 +64,10 @@ class Built(NamedTuple):
     counts: dict[str, int]  # "days", "flight_pages" and "flights" (flight numbers)
     facts: Facts
     forecast: forecast.Result
+
+
+class VerdictByHand(Exception):
+    """A build by hand would decide a half's test. It says nothing of which half, or how it went."""
 
 
 def _utc(day: date) -> datetime:
@@ -232,11 +237,12 @@ def _stored(inputs_dir: Path) -> int:
 
 
 def build(model_dir: Path, out_dir: Path, inputs_dir: Path | None = None, *, recipe: Recipe = LIVE,
-          check_sentences: bool = True) -> Built:
+          check_sentences: bool = True, by_hand: bool = False) -> Built:
     """The site of the model in `model_dir`, written whole to `out_dir`; its counts, its facts and its chances. A stop
     in `render`, a sentence check's among them, leaves `out_dir` as it was. `inputs_dir` is the folder of stored
     weather, chance and verdict files, which a `recipe` that is on cannot do without. `check_sentences` as for
-    `render`."""
+    `render`. `by_hand`: VerdictByHand, with `out_dir` as it was, when the build takes a verdict itself, since nothing
+    then stores it."""
     refuse_foreign(out_dir)  # before doing any work
     if recipe.on and inputs_dir is None:
         raise ValueError("the forecast's recipe is on, so the build needs the folder of stored weather, "
@@ -246,6 +252,8 @@ def build(model_dir: Path, out_dir: Path, inputs_dir: Path | None = None, *, rec
     table, obs, snaps = load(model_dir)
     files, facts, worked_out = render(table, obs, snaps, inputs=Folder(inputs_dir), recipe=recipe,
                                       check_sentences=check_sentences)
+    if by_hand and worked_out.taken:
+        raise VerdictByHand
     write_site(files, out_dir, f"{_stored(inputs_dir)} files" if recipe.on else "none")
     return Built({"days": sum(p.startswith("day/") for p in files),
                   "flight_pages": sum(p.startswith("flight/") for p in files), "flights": len(table)}, facts,
@@ -261,7 +269,13 @@ def main(argv: list[str] | None = None, *, recipe: Recipe = LIVE) -> int:
     if not (args.model / "flights.parquet").exists():
         print(f"no model under {args.model}; run model.build first", file=sys.stderr)
         return 2
-    counts = build(args.model, args.out, args.inputs, recipe=recipe).counts
+    try:
+        counts = build(args.model, args.out, args.inputs, recipe=recipe, by_hand=True).counts
+    except VerdictByHand:
+        print("A half's test would be decided by this build, and only the nightly function takes a verdict: it stores "
+              "it before any page shows it. Nothing was written. Build from the last published build instead: "
+              "scripts/fetch_published.py fetches its model and stored files.", file=sys.stderr)
+        return 2
     print(f"{counts['days']} day pages, {counts['flight_pages']} flight pages, {counts['flights']} flight numbers "
           f"-> {args.out}/index.html")
     return 0

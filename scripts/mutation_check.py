@@ -289,6 +289,7 @@ DECISION_HANDLER = ("src/publisher/handler.py", DECISION)
 DECISION_FILES = ("src/publisher/forecast_files.py", DECISION)
 DECISION_TRIAL = ("src/timeline/trial.py", DECISION)
 DECISION_FORECAST = ("src/timeline/forecast.py", DECISION)
+DECISION_SITE = ("src/timeline/build.py", DECISION)
 DECISION_CHECK = ("src/timeline/check.py", DECISION)
 FREE_FORECAST = ("src/timeline/forecast.py", FREE_RULES)
 
@@ -1749,6 +1750,8 @@ COLLECTOR_MUTATIONS = {
     "trial: a part of a flight written another way read": (TRIAL, '    if str(part) != value:\n', '    if False:\n'),
     "forecast: on with one pair": (RECIPE, "return all(half in self.weights for half in HALVES)", "return any(half in self.weights for half in HALVES)"),
     "forecast: a start without weights accepted": (RECIPE, "        if self.start is not None and not self.on:\n", "        if False:\n"),
+    "recipe: a learned pair the wrong way round": (RECIPE, "Weights(airline=20, number=10)", "Weights(airline=10, number=20)"),
+    "recipe: the visibility limit before its count": (RECIPE, "LIMITS = Limits(60, 400, 1)", "LIMITS = Limits(60, 1000, 1)"),
     "forecast: label order changed": (FREE_DISPLAY, '    if "open" in outcomes:\n        return UPCOMING if f.key[2] > last_fetch else NO_NEWS_YET  # key[2]: the slot\'s scheduled time\n    if "canceled" in outcomes:\n        return CANCELLED\n', '    if "canceled" in outcomes:\n        return CANCELLED\n    if "open" in outcomes:\n        return UPCOMING if f.key[2] > last_fetch else NO_NEWS_YET\n'),
     "forecast: an hour is 61 minutes": (FREE_DISPLAY, "DELAY_MINUTES = 60", "DELAY_MINUTES = 61"),
     "forecast: a cancelled day marked delayed": (FREE_FLIGHTS, "and label not in (words.CANCELLED, words.UNKNOWN),", "and label != words.UNKNOWN,"),
@@ -1841,7 +1844,7 @@ COLLECTOR_MUTATIONS = {
     "forecast: Ben Gurion with no position not named": (FORECAST, "{weather.HOME, *(a.airport for a in ahead)}", "{a.airport for a in ahead}"),
     "forecast: the marker silent on its inputs": (FORECAST_SITE, "\\ninputs: {inputs}\\n", "\\n"),
     "forecast: a path that is no folder read as an empty one": (FORECAST_SITE, "    if inputs_dir is not None and not inputs_dir.is_dir():\n", "    if False:\n"),
-    "forecast: the command drops its inputs": (FORECAST_SITE, "build(args.model, args.out, args.inputs, recipe=recipe)", "build(args.model, args.out, recipe=recipe)"),
+    "forecast: the command drops its inputs": (FORECAST_SITE, "build(args.model, args.out, args.inputs, recipe=recipe, ", "build(args.model, args.out, recipe=recipe, "),
     # a night's part of the forecast: its order, what each fault stops, and the third night without weather
     "forecast: the past flights' weather left out": (CHANCES_BUILD, "past_flights(now.table, now.obs, now.snaps, now.flights, hours, recipe)\n", "past_flights(now.table, now.obs, now.snaps, now.flights, lambda run: None, recipe)\n"),
     "forecast: chance file after the upload": (FORECAST_HANDLER, '    if recipe.on:  # before the first page: a chance is stored before it is shown, and scored from the file alone\n        written = _utc_now(clock).replace(tzinfo=None, microsecond=0)  # one reading, for its name and what it says\n        chances = inputs.chances_key(written)\n        state.put_new(chances, built.forecast.body(written, build_id, cfg.commit))\n    for half, verdict in taken.items():  # before the first page too: from here on every night follows it\n        state.put_new(inputs.verdict_key(half), trial.body(verdict))\n    with _timed(seconds, "upload"):\n        began = clock()\n        upload.upload(site, out, the_plan)\n        upload.verify(site, files)  # the listing after the last file: name for name, size for size\n        published = clock()\n', '    for half, verdict in taken.items():  # before the first page too: from here on every night follows it\n        state.put_new(inputs.verdict_key(half), trial.body(verdict))\n    with _timed(seconds, "upload"):\n        began = clock()\n        upload.upload(site, out, the_plan)\n        upload.verify(site, files)  # the listing after the last file: name for name, size for size\n        published = clock()\n    if recipe.on:  # before the first page: a chance is stored before it is shown, and scored from the file alone\n        written = _utc_now(clock).replace(tzinfo=None, microsecond=0)  # one reading, for its name and what it says\n        chances = inputs.chances_key(written)\n        state.put_new(chances, built.forecast.body(written, build_id, cfg.commit))\n'),
@@ -1937,6 +1940,8 @@ COLLECTOR_MUTATIONS = {
     "forecast: an ended fetch counted as failed nights": (DECISION_HANDLER, '        failed = 0 if over else forecast_files', '        failed = forecast_files'),
     "forecast: the fetch ends with one half": (FREE_FORECAST, '    return all(half in verdicts and not verdicts[half].weather_kept for half in HALVES)\n', '    return any(half in verdicts and not verdicts[half].weather_kept for half in HALVES)\n'),
     "forecast: the fetch ends with both decided": (FREE_FORECAST, '    return all(half in verdicts and not verdicts[half].weather_kept for half in HALVES)\n', '    return all(half in verdicts for half in HALVES)\n'),
+    "forecast: the fetch over for a failed half that kept the weather": (FREE_FORECAST, '    return all(half in verdicts and not verdicts[half].weather_kept for half in HALVES)\n', '    return all(half in verdicts and not (verdicts[half].weather_kept and verdicts[half].passed) for half in HALVES)\n'),
+    "forecast: a verdict taken by hand": (DECISION_SITE, "    if by_hand and worked_out.taken:\n", "    if False:\n"),
     "forecast: the test run with no start": (DECISION_FORECAST, '    tests = {} if recipe.start is None else', '    tests = {} if not recipe.on else'),
     "forecast: a fail shows the model": (FREE_FORECAST, '    if verdict is None or not verdict.passed:\n', '    if verdict is None:\n'),
     "forecast: a dropped weather still shown": (FREE_FORECAST, '    return "model" if verdict.weather_kept else "plain"\n', '    return "model"\n'),
