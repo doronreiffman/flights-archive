@@ -731,6 +731,28 @@ def test_a_site_of_another_stage_stops_the_night(world, which, mode):  # noqa: F
     assert set(world.state.objects) - before <= {WEATHER}  # no chance file, no list of a dry run, no marker
 
 
+@pytest.mark.parametrize("mode", ["publish", "dry_run"])
+@pytest.mark.parametrize("told", [True, False], ids=["its email accepted", "its email waiting"])
+def test_a_stored_pass_the_build_missed_stops_the_night(world, told, mode):  # noqa: F811
+    """The build finds no verdict in its folder and the test does not close again, so its pages and its own verdicts
+    agree that nothing is decided. The night read the pass at its start."""
+    stored(world.state, "delays")
+    if told:
+        world.state.force(TOLD["delays"], b"{}")
+    before = set(world.state.objects)
+
+    def building(model_dir: Path, out_dir: Path, inputs_dir: Path) -> timeline.build.Built:
+        (inputs_dir / DELAYS).unlink()
+        built = build(model_dir, out_dir, inputs_dir)
+        assert built.forecast.verdicts == {}
+        handler._check_wording(out_dir)
+        return built
+
+    with pytest.raises(StageError, match=NO_PASS):
+        night(world, build=building, mode=mode)
+    assert world.site.ops == [] and world.mails == [] and set(world.state.objects) - before <= {WEATHER}
+
+
 def test_tonights_pass_missing_from_the_site_is_not_stored(world, bars):  # noqa: F811
     """The next run takes the verdict again, and its site shows it."""
     bars(delays=8)

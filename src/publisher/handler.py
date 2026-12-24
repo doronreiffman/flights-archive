@@ -457,7 +457,8 @@ def _night(cfg: Config, models: Bucket, site: SiteBucket, state: Bucket, runtime
     # the one above: on the verdicts the owner was never told of, and on tonight's.
     taken = {half: replace(built.forecast.verdicts[half], model_build=build_id, commit=cfg.commit)
              for half in built.forecast.taken}
-    verdicts = built.forecast.verdicts | taken
+    # Those the night read at its start stay in: the build has them too, and one that missed a pass is stopped below.
+    verdicts = verdicts | built.forecast.verdicts | taken
     letters = _letters([*untold, *taken], verdicts)
 
     with _timed(seconds, "check"):

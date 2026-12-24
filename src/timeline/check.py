@@ -39,7 +39,8 @@ version", and a half has passed when a verdict there says "the new version passe
 These rules take the site's own word for its stage, so a whole site of another stage would pass them. This command
 therefore also refuses a site that shows a start when the live recipe (timeline.recipe) has none, or none when it has
 one; it cannot know the verdicts, so it says nothing of a pass. The nightly publish, which knows them, asks both
-(`wrong_stage`).
+(`wrong_stage`). Neither compares the start's date, and a pass is not told by half: a site that shows one half's goes
+through on a night that knows only the other's.
 
 Exit 0 clean, 1 on a hit, a missing line or a site of another stage, 2 when there are no pages to check.
 """
