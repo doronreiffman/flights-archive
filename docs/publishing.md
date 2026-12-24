@@ -8,7 +8,7 @@ Goal: one HTTPS link to the history site that I can send, for a few cents a mont
 
 - **Public is copyable.** Taking our copy down takes minutes; copies others make (archive.org, scrapers) can outlive it. The terms reading (`docs/terms.md`) is what makes this acceptable.
 - **`noindex` stays on every page** (`docs/site-redesign.md`, "Pages"), so search engines will not list the site; people arrive by the link I share. Dropping it is a one-line change, my call.
-- **The site is a snapshot.** It shows the data as of the last publish. The model is built every night (q2, live since 2026-11-22), and since q23 (live 2026-12-10) the site is rebuilt from it and published every night ([nightly-site.md](nightly-site.md)); a hand upload lasts until the next night's publish. Every page says when it was last updated ("Updated 3 hours ago", or its date and time without scripts).
+- **The site is a snapshot.** It shows the data as of the last publish. The model is built every night (q2, live since 2026-11-22), and since q23 (live 2026-12-10) the site is rebuilt from it, and from the publisher's stored weather, chance and verdict files, and published every night ([nightly-site.md](nightly-site.md)); a hand upload lasts until the next night's publish. Every page says when it was last updated ("Updated 3 hours ago", or its date and time without scripts).
 - **The address is a random `dxxxx.cloudfront.net` name.** A custom domain is a later, separate decision with its own cost.
 - **Pay-as-you-go has no spending cap.** The account's existing "My Monthly Cost Budget" ($5, emails at 85% and 100% of actual, 100% of forecast) is the guard.
 - **My name goes on the site.** Every page's footer carries a built-by line and a link to the code; the line held a placeholder until I wrote it (`BUILT_BY`, `src/timeline/words.py`); the upload check still refuses a site that contains the placeholder.
@@ -21,7 +21,7 @@ New template `site-template.yaml`, stack `flights-archive-site`, il-central-1, d
 
 Resources:
 
-- `SiteBucket`: private; `BucketOwnerEnforced` (origin access control requires it); all four public-access blocks; SSE-S3. No versioning and no Object Lock: the site is rebuilt from the model, so there is nothing to keep.
+- `SiteBucket`: private; `BucketOwnerEnforced` (origin access control requires it); all four public-access blocks; SSE-S3. No versioning and no Object Lock: the site is rebuilt from the model and the publisher's own files, which are kept in its private bucket, so there is nothing to keep here.
 - `SiteOriginAccessControl`: origin type `s3`, signing `always`, protocol `sigv4`. Access control is the only option here: the older origin access identity does not support buckets in opt-in Regions launched after December 2022, il-central-1 among them (https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/private-content-restricting-access-to-s3.html).
 - `SiteDistribution`: one origin at `!GetAtt SiteBucket.RegionalDomainName` (the global `bucket.s3.amazonaws.com` form returns 400 for buckets in Regions launched after 2019-03-20), with `S3OriginConfig: {OriginAccessIdentity: ""}` and the access control attached; default root object `index.html`; HTTP redirected to HTTPS; GET and HEAD only; managed cache policy CachingOptimized and managed response-headers policy SecurityHeadersPolicy (both by their fixed AWS IDs; the latter sends `nosniff`, so content types must be right); compression on; `PriceClass_100` (North America, Europe, Israel and Türkiye); the default cloudfront.net certificate; no access logs. A missing page returns 403 (there is no list grant), not 404; acceptable for a site that links only to pages it has.
 - `SiteBucketPolicy`: `s3:GetObject` on the bucket's objects for the `cloudfront.amazonaws.com` service principal, only when `AWS:SourceArn` is this distribution. No other grant; no `*` principal. A separate resource, which avoids a dependency cycle with the distribution.
@@ -34,7 +34,7 @@ Resources:
 - **`scripts/publish.sh`**, in this order, uploading nothing if a check fails:
   1. the AWS identity check `scripts/sync.sh` uses;
   2. `site/` must carry the build's `.timeline-site` marker, the marker must say which stored files the site was built with (a folder from before the forecast model does not), and its full path must hold no `[`, `]`, `?` or `*`;
-  3. the banned-phrase check over `site/`;
+  3. the banned-phrase check over `site/`, which also refuses a site that shows a start of the forecast model's test when the live recipe has none, or none when it has one;
   4. bucket and distribution from the stack's outputs; the bucket name must start with `flights-archive-site-sitebucket-` (so never the archive bucket, where a delete would add markers that hide locked snapshots, and never `None` from a missing output), and the distribution ID must be non-empty;
   5. five syncs (three before q27), one per file type, each an allowlist with its content type set rather than guessed: `--exclude '*' --include '*.html' --content-type 'text/html; charset=utf-8'`, then `*.css` as `text/css; charset=utf-8`, `*.js` as `text/javascript; charset=utf-8`, `*.woff2` as `font/woff2` and `*.txt` (the fonts' licence) as `text/plain; charset=utf-8`, each with `--delete` (which, under the filters, removes only stale files of that type) and `Cache-Control: max-age=300`. Nothing else in `site/` (the marker, a `.DS_Store`) is uploaded;
   6. a CloudFront invalidation of the literal `'/*'`.
@@ -55,7 +55,7 @@ Resources:
 The site is published every night by the function in [nightly-site.md](nightly-site.md). The steps below are the hand upload, kept as the fallback; what it uploads lasts until the next night's publish.
 
 1. Identity check, then `aws cloudformation deploy --template-file site-template.yaml --stack-name flights-archive-site --profile flights-sam --region il-central-1`.
-2. `scripts/sync.sh`, model build, timeline build.
+2. Fetch the last published data model and its weather, chance and verdict files (`scripts/fetch_published.py`, which then prints the build's command), then the timeline build. It refuses to take a verdict of the forecast model's test itself: only the nightly function does.
 3. `sh scripts/publish.sh`. The build's own checks hold the "How this works" sentences, and I read the terms date monthly, so my go no longer carries either.
 4. I open the link and check a day page, a flight and the search.
 

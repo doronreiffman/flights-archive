@@ -11,10 +11,10 @@ Since 2026-11-22 a function builds the data model in AWS every night ([nightly-m
 ## The short answer
 
 - **A second function, once a night, in a stack of its own.** At 02:00 UTC it reads the newest model, builds the site with the same `timeline.build.build()` the Mac runs, checks it and uploads it. That is twenty minutes after the model's function starts and five minutes after the latest moment it can end.
-- **A bad build never replaces a good site.** Everything that can stop a night stops it before the first file is uploaded. Yesterday's site stays, and the owner is told.
+- **A bad build never replaces a good site.** Everything that can make a bad page stops the night before the first file is uploaded. Yesterday's site stays, and the owner is told. A third night in a row without the weather fails its check after the site is published.
 - **Each thing the owner did by hand at an upload has a replacement.** The table is under "What the hand upload did, and what replaces it".
 - **No reader meets a dead link.** New pages go up first, then the replaced ones with the front page last, then deletions. S3 cannot swap 1,300 files in one step, so for the seconds an upload takes, and up to five minutes of caching after it, a reader can see pages of two nights. Each page says how old it is.
-- **Least permission.** The function reads the model bucket, writes the site bucket and a small private bucket of its own, and sends to one email topic. It has nothing on the raw archive and nothing on CloudFront.
+- **Least permission.** The function reads the model bucket, writes the site bucket, reads and writes a small private bucket of its own, and sends to one email topic. It has nothing on the raw archive and nothing on CloudFront.
 - **Alerts as the model's function has them**: a healthchecks.io check of its own. A failed night, a killed night and a night that never ran all reach the owner. A good night's summary is readable there and in the log.
 - **One email of its own**, only when an airline starts to need a spoken name. Until the name is approved, the page uses the airport's own name, title-cased.
 - **A dated note for every publish.** Each night that publishes also writes one small object, once, to the private bucket: when, which model, which code. It outlasts the logs, so the time a change first went public can be read long afterwards (my call 10).
@@ -43,7 +43,7 @@ Goals:
 - Every night the public site is rebuilt from the newest model and published without a person.
 - A build that fails any check never reaches the public bucket.
 - The owner hears about a failed, killed or missing night, and about an airline waiting for a name. Nothing else emails.
-- The function's pages are the Mac's pages: the same model gives the same bytes, proved before the schedule goes on.
+- The function's pages are the Mac's pages: the same model and the same weather, chance and verdict files give the same bytes, proved before the schedule goes on.
 - Every publish leaves a dated note, written once, that outlasts the logs (my call 10).
 
 Non-goals, each a follow-on of its own:
@@ -51,7 +51,7 @@ Non-goals, each a follow-on of its own:
 - **The record in AWS.** `timeline.record` keeps writing its files on the Mac for now. Before the gate it moves to AWS, as my call 7 says. Today the test's running counts "stay in local files" ([flight-lookup.md](flight-lookup.md), "What is honest now, and what is public"). It moved on 2026-12-22 ([nightly-record.md](nightly-record.md)).
 - **Dropping `noindex`.** One line, on the owner's go, after seven clean nights.
 - **A second run a day.** Designed for below ("Trigger"), not switched on.
-- A custom domain, live updates, and the tested model (q28).
+- A custom domain, live updates, and the tested model (q28; built since: [forecast-model.md](forecast-model.md)).
 - The model function's own open items ([nightly-model.md](nightly-model.md), "Sizing" and "Unverified").
 
 Anti-goals. Each would make this a failure even if the site updates every night:
@@ -69,7 +69,7 @@ Anti-goals. Each would make this a failure even if the site updates every night:
 ## Constraints
 
 - **The frozen record.** `src/model/`, `src/timeline/load.py`, `counting.py`, `rates.py` and `record.py` do not change, and no code wraps or patches them, even at run time. Other code reads their outputs ([flight-lookup.md](flight-lookup.md), "The record"; [nightly-model.md](nightly-model.md), "The frozen record").
-- **data.gov.il is the only source.** The function reads the model bucket and nothing upstream of it. No script fetches data.gov.il's web pages: the owner reads the terms page in a browser.
+- **data.gov.il is the only source of flights.** The function reads the model bucket and nothing upstream of it. From the first deploy after 25 December 2026 it also asks Open-Meteo for the weather, once a night ([forecast-model.md](forecast-model.md), "Where it runs"). No script fetches data.gov.il's web pages: the owner reads the terms page in a browser.
 - **A stack per live thing.** The collector, the model and the site hosting each have a stack, so a deploy of one cannot change another ([publishing.md](publishing.md), "Rejected"; [nightly-model.md](nightly-model.md), "Stack and permissions").
 - **The archive bucket is write-once.** This design does not touch it.
 - **No secrets in the repository**: no healthchecks.io address, no credentials, no email address.
@@ -142,6 +142,12 @@ Names in this section (`flights-archive-publish`, `src/publisher/`, `scripts/dep
 
 Any error is logged, sent to `/fail` with the reason, and raised. An error before step 9 leaves the public site exactly as it was.
 
+**With the forecast model** ([forecast-model.md](forecast-model.md), "Where it runs"), from the first deploy after 25 December 2026, a night does three things more. The numbers above stay as they are:
+
+- Before step 5 it fetches the night's weather from Open-Meteo and stores it, once, unless it is stored already. It then reads the stored weather, chance and verdict files from its private bucket.
+- In step 5 the build works out every chance.
+- Before step 9 it writes the night's chance file, once. If it can't, the night stops there.
+
 ### 1. Trigger
 
 **A schedule of its own: `cron(0 2 * * ? *)`, 02:00 UTC** (the designer's call). The model's function starts at 01:40 UTC with a 900 s timeout, so it has ended by 01:55. 02:00 UTC is 04:00 in Israel in winter.
@@ -158,7 +164,7 @@ Any error is logged, sent to `/fail` with the reason, and raised. An error befor
 
 The reading rule is the model's ([nightly-model.md](nightly-model.md), "Output and readers"): read `latest.json` once, fetch exactly the keys it names, check each one's size and SHA-256, never list.
 
-- The function fetches `flights`, `observations` and `snapshots`, the three tables `timeline.load.load()` reads.
+- The function fetches `flights`, `observations` and `snapshots`, the three tables `timeline.load.load()` reads, and for the forecast model its own stored weather, chance and verdict files.
 - **A model built by other model code is refused** (the designer's call). The manifest carries the fingerprint of the model's source and DuckDB version. The function compares it with the fingerprint of the model code in its own package and stops on a difference. The site's code and the frozen counting rule belong to one version of the model. The price: a deploy that changes `src/model/` or DuckDB must be followed by a deploy of this stack the same day, model first. If the second deploy is forgotten, the night fails, the owner is told, and yesterday's site stays.
 
 ### 3. The build and its checks
@@ -237,7 +243,7 @@ The "Updated" line on a page is not the upload time. It is the time of the board
 
 #### The wording check
 
-`timeline.check` runs inside the function on the built folder, both halves: the banned wording and the required lines. Any hit stops the night before the upload. It stays the one wording check, where publication happens ([publishing.md](publishing.md), "Rejected").
+`timeline.check` runs inside the function on the built folder, both halves: the banned wording and the required lines. Any hit stops the night before the upload. It stays the one wording check, where publication happens ([publishing.md](publishing.md), "Rejected"). Just before it, the night compares the stage of the forecast model's test that the built site shows (a start, a half passed) with its own, and stops when they differ: the wording check reads the stage from the site, so it would pass a whole site of another stage. The night also stops when the build did not follow a verdict stored before it.
 
 ### 4. Upload
 
@@ -275,6 +281,7 @@ A true switch was considered and not taken (the designer's call): each night in 
 | the site bucket | `s3:PutObject`, `s3:DeleteObject` | every key |
 | the site bucket | `s3:ListBucket` | the bucket |
 | the state bucket | `s3:GetObject`, `s3:PutObject` | `state/*` and `dry-run/*` |
+| the state bucket | `s3:GetObject`, `s3:PutObject` | `weather/*` and `chances/*`, the forecast model's weather, chance and verdict files |
 | the state bucket | `s3:PutObject` | `published/*`, the dated notes: put only |
 | the state bucket | `s3:ListBucket` | so a missing state file answers 404, not 403 |
 | the email topic | `sns:Publish` | that one topic |
@@ -284,7 +291,7 @@ A true switch was considered and not taken (the designer's call): each night in 
 - Nothing in the role can delete from the state bucket, and no rule expires its objects. Template tests assert both.
 - The site bucket's policy does not change. A role's own policy is enough inside one account: the model's function reads the archive bucket that way today.
 - No list permission on the model bucket: the reader never lists. A missing pointer then answers 403, which the function treats as "no model" and fails on.
-- **The state bucket** is private, with all four public-access blocks. It exists because the function must remember two things between nights and keep a note of every publish, and the site bucket cannot hold them: CloudFront serves every key there. The template keeps the bucket when the stack is deleted (`DeletionPolicy: Retain`, the designer's call). CloudFormation's documentation: "CloudFormation keeps the resource without deleting the resource or its contents when its stack is deleted."
+- **The state bucket** is private, with all four public-access blocks. It exists because the function must remember a few things between nights and keep a note of every publish, and the site bucket cannot hold them: CloudFront serves every key there. The template keeps the bucket when the stack is deleted (`DeletionPolicy: Retain`, the designer's call). CloudFormation's documentation: "CloudFormation keeps the resource without deleting the resource or its contents when its stack is deleted."
 
 `state/published.json`, written last on a good night: the model build published, the site code's fingerprint, the board time, the file count, and the airline codes already emailed about.
 

@@ -632,7 +632,7 @@ Every AWS command uses `--profile flights-sam --region il-central-1`, after `aws
 - [ ] **Step 3: The drill,** payload `{"drill": true}`. Good: **the site publish's own check goes red, and only that one**, its reason saying "test email sent"; the test email arrives. Another check red, or none: the kept address is not this check's. Deploy again and paste the right one.
 - [ ] **Step 4: A dry run,** payload `{"dry_run": true}`; it clears the red. Good: `forecast.weather.source` `"not stored"` or `"stored"`, both halves `"not decided"`, a file under `dry-run/`.
 - [ ] **Step 5: The proof:** `PYTHONPATH=src .venv/bin/python scripts/publish_check.py --state-bucket <StateBucketName> --model-bucket <ModelBucketName> --work <a new folder>`. Good: "identical: every file's key, size, SHA-256 and content type", exit 0.
-- [ ] **Step 6:** The scheduled nights. Good, each morning: a success ping; `source` `"fetched"`; `arrived` equal to `asked` or nearly; `refused` null; `chances` a new key; the added seconds near the design's 60 and the total far under 300; memory far under 2,400 MB; the pages as before. A refusal here is the design's named risk (AWS functions share addresses): three nights of it, and the owner decides about the weather before any tag.
+- [ ] **Step 6:** The scheduled nights. Good, each morning: a success ping; `source` `"fetched"`; `arrived` equal to `asked` or nearly; `refused` null; `chances` a new key; the added seconds near the design's 60 and the total far under 300; memory far under 2,400 MB; the pages as before. Once, by the session: the rehearsal's chance files are fetched and each read back with `chances.read`, which no night does before the test has started, and their names lie before 02:05 UTC, the time the learning takes a night as written. A refusal here is the design's named risk (AWS functions share addresses): three nights of it, and the owner decides about the weather before any tag.
 
 ### Task 27: The start, the tag and the deploy (owner, with the main session)
 
@@ -787,6 +787,13 @@ Every AWS command uses `--profile flights-sam --region il-central-1`, after `aws
 
 51. **I read one section of the made-up pages, not all of them**: "The test of the new version" as it stands while both halves are undecided, which is what the site says from the start of the test until the first verdict. It is fine as it is. The pages for the verdicts I skipped, so on a decision night a page goes live that I have not read as a whole. I had approved its sentences on 2026-12-24, and the page code is not among the files the tag holds, so a sentence that reads badly can be changed the next day without a new version.
 52. **The script that made those pages, and its tests, are removed before the merge**, my call, once the reading was done: about 1,800 lines and 61 planted bugs that every push would have run. The files table and Task 24 name them as they were built; the last commit that holds them is 6ffb75c. What they changed on the site stays: the space under the bad-weather line on a phone (`style.css`).
+
+**2026-12-25, after the two fresh-eyes reviews of Task 25** (Fable; neither found a fault in the code).
+
+53. **What the reviews changed.** Tests now hold the learned values, that the weather is still fetched for a half that failed and had kept it, and that nothing in `src/timeline/` reads a clock, a random number or the network. The held test file has its own copies of its helpers. A site built by hand refuses to take a verdict, which only the night may do. Task 26 gained two looks at the rehearsal's files.
+54. **The design says two things more about the weights**: how far the big airlines' expected cancellations stand above what happened at 500 and 200, and that one day of mass cancellations by other airlines, made up on the record of 15 November, raises them about threefold. Such a day never leaves the record; it is only thinned out as the record grows.
+55. **The limits are final and the weights stay**, my calls of that day. The limits no longer wait for the tag (49), since the review had set the delays beside them. I kept 500 and 200 knowing what 54 says: they won by the rule set beforehand, and they reach a page only by passing the test.
+56. **"No count leaks" is about the flights the test scores.** It says that nothing states how a half's two chances compare before its decision night; the design all the same prints the delay half's learning scores, over flights from before the test. For cancellations nothing is printed.
 
 ## Questions for the owner
 
