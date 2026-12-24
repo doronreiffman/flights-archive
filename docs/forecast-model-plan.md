@@ -743,6 +743,8 @@ Every AWS command uses `--profile flights-sam --region il-central-1`, after `aws
 31. **One form of words was missing**, and I approved it that day (W-page-6, 11 and 16): the number has flights on record and the airline its page takes has none yet. It happens when a number starts to be sold with a new partner. No page of the two models on file, 1,261 and 1,064 of them, was in that case.
 32. **The days a record's flights were cancelled stand beside its counts, not in them** (`pooled.Records`): the two counts are written into the chance file, whose form stays as it is. A test compares the file's text with the one from before.
 33. **A flight page can give two different bad weeks.** The new cancellation line counts closed flights, the "so far" line every flight whose ending is known. The "so far" line leaves its dates out only when the line above gives the same ones.
+34. **The bad-weather line also asks whether the chance is higher** (Task 14's review). The plan read the two weather numbers alone. A chance already at the 95% limit without the weather, on a route cancelled day after day, would then be called higher when it is not, against decision 13 of the design. It now has to be higher in every stretch the day shows.
+35. **W-page-16's new ending is "any of {airline's} flights flying"**, my words of that day: an airline whose only flights were cancelled is on record, and the same page says so.
 
 ## Questions for the owner
 

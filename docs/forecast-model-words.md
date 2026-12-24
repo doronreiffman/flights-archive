@@ -74,7 +74,7 @@ Counted: flights that flew. A delay does not depend on the time left, so each fo
 **W-page-10. Its airline leads.** The count is of the airline's departures or its arrivals, so it is smaller than its "so far" count.
 > Delay: Worked out mostly from {airline's} {departures}, because {number}'s own history is still short ({n flights} that flew since {since}). {a} of {airline's} {departures} flew, and {k} of them were delayed an hour or more.
 
-Never flown: "because there's no record yet of {number} flying." None delayed: "and none of them was delayed an hour or more." One departure: "1 of {airline's} departures flew, and it was delayed an hour or more", or "and it wasn't delayed an hour or more".
+Never flown: "because there's no record yet of {number} flying." None delayed: "and none of them was delayed an hour or more." One: "and 1 of them was delayed an hour or more." One departure: "1 of {airline's} departures flew, and it was delayed an hour or more", or "and it wasn't delayed an hour or more".
 
 **W-page-11. All flights lead.**
 > Delay: Worked out mostly from all {departures} at Ben Gurion, because {number}'s own history is still short ({n flights} that flew since {since}) and so is {airline's} ({a} {departures} that flew).
@@ -101,11 +101,11 @@ The number has flown, but none of the airline's {departures} has: it ends "({n f
 
 > Delay: Worked out mostly from all {departures} at Ben Gurion, because {number}'s own history is still short ({n flights} that flew since {since}) and so is {airline's} ({a} flights that flew).
 
-The number has flown, but none of the airline's flights has: as W-page-11, ending "any of {airline's} flights."
+The number has flown, but none of the airline's flights has: as W-page-11, ending "any of {airline's} flights flying." An airline whose only flights were cancelled is on record, so "any of {airline's} flights" alone would be untrue.
 
 ### Bad weather (D or C, for a half that kept the weather)
 
-New. Shows on a day whose flag is yes, for a chance that day shows, when that half's yes number is above 1 and above its no number. Otherwise nothing.
+New. Shows on a day whose flag is yes, for a chance that day shows, when that half's yes number is above 1 and above its no number, and the chance is higher with it in every stretch the day shows: one already at the 95% limit is not raised. Otherwise nothing.
 
 **W-page-17. At Ben Gurion.**
 > Bad weather is expected at Ben Gurion around this flight's time.
