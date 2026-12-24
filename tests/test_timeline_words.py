@@ -2,11 +2,13 @@
 import re
 import time
 from datetime import date, datetime, timedelta
+from fractions import Fraction
 
 import pytest
 
-from timeline import check, words
+from timeline import check, learn, pooled, trial, words
 from timeline.rates import Rate
+from timeline.recipe import Limits
 
 DAY = date(2026, 10, 29)
 
@@ -1163,6 +1165,440 @@ def figure_texts() -> list[str]:
               for city, home in ((None, True), ("Warsaw", False), ("Warsaw", True)) for arrival in (True, False)
               for raised in (("delays",), ("cancellations",), ("delays", "cancellations"))]
     return texts
+
+
+# --- "How this works" and the footer, once the new version's test has started (docs/forecast-model-words.md, W-how and
+# W-mean) ------------------------------------------------------------------------------------------------------------
+
+HALVES = ("delays", "cancellations")
+UNDECIDED = {"delays": None, "cancellations": None}
+
+
+def joined(pair: tuple[str, str]) -> str:
+    """A paragraph as a reader sees it: its bold start, then the rest."""
+    return " ".join(pair)
+
+
+def test_w_mean_1_the_footers_estimates_line():
+    assert words.estimates(True) == "The chances on this site are estimates, not promises."
+    assert words.estimates(False) == words.ESTIMATES
+
+
+def test_w_page_24_the_introduction_with_the_weather():
+    day = date(2026, 10, 27)
+    assert words.intro(day, weather=True) == (
+        "Look up your flight to see the chance it's cancelled or delayed an hour or more. Based on every flight at Ben "
+        "Gurion Airport since 27 October, and on the weather expected.")
+    assert words.intro(day, weather=False) == words.intro(day)
+
+
+def test_w_how_1_and_3_to_7_the_lines_true_in_every_state():
+    assert words.FROM_SAVED == (
+        "Every flight on this site, and what happened to it, comes from those saved versions.")
+    assert words.A_MIX == "It's a mix of several histories, made for one flight."
+    assert words.RESTS_ON == ("In place of a range, the words “Worked out from” at the top of a flight's page say what "
+                              "a chance rests on:")
+    assert words.NEVER_SAVED == "This site shows what is worked out from them, never the saved versions themselves."
+    assert words.OWN_FILES == (
+        "The build also reads a few files of its own: the weather, the chances it gave on earlier nights, and the "
+        "results of the test. The same files always give the same pages, byte for byte: the build uses no clock and no "
+        "random numbers.")
+    assert words.both_fixed("forecast-v1") == ("The two versions behind a flight's chance, and the test between them, "
+                                               "are fixed in the code tagged forecast-v1.")
+    assert words.FOUR_SIGNS == "Four signs being tested"
+
+
+def test_w_how_2_the_weathers_source():
+    credit, licence = "Weather data by Open-Meteo.com", "CC BY 4.0"
+    assert words.weather_source(False, credit, licence) == (
+        "One more thing comes from somewhere else: the weather expected at each airport. Weather data by "
+        "Open-Meteo.com, under the CC BY 4.0 licence. This site changes the data: it takes the wind, the visibility "
+        "and the snow around a flight's time and turns them into one answer, bad weather or not. Only the new version "
+        "of the chances can use it (see “The test of the new version”, below).")
+    assert words.weather_source(True, credit, licence) == (
+        "One more thing came from somewhere else: the weather expected at each airport, for the test of the new "
+        "version. Weather data by Open-Meteo.com, under the CC BY 4.0 licence. This site changed the data: it took the "
+        "wind, the visibility and the snow around a flight's time and turned them into one answer, bad weather or not. "
+        "The test left the weather out.")
+    assert words.THE_TEST == "The test of the new version"  # the heading the email sends to, exactly
+    assert (words.LICENCE, words.LICENCE_URL) == (licence, "https://creativecommons.org/licenses/by/4.0/")
+    assert words.WEATHER_CREDIT == f"{credit}."
+
+
+def test_w_how_8_the_first_versions_three_sentences():
+    assert words.NO_WEATHER == "The chances don't use the weather or the news."
+    assert words.LEARNED == "The numbers in the new version, below, are learned from past flights."
+    assert words.NEW_WRITTEN == ("A new version was written to take this one's place. Its test is described below, "
+                                 "under “The test of the new version”.")
+    # and the text when only the delay is new
+    assert words.CANCELLATION_ALONE == (
+        "The chance of being cancelled comes from three histories: the flight number's own, its airline's, and all "
+        "flights at Ben Gurion. Each is a count of flights that flew and flights that were marked cancelled. This "
+        "chance doesn't use the weather or the news.")
+
+
+def test_w_how_9_which_version_each_chance_comes_from():
+    start = "The two chances are worked out in different ways. "
+    assert words.two_ways(("delays",), False) == (
+        f"{start}The chance of a delay comes from the new version, which passed its test. The chance of being "
+        "cancelled still comes from the first version, while the new one is tested.")
+    assert words.two_ways(("delays",), True) == (
+        f"{start}The chance of a delay comes from the new version, which passed its test. The chance of being "
+        "cancelled still comes from the first version, because the new one didn't pass.")
+    assert words.two_ways(("cancellations",), False) == (
+        f"{start}The chance of being cancelled comes from the new version, which passed its test. The chance of a "
+        "delay still comes from the first version, while the new one is tested.")
+    assert words.two_ways(("cancellations",), True) == (
+        f"{start}The chance of being cancelled comes from the new version, which passed its test. The chance of a "
+        "delay still comes from the first version, because the new one didn't pass.")
+    assert words.two_ways(HALVES, False) == "Both chances come from the new version, which passed its test."
+
+
+SHARES = " Among departures that flew, about 10% were delayed an hour or more. Among arrivals, about 6%."
+
+
+def test_w_how_10_the_delays_steps():
+    assert joined(words.IN_STEPS["delays"]) == (
+        "The chance of a delay is worked out in steps. Only flights that flew are counted.")
+    assert words.delay_steps(SHARES, 100, 20) == [
+        ("All flights.", "It starts from all departures at Ben Gurion, or all arrivals, whichever the flight is. Among "
+                         "departures that flew, about 10% were delayed an hour or more. Among arrivals, about 6%."),
+        ("The airline.", "Next comes how often the airline's own departures, or arrivals, were delayed. The site "
+                         "pretends that the airline has 100 more of them, delayed as often as everyone's. An airline "
+                         "with a long history mostly speaks for itself."),
+        ("The flight number.", "Then comes how often this flight number was delayed. The site pretends that it has 20 "
+                               "more flights, delayed as often as its airline's. A flight number with a long history "
+                               "mostly speaks for itself.")]
+    assert words.total_right("three", 1.06) == (
+        "Making the total right.", "Added up over past flights, the first three steps come out a little too low or too "
+        "high. So every chance is multiplied by one number, the same for every flight, that corrects this. It's worked "
+        "out again every night. When this page was last updated, it was 1.06.")
+    assert words.weather_step(1.4, 0.98) == (
+        "The weather.", "If bad weather is expected at either airport, the chance is multiplied by 1.4. If it isn't, "
+        "by 0.98. These two numbers come from past flights and are worked out again every night. If the weather isn't "
+        "known, the chance stays as it is.")
+    assert f"{words.DELAY_FLAT} {words.DELAY_CAP}" == (
+        "It isn't adjusted for how soon the flight leaves, because the chance of a delay is about the same however "
+        "soon you fly. And it's never more than 95%.")
+
+
+def test_w_how_11_the_cancellations_steps():
+    assert joined(words.IN_STEPS["cancellations"]) == (
+        "The chance of being cancelled is worked out in steps. A flight is counted two days after its scheduled time, "
+        "whether it flew or was cancelled.")
+    assert words.cancellation_steps("1.1%", 200, 50, "The closer a flight gets.") == [
+        ("All flights.", "It starts from all flights at Ben Gurion: 1.1% of them were cancelled."),
+        ("The airline.", "Next comes how often the airline's flights were cancelled. The site pretends that the "
+                         "airline has 200 more flights, cancelled as often as everyone's."),
+        ("The flight number.", "Then comes how often this flight number was cancelled. The site pretends that it has "
+                               "50 more flights, cancelled as often as its airline's."),
+        ("How soon the flight leaves.", "The closer a flight gets.")]
+    assert "the first four steps come out" in words.total_right("four", 1.0)[1]
+    assert words.NEVER_ZERO == "A chance is never zero, and never more than 95%."
+    assert pooled.CAP == 0.95
+
+
+@pytest.mark.parametrize("x, told", [(1.06, "1.06"), (1.4, "1.4"), (1.0, "1"), (0.984, "0.98"), (1.004, "1"),
+                                     (0.5, "0.5"), (2.0, "2"), (1.996, "2"), (10.0, "10")])
+def test_the_level_and_the_weather_numbers_have_two_decimals_at_most(x, told):
+    assert words.total_right("three", x)[1].endswith(f" it was {told}.")
+    assert f"multiplied by {told}. If it isn't, by {told}. " in words.weather_step(x, x)[1]
+
+
+def test_w_how_12_where_the_weights_come_from():
+    rest = ("They were learned from past flights. Seven numbers were tried for each, from 5 to 500, and the pair that "
+            "came closest to what happened was kept. They were fixed before the test began, and they stay the same for "
+            "as long as this version is used.")
+    assert words.weights_from("delays", 100, 20) == ("Where 20 and 100 come from, for the chance of a delay.", rest)
+    assert words.weights_from("cancellations", 500, 50) == (
+        "Where 50 and 500 come from, for the chance of being cancelled.", rest)
+    assert (len(learn.LADDER), learn.LADDER[0], learn.LADDER[-1]) == (7, 5, 500)
+
+
+def test_w_how_13_what_bad_weather_means():
+    def said(limits: Limits) -> str:
+        return joined(words.bad_weather_means(limits.gust_kmh, limits.visibility_m, limits.snow_cm))
+    assert said(Limits(60, 1000, 1)) == (
+        "What bad weather means here. It means that at least one of three things is expected: gusts of wind of 60 km/h "
+        "or more, visibility under 1,000 metres, or 1 cm of snow or more in all. The site looks at the hour the plane "
+        "is due at the airport, the hour before and the hour after. It looks at Ben Gurion and at the other airport, "
+        "and works out the time there from the distance. It uses the weather outlook made early in the afternoon, "
+        "Israel time, on the day before the page was updated. The outlook is made by the European weather centre, "
+        "ECMWF, and comes through Open-Meteo.")
+    assert "wind of 75 km/h or more, visibility under 800 metres, or 2 cm of snow" in said(Limits(75, 800, 2))
+
+
+def test_w_how_14_the_first_versions_delay():
+    assert joined(words.FIRST_DELAY) == (
+        "The chance of a delay comes from the first version. It takes how often this flight number was delayed, and "
+        "pretends that it has 14 more flights, delayed as often as its airline's. The airline's own figure gets 100 "
+        "more flights, delayed as often as all departures or all arrivals. These two numbers were a starting choice. "
+        "Only flights that flew are counted.")
+
+
+def test_w_how_15_what_this_cannot_do():
+    assert words.record_since("27 October 2026") == "The record only goes back to 27 October 2026."
+    one = ("The chances know nothing about the news. Only the chance of {} looks at the weather, and only as a yes or "
+           "no, so a bad storm counts the same as an average one.")
+    assert words.news(("delays",)) == one.format("a delay")
+    assert words.news(("cancellations",)) == one.format("being cancelled")
+    assert words.news(HALVES) == ("The chances know nothing about the news. They look at the weather only as a yes or "
+                                  "no, so a bad storm counts the same as an average one.")
+
+
+def test_w_how_16_the_opening():
+    before, after = words.HOW_OPENING.split("an hour or more.")
+    for halves, more in (
+            (("delays",), "For the chance of a delay, it also looks at the weather expected."),
+            (("cancellations",), "For the chance of being cancelled, it also looks at the weather expected."),
+            (HALVES, "It also looks at the weather expected.")):
+        assert words.how_opening(halves) == f"{before}an hour or more. {more}{after}"
+    assert words.how_opening(()) == words.HOW_OPENING
+
+
+def test_w_how_17_and_18_who_is_counted():
+    assert words.DO_NOT_WAIT == ("The “so far” lines on a flight's page don't wait. They take in every flight whose "
+                                 "ending is known:")
+    assert words.DOES_WAIT == (
+        "The chance of being cancelled does wait. It uses only flights counted two days after their time. That's why "
+        "its “Worked out from” line says up to when it counts, and can give fewer flights than the “so far” lines.")
+    assert words.DELAY_COUNTS == (
+        "For a flight number and its airline, the chance of a delay counts a flight as soon as it has flown. For an "
+        "airline it counts only departures, or only arrivals, so that number can be smaller than the airline's “so "
+        "far” line.")
+
+
+def test_w_how_19_what_is_tested():
+    assert words.what_is_tested(date(2027, 1, 31), date(2027, 2, 1), "forecast-v1") == (
+        "This site began with a simple first version, whose numbers were a starting choice. A new version was written "
+        "to take its place. Its numbers are learned from past flights, and it was also given the weather to look at.",
+        "The new version and the rules of its test were fixed on 31 January 2027, in public, in the code tagged "
+        "forecast-v1. It is judged only on flights that first showed up on the airport's list on or after 1 February "
+        "2027. So none of those flights was on the list yet when the rules were fixed.",
+        "To take over, it has to do three things on those flights. Its chances must add up to about what happened, or "
+        "come nearer to it than the first version's. Its average error must be lower. And among the one flight in ten "
+        "it gives the highest chances, at least as many must have been cancelled or delayed as among the first "
+        "version's.",
+        "The two chances are tested apart. Each flight is judged by the last chance saved for it at least a day before "
+        "its time.")
+    assert trial.TENTH == 10
+
+
+def test_w_how_20_a_half_that_is_undecided():
+    until = ("Until then, nothing works out how the new version is doing. The result will be given here, whichever way "
+             "it goes.")
+    assert words.undecided("delays", *trial.NEED["delays"]) == (
+        "Delays: not decided yet.", f"The test needs at least 42 days and 1,000 delayed flights. {until}")
+    assert words.undecided("cancellations", *trial.NEED["cancellations"]) == (
+        "Cancellations: not decided yet.", f"The test needs at least 60 days and 200 cancelled flights. {until}")
+    assert words.BOTH_FIRST == "For now, both chances on this site come from the first version."
+
+
+def test_w_how_21_a_verdict(israeli_machine):
+    night = words.verdict_day(datetime(2027, 3, 26, 22, 30))  # 00:30 on the 27th in Israel, before the clocks change
+    assert night == "27 March 2027"
+    assert words.verdict("delays", True, night) == (
+        "Delays: the new version passed, on 27 March 2027.", "The chance of a delay on this site now comes from it.")
+    assert words.verdict("delays", False, night) == (
+        "Delays: the new version did not pass, on 27 March 2027.",
+        "The chance of a delay on this site still comes from the first version. This version won't get a second try. A "
+        "later one would be a new test, on new flights.")
+    assert words.verdict("cancellations", True, night) == (
+        "Cancellations: the new version passed, on 27 March 2027.",
+        "The chance of being cancelled on this site now comes from it.")
+    assert words.verdict("cancellations", False, night)[1].startswith(
+        "The chance of being cancelled on this site still comes from the first version. This version")
+    close = datetime(2027, 3, 24, 22, 15)
+    assert words.took_in("delays", 21700, close, 1217) == (
+        "The test took in 21,700 flights that flew, scheduled up to 25 March 2027. 1,217 of them were delayed an hour "
+        "or more.")
+    assert words.took_in("cancellations", 22900, close, 212) == (
+        "The test took in 22,900 flights, scheduled up to 25 March 2027. 212 of them were cancelled.")
+
+
+def test_w_how_22_the_total():
+    def total(which: str, gaps: tuple[float, float], half: str = "delays", happened: int = 1217) -> str:
+        return joined(words.total_result(half, which, happened, gaps, 141.5))
+    assert total("fits", (61.6, 217.3)) == (
+        "The total: passed. The new version's chances add up to 1,155 delayed flights, and 1,217 were delayed. Luck "
+        "alone could explain a gap of up to 142.")
+    assert total("nearer", (161.6, 217.3)) == (
+        "The total: passed, by being nearer. The new version's chances add up to 1,055 delayed flights, and 1,217 were "
+        "delayed. Luck alone could explain a gap of up to 142, and this one is bigger. But the first version's chances "
+        "add up to 1,000, which is further off.")
+    assert total("neither", (-233.4, -217.3)) == (
+        "The total: not passed. The new version's chances add up to 1,450 delayed flights, and 1,217 were delayed. "
+        "Luck alone could explain a gap of up to 142, and this one is bigger. The first version's chances add up to "
+        "1,434, which is as near, or nearer.")
+    assert joined(words.total_result("cancellations", "fits", 212, (12.4, 30.1), 30.4)) == (
+        "The total: passed. The new version's chances add up to 200 cancelled flights, and 212 were cancelled. Luck "
+        "alone could explain a gap of up to 30.")
+
+
+@pytest.mark.parametrize("which, happened, gaps, limit, told", [
+    # the gap is 256.4: 744 and 256 would read as within the limit
+    ("nearer", 1000, (256.4, 300.0), 256.2, ("743.6", "256.2", "700.0")),
+    ("neither", 1000, (256.4, 250.0), 256.2, ("743.6", "256.2", "750.0")),
+    # within it by a hair, or just at it, and whole numbers say so
+    ("fits", 1000, (256.2, 300.0), 256.4, ("744", "256")), ("fits", 1000, (256.6, 300.0), 256.6, ("743", "257")),
+    # just at it, and 744 (the even half) would read as 257 away, past 256
+    ("fits", 1001, (256.5, 300.0), 256.5, ("744.5", "256.5")),
+    # two sums that are not equally near and read alike in whole numbers, on one side and on both
+    ("nearer", 1000, (300.4, 300.45), 10.0, ("699.60", "10.00", "699.55")),
+    ("nearer", 1000, (-300.4, 300.45), 10.0, ("1,300.40", "10.00", "699.55")),
+    # as near on the other side: "as near, or nearer"
+    ("neither", 1000, (300.0, -300.0), 10.0, ("700", "10", "1,300")),
+    ("fits", 1000, (0.0, 5.0), 0.0, ("1,000", "0")),
+])
+def test_w_how_22_the_totals_figures_say_what_the_verdict_says(which, happened, gaps, limit, told):
+    """In whole numbers when they do; else in as many decimals as it takes, the same for all of them."""
+    said = joined(words.total_result("delays", which, happened, gaps, limit))
+    new, reach, first = [*told, None][:3]
+    assert f"add up to {new} delayed flights, and {happened:,} were delayed." in said
+    assert re.search(r"a gap of up to ([\d,.]*\d)", said)[1] == reach
+    assert ("first version" in said) == (first is not None) and (first is None or f"add up to {first}, which" in said)
+
+
+def test_w_how_22_a_total_that_says_nothing_of_the_kind_is_refused():
+    """A verdict's own figures always say what it says. One with no limit has none to print: two flight groups at least
+    stand behind every real one. Neither error holds a figure."""
+    with pytest.raises(ValueError, match="do not say") as stop:
+        words.total_result("delays", "fits", 1217, (161.5, 217.3), 141.5)
+    assert not re.search(r"\d", str(stop.value))
+    with pytest.raises(ValueError, match="no standard error") as stop:
+        words.total_result("delays", "nearer", 1217, (161.5, 217.3), None)
+    assert not re.search(r"\d", str(stop.value))
+
+
+def test_w_how_22_the_average_error_and_the_highest_chances():
+    assert joined(words.error_result(True, (0.0517, 0.0617))) == (
+        "The average error: passed. The new version's is 0.0517, and the first version's is 0.0617. Lower is better.")
+    assert joined(words.error_result(False, (0.08214, 0.08209))) == (
+        "The average error: not passed. The new version's is 0.08214, and the first version's is 0.08209. It had to be "
+        "lower.")
+    assert joined(words.tenth_result("delays", True, 2170, (Fraction(615, 2), Fraction(217)))) == (
+        "The highest chances: passed. Of the 2,170 flights with the new version's highest chances, 307.5 were delayed. "
+        "Of the first version's 2,170, 217 were.")
+    assert joined(words.tenth_result("cancellations", False, 2290, (Fraction(40), Fraction(48)))) == (
+        "The highest chances: not passed. Of the 2,290 flights with the new version's highest chances, 40 were "
+        "cancelled. Of the first version's 2,290, 48 were.")
+    assert words.AN_ERROR == ("An error is the gap between a chance and what happened, multiplied by itself, so that a "
+                              "big miss counts for more.")
+    assert words.AT_THE_CUT == ("Some flights had exactly the same chance at the cut, so each of them counts as part "
+                                "of a flight. That is why a number here can have a decimal.")
+
+
+@pytest.mark.parametrize("a, b, start, told", [
+    (0.08214, 0.08209, 4, ("0.08214", "0.08209")), (0.0517, 0.0617, 4, ("0.0517", "0.0617")),
+    (0.05, 0.06, 4, ("0.0500", "0.0600")), (0.0517, 0.0517, 4, ("0.0517", "0.0517")),
+    (0.05171234, 0.05171234, 4, ("0.0517", "0.0517")),  # equal: alike, however many digits they have
+    (12.5, 12, 0, ("12.5", "12")), (12, 12, 0, ("12", "12")), (Fraction(1217), 1000, 0, ("1,217", "1,000")),
+    (Fraction(37, 3), 12, 0, ("12.3", "12")), (Fraction(37, 3), Fraction(37, 3), 0, ("12.3", "12.3")),
+    (Fraction(301, 25), 12, 0, ("12.04", "12")),  # 12.0 would be 12
+    (12, Fraction(1204, 100), 0, ("12", "12.04")), (Fraction(1296, 100), 13, 0, ("12.96", "13")),
+])
+def test_two_figures_never_print_alike_when_they_differ(a, b, start, told):
+    assert words.apart(a, b, start) == told and words.apart(b, a, start) == told[::-1]
+
+
+def test_two_figures_too_near_to_tell_apart_are_refused():
+    """No verdict holds such a pair: its figures are cut to 12 digits. Printed alike, they would read as equal."""
+    with pytest.raises(ValueError, match="print alike"):
+        words.apart(1, 1 + Fraction(1, 10**25))
+
+
+def test_w_how_23_the_luck_sentence():
+    luck = " was ahead on average error, but by so little that it could still be luck."
+    assert words.luck_line("model") == f"The new version{luck}"
+    assert words.luck_line("blend") == f"The first version{luck}"
+    assert words.luck_line("level") == "On average error, the two came out level."
+
+
+def test_w_how_24_the_weathers_own_result():
+    assert joined(words.weather_result(True, (0.0517, 0.0561))) == (
+        "The weather stayed in. With it, the new version's average error was 0.0517. Without it, it was 0.0561. That's "
+        "enough to keep it, but it doesn't prove that it helps.")
+    assert joined(words.weather_result(False, (0.05174, 0.05171))) == (
+        "The weather was left out. With it, the new version's average error was 0.05174. Without it, it was 0.05171. "
+        "It didn't help, so the results here are for the new version without it.")
+    assert joined(words.weather_result(False, (0.0517, 0.0517))) == (
+        "The weather was left out. With it or without it, the new version's average error was 0.0517. It made no "
+        "difference, so the results here are for the new version without it.")
+
+
+def test_w_how_25_the_table():
+    assert words.table_title("delays") == "Delays: the chances given, and what happened"
+    assert words.table_title("cancellations") == "Cancellations: the chances given, and what happened"
+    assert words.table_counted(datetime(2027, 3, 31, 1, 30)) == (
+        "Counted up to early on 31 March. New flights are added every night. The results above don't change.")
+    assert words.table_columns("delays") == ("The chance given", "First version: flights", "First version: delayed",
+                                             "New version: flights", "New version: delayed")
+    assert words.table_columns("cancellations")[2::2] == ("First version: cancelled", "New version: cancelled")
+    assert words.BANDS == ("under 1%", "1% to 2%", "2% to 5%", "5% to 10%", "10% to 20%", "20% to 50%", "50% or more")
+    edges = [f"{edge:.0%}" for edge in trial.EDGES]  # the bands are the trial's
+    assert words.BANDS == (f"under {edges[0]}", *(f"{a} to {b}" for a, b in zip(edges, edges[1:])),
+                           f"{edges[-1]} or more")
+
+
+def test_a_share_from_ten_only():
+    assert words.table_cell(14, 333, trial.SHARE_FLOOR) == "14 (4.2%)"
+    assert words.table_cell(10, 1000, trial.SHARE_FLOOR) == "10 (1.0%)"
+    assert words.table_cell(9, 10, trial.SHARE_FLOOR) == "9" and words.table_cell(0, 0, trial.SHARE_FLOOR) == "0"
+    assert words.table_cell(1217, 2434, trial.SHARE_FLOOR) == "1,217 (50.0%)"
+
+
+def test_w_how_25_how_to_read_it():
+    def said(half: str) -> list[str]:
+        lead, *rest = words.how_to_read(half, trial.SHARE_FLOOR, date(2027, 2, 1))
+        return [joined(lead), *rest]
+    assert said("delays") == [
+        "How to read it. In the row “2% to 5%”, between 2 and 5 of every 100 flights should have been delayed. The "
+        "nearer the table comes to that, the more accurate the chances are. A percentage is given only where 10 or "
+        "more were delayed. A chance right on an edge is in the higher row.",
+        "Each flight is in the table once, with the last chance saved for it at least a day before its time. Only "
+        "flights that first showed up on the list on or after 1 February 2027 are in it.",
+        "Both versions are still worked out every night, so the table goes on comparing them."]
+    assert said("cancellations")[0] == said("delays")[0].replace("delayed", "cancelled")
+    assert said("cancellations")[1:] == said("delays")[1:]
+
+
+def test_w_mean_2_and_3_what_the_numbers_mean():
+    def end(results: dict, weathered: tuple[str, ...] = ()) -> str:
+        first, second, *rest = words.numbers_mean(results, weathered)
+        today_first, today_second, *today = words.WHAT_THE_NUMBERS_MEAN
+        assert first == (("They're estimates.", today_first[0][1]),) and rest == today
+        [(lead, said)], [(_, before)] = second, today_second
+        kept, stay, _ = before.partition("the less likely it is to be cancelled. ")
+        assert lead == "How a flight's chance is worked out." and said.startswith(kept + stay)
+        return said.removeprefix(kept + stay)
+    assert end(UNDECIDED) == (
+        "This is a simple first version. A new one is being tested, on flights that weren't on the airport's list yet "
+        "when its rules were fixed. The result will be given on this page.")
+    said = {True: "from a newer version, which passed its test.",
+            False: "from a simple first version. A newer one was tested and didn't pass.",
+            None: "from a simple first version. A newer one is being tested."}
+    for delays in said:
+        for cancellations in said:
+            if delays is not cancellations:
+                assert end({"delays": delays, "cancellations": cancellations}) == (
+                    f"The chance of a delay comes {said[delays]} The chance of being cancelled comes "
+                    f"{said[cancellations]}")
+            elif delays is not None:
+                assert end({"delays": delays, "cancellations": delays}) == f"Both chances come {said[delays]}"
+    both = {"delays": True, "cancellations": True}
+    depends = " on whether bad weather is expected."
+    assert end(both, HALVES).endswith(f"its test. Both chances also depend{depends}")
+    assert end(both, ("delays",)).endswith(f"its test. The chance of a delay also depends{depends}")
+    assert end(both, ("cancellations",)).endswith(f"its test. The chance of being cancelled also depends{depends}")
+
+
+def test_the_links_go_through_text_and_stand_as_given():
+    mark = lambda s: f"[{s}]"  # noqa: E731
+    assert words.weather_source(False, "<a>", "<b>", mark).count("<a>") == 1
+    assert words.weather_source(True, "<a>", "<b>", mark).count("[, under the ]<b>[ licence. ") == 1
+    assert words.what_is_tested(date(2027, 1, 31), date(2027, 2, 1), "<t>", mark)[1].count(
+        "in the code tagged ]<t>[. It is judged") == 1
+    assert words.both_fixed("<t>", mark).endswith("in the code tagged ]<t>[.]")
 
 
 # --- the upload check ------------------------------------------------------------------------------

@@ -141,6 +141,7 @@ PUBLISHER_SOURCE = ("src/publisher/source.py", ["tests/test_publisher_source.py"
 # The state bucket: the state between nights replaced only while it is the object read; the dated note of each publish
 # written once, its times in --first-upload's form; the email only when the waiting list gains a code.
 PUBLISHER_NOTES = ("src/publisher/notes.py", ["tests/test_publisher_notes.py"])
+WORDS_NOTES = ("src/timeline/words.py", ["tests/test_publisher_notes.py"])  # the verdict's date, the page's and the email's
 # The night (src/publisher/handler.py): read, build, check and upload in the design's order; nothing new uploads
 # nothing; the board's age, the wording and the guards stop a night before the upload; the dated note after the
 # listing matched, the email only when a name waits, the state last; the work folder, the pings and the drill.
@@ -427,8 +428,8 @@ COLLECTOR_MUTATIONS = {
     "site: chart cancelled from the counting result": (SITE, '    chart_days = shown + [i for i in infos if i.state == "ahead"]', '    chart_days = [flights.DayInfo(i.day, i.total, sum(f.day == i.day and f.result == "cancelled" for f in counting.flights(table, last_check)), i.unknown, i.state, i.partial) for i in shown + [i for i in infos if i.state == "ahead"]]'),
     "site: flight pages updated at the first record": (SITE, "views.flight_page(page_rows, partners, others, last_check, records,", "views.flight_page(page_rows, partners, others, first_check, records,"),
     "site: another-number lines not passed": (SITE, "partners, others = flights.partners(flights_, table), flights.others(flights_)", "partners, others = flights.partners(flights_, table), {}"),
-    "site: counting start from the first record": (SITE, "gaps, record.TAG, record.COUNTING_START,", "gaps, record.TAG, first_check,"),
-    "site: another tag on how-it-works": (SITE, "gaps, record.TAG, record.COUNTING_START,", 'gaps, "record-v2", record.COUNTING_START,'),
+    "site: counting start from the first record": (SITE, "gaps, record.TAG,\n                                                         record.COUNTING_START,", "gaps, record.TAG,\n                                                         first_check,"),
+    "site: another tag on how-it-works": (SITE, "gaps, record.TAG,\n", 'gaps, "record-v2",\n'),
     "site: recent cancellations hold a flight with any number listed as cancelled": (SITE, "flights.recent_cancellations(flights_), chart_days", "flights._newest_first([fl for fl in flights_ if any(r.label == words.CANCELLED for r in fl.rows)], lambda fl: fl.rows[0]), chart_days"),
     "search: places ranked before numbers": (SEARCH, "[...exact, ...numbers, ...places]", "[...exact, ...places, ...numbers]"),
     "search: no exact tier": (SEARCH, "    if (entry.n.includes(q)) exact.push(entry);\n    else if", "    if"),
@@ -524,7 +525,7 @@ COLLECTOR_MUTATIONS = {
     "check: the worked-out line read in lower case": (CHECK, "not WORKED_OUT.search(plain(strip_tags(raw)))", "not WORKED_OUT.search(text.replace('worked', 'Worked'))"),
     "check: delayed headline not a chance": (CHECK, "(?:cancelled|delayed)", "(?:cancelled)"),
     "check: estimates line not required": (CHECK, ', "estimates line": ESTIMATES}', '}'),
-    "views: footer without the estimates line": (VIEWS, """        f'<p>{e(words.ESTIMATES)} <a href="{root}how-it-works.html#{words.MEANS_ANCHOR}">{e(words.MEANS)}</a></p>\\n'\n""", ""),
+    "views: footer without the estimates line": (VIEWS, """        f'<p>{e(words.estimates(started))} <a href="{root}how-it-works.html#{words.MEANS_ANCHOR}">{e(words.MEANS)}</a></p>\\n'\n""", ""),
     "site readable by anyone": (SITE_TEMPLATE, "            Principal:\n              Service: cloudfront.amazonaws.com", '            Principal: "*"'),
     "site policy without the distribution condition": (SITE_TEMPLATE, '            Condition:\n              StringEquals:\n                AWS:SourceArn: !Sub "arn:aws:cloudfront::${AWS::AccountId}:distribution/${SiteDistribution}"\n', ""),
     "global bucket name as origin": (SITE_TEMPLATE, "DomainName: !GetAtt SiteBucket.RegionalDomainName", "DomainName: !GetAtt SiteBucket.DomainName"),
@@ -654,7 +655,7 @@ COLLECTOR_MUTATIONS = {
     "views: the live region on the list that hides": (VIEWS, """'<div aria-live="polite"><ul id="search-results" hidden></ul></div>',""", """'<ul id="search-results" aria-live="polite" hidden></ul>',"""),
     "views: the day link past its heading": (VIEWS, """['<div class="pick" id="days">', f'<p class="days-h">{e(words.PICK_A_DAY)}</p>',\n                      '<ol class="days">',""", """['<div class="pick">', f'<p class="days-h">{e(words.PICK_A_DAY)}</p>',\n                      '<ol class="days" id="days">',"""),
     "views: search label shown without scripts": (VIEWS, """'<div class="find" id="find" hidden>',""", """'<div class="find" id="find">',"""),
-    "views: search after the table": (VIEWS, "    body = [_search(), f'<p class=\"lede\">{e(words.intro(summary.first_record))}</p>', chance_table(summary, airport),", "    body = [f'<p class=\"lede\">{e(words.intro(summary.first_record))}</p>', chance_table(summary, airport), _search(),"),
+    "views: search after the table": (VIEWS, "    body = [_search(), f'<p class=\"lede\">{e(words.intro(summary.first_record, weather))}</p>',\n            chance_table(summary, airport),", "    body = [f'<p class=\"lede\">{e(words.intro(summary.first_record, weather))}</p>',\n            chance_table(summary, airport), _search(),"),
     "views: unknown left off the chart": (VIEWS, '    parts = [(info.cancelled, "cancelled"), (info.unknown, "unknown")]\n', '    parts = [(info.cancelled, "cancelled")]\n'),
     "views: chart counts without separators": (VIEWS, 'f"{words._n(n)} {what}"', 'f"{n} {what}"'),
     "views: some flights missing not said on the chart": (VIEWS, 'marks.append("not all listed yet" if info.state == "ahead" else "some flights missing")', 'marks.append("not all listed yet") if info.state == "ahead" else None'),
@@ -679,7 +680,7 @@ COLLECTOR_MUTATIONS = {
     "views: a row below the floor given its share on how-it-works": (VIEWS, "· {words.pct_range(r) or words.NOT_ENOUGH}", "· {words.pct_range(r) or _pct(r)}"),
     "views: the delay lines without both ranges": (VIEWS, "    if departures and arrivals:\n        lines +=", "    if departures or arrivals:\n        lines +="),
     "views: the left-out kinds swapped": (VIEWS, "{words._n(summary.unknown_gap)}", "{words._n(summary.unknown_no_final)}"),
-    "views: the first record's date fixed": (VIEWS, "    since = _written(summary.first_record)\n", '    since = "27 October 2026"\n'),
+    "views: the first record's date fixed": (VIEWS, "    since = words.written(summary.first_record)\n", '    since = "27 October 2026"\n'),
     "views: passed line shown without JavaScript": (VIEWS, """f'<p class="passed" hidden>{e(words.has_passed(updated))}</p>'""", """f'<p class="passed">{e(words.has_passed(updated))}</p>'"""),
     "views: cancellations page holds a flight with any number listed as cancelled": (VIEWS, "    cancelled = flights.recent_cancellations(flights_, n=len(flights_))", "    cancelled = flights._newest_first([fl for fl in flights_ if any(r.label == words.CANCELLED for r in fl.rows)], lambda fl: fl.rows[0])"),
     # look A, light and dark (docs/site-redesign.md, "Look A"; the plan's Task 13)
@@ -949,7 +950,7 @@ COLLECTOR_MUTATIONS = {
     "views: the front page's name not its h1": (VIEWS_SITE, '    tag = "h1" if front else "p"\n', '    tag = "p"\n'),
     "views: day title keeps a zero": (WORDS_VIEWS, "*(part for n, part in counts if n)", "*(part for n, part in counts)"),
     "views: the sentence in the notice column": (VIEWS, "{e(fl.lead.notice.short)}</td></tr>'", "{e(fl.lead.notice.sentence)}</td></tr>'"),
-    "site: day pages updated at the first record": (SITE, "views.day_page(info, by_day[info.day], last_check)", "views.day_page(info, by_day[info.day], first_check)"),
+    "site: day pages updated at the first record": (SITE, "views.day_page(info, by_day[info.day], last_check, started)", "views.day_page(info, by_day[info.day], first_check, started)"),
     # the flight page: the traveller's day, the strip, the later and the past days (docs/flight-lookup.md, "Pages", Flight page)
     "views: later days newest first": (VIEWS, "    later = ahead[1:]\n", "    later = ahead[:0:-1]\n"),
     "views: past days oldest first": (VIEWS, "past = [r for r in reversed(by_time) if", "past = [r for r in by_time if"),
@@ -1063,7 +1064,7 @@ COLLECTOR_MUTATIONS = {
     # the sentence checks: each count and each stop at the owner's numbers, and the build stopped by them
     "sentences: first sight read on any number": (SENTENCES, 'upper = sum(all(by_id[fid]["canceled_at_first_sight"]', 'upper = sum(any(by_id[fid]["canceled_at_first_sight"]'),
     "sentences: first-sight stop at 1 in 100": (SENTENCES, "holds=not upper * 200 > lower)", "holds=not upper * 100 > lower)"),
-    "sentences: a page of 14 counted short": (SENTENCES, "t.flights < words.MOSTLY_BELOW_NUMBER", "t.flights <= words.MOSTLY_BELOW_NUMBER"),
+    "sentences: a page of 14 counted short": (SENTENCES, "t.flights < SHORT_HISTORY", "t.flights <= SHORT_HISTORY"),
     "sentences: the short share turned round": (SENTENCES, "holds=not upper * 4 < lower)", "holds=not upper * 4 > lower)"),
     "sentences: an hour in the band": (SENTENCES, "15 <= m < 60", "15 <= m <= 60"),
     "sentences: the band read on the smallest minutes": (SENTENCES, "return max(flown, default=None)", "return min(flown, default=None)"),
@@ -1950,7 +1951,7 @@ COLLECTOR_MUTATIONS = {
     "notes: the two leads changed round": (PUBLISHER_NOTES, '"new" if v.ahead == "model" else "first"', '"first" if v.ahead == "model" else "new"'),
     "notes: the weather said to stay in after it was left out": (PUBLISHER_NOTES, "'stayed in' if v.weather_kept else 'left out'", "'stayed in' if v.passed else 'left out'"),
     "notes: the other half always said to have passed": (PUBLISHER_NOTES, "'has passed' if other.passed else 'did not pass'", "'has passed'"),
-    "notes: the verdict's day in UTC": (PUBLISHER_NOTES, '    night = words.il_time(v.board_time)\n', '    night = v.board_time\n'),
+    "notes: the verdict's day in UTC": (WORDS_NOTES, "    return written(il_time(board_time))\n", "    return written(board_time)\n"),
     "notes: a count in the verdict's email": (PUBLISHER_NOTES, '    subject = (f"Will It Fly?: the new', '    results += f" It took in {v.flights} flights."\n    subject = (f"Will It Fly?: the new'),
     "forecast: the verdict's email names the sending night's build": (DECISION_HANDLER, '    verdicts = built.forecast.verdicts | taken\n', '    verdicts = {half: replace(v, model_build=build_id, commit=cfg.commit)\n                for half, v in built.forecast.verdicts.items()}\n'),
     "forecast: a verdict stored without the build it was taken on": (DECISION_HANDLER, 'trial.body(verdict))\n', 'trial.body(replace(verdict, model_build=None, commit=None)))\n'),
@@ -1978,7 +1979,7 @@ COLLECTOR_MUTATIONS = {
     "views: a delay line with no delay chance ahead": (PAGE_FACTS, "*([delay] if delays_ahead else [])", "*([delay] if ahead else [])"),
     "views: a line and a credit on a page with no chance": (PAGE_FACTS, ' or given.headline is None:\n', ':\n'),
     "views: no mark on a flag of no": (PAGE_FACTS, "weather={fid: ahead[fid].flag.value for fid in used},", 'weather={fid: "yes" for fid in used if ahead[fid].flag.value == "yes"},'),
-    "views: the credit left out of the footer": (VIEWS, "credit=shown.credit)", "credit=False)"),
+    "views: the credit left out of the footer": (VIEWS, "credit=shown.credit, started", "credit=False, started"),
     "views: the credit left out beside the weather line": (VIEWS, "{words.bad_weather(note, e, d)} {_credit()}</p>')", "{words.bad_weather(note, e, d)}</p>')"),
     "views: the weather line outside its day's chances": (VIEWS, """    if note:
         out.append(f'<p class="weather">{words.bad_weather(note, e, d)} {_credit()}</p>')
@@ -2005,6 +2006,38 @@ COLLECTOR_MUTATIONS = {
     "forecast: a flight that flew among the cancelled ones behind a count": (POOLED, "        if k:\n            found.setdefault", "        if True:\n            found.setdefault"),
     "forecast: the first cancelled flight for the last": (POOLED, "max(f.key[2] for f in fs)", "min(f.key[2] for f in fs)"),
     "style: a heavy rule under each of the two lines": (STYLE, ".worked.upper { padding-bottom: 0; border-bottom: 0; }", ".worked.upper { padding-bottom: 0; }"),
+    # "How this works", the front page and the footer once the forecast model's test has a start (docs/forecast-model-words.md,
+    # W-how, W-mean and W-page-24): the facts given, which approved lines stand in which state, and the lines themselves
+    "views: the test's section without a start": (VIEWS, "    if facts is not None:\n        opening = words.how_opening", "    facts = facts or HowFacts(\"forecast-v1\", updated.date(), updated.date(), updated, (60, 1000, 1), False, *(HalfFacts(half, (100, 14), \"blend\", None, None, None) for half in (DELAYS, CANCELLATIONS)))\n    if facts is not None:\n        opening = words.how_opening"),
+    "forecast: facts for the page before a start": (PAGE_FACTS, "    if start is None:\n        return None\n", "    start = start or result.last\n"),
+    "views: an undecided half's table shown": (PAGE_FACTS, "        if h.verdict is None:\n", "        if h.verdict is None and h.table is None:\n"),
+    "views: the results follow tonight's flights": (VIEWS, "words.took_in(h.half, v.flights,", "words.took_in(h.half, h.table.flights,"),
+    "views: the other half's verdict": (VIEWS, "        v = h.verdict\n", "        v = (facts.delays.verdict or h.verdict)\n"),
+    "views: a share under 10": (VIEWS, "words.table_cell(first_k, first, trial.SHARE_FLOOR)", "words.table_cell(first_k, first, 1)"),
+    "views: the front page's weather before a pass": (FORECAST_SITE, "weather=started and bool(facts.weathered)", "weather=started and facts.delays.verdict is not None"),
+    "views: the front page never names the weather": (FORECAST_SITE, "weather=started and bool(facts.weathered)", "weather=False"),
+    "views: the weather named for a version that left it out": (PAGE_FACTS, 'for h in self.halves if h.slot == "model")', 'for h in self.halves if h.slot != "blend")'),
+    "views: the weather's step for a version that left it out": (VIEWS, '    if h.slot == "model":\n        steps.append', '    if True:\n        steps.append'),
+    "views: the level of a half that is not new": (PAGE_FACTS, 'None if held == "blend" else result.figures[half])', "result.figures[half])"),
+    "views: what an error is under each half": (VIEWS, "        if h.half == decided[0]:\n", "        if True:\n"),
+    "views: how to read the table under each table": (VIEWS, "        if h.half == decided[-1]:\n", "        if True:\n"),
+    "views: the line on the cut under each half": (VIEWS, "            cut_told = True\n", ""),
+    "views: the line on the cut with whole counts": (VIEWS, "        if not cut_told and any(count.denominator != 1 for count in v.tenth):\n", "        if not cut_told:\n"),
+    "views: a lead past luck called luck": (PAGE_FACTS, 'luck = h.verdict.luck or h.verdict.ahead == "level"', "luck = True"),
+    "views: a level error by the range": (PAGE_FACTS, 'luck = h.verdict.luck or h.verdict.ahead == "level"', "luck = h.verdict.luck"),
+    "views: how the delays count left out": (PAGE_FACTS, '*(["W-how-18"] if DELAYS in new else [])', '*(["W-how-18"] if new == {DELAYS} else [])'),
+    "views: the rules fixed on the day of the start": (PAGE_FACTS, "fixed_on=first_day - timedelta(days=1)", "fixed_on=first_day"),
+    "views: the start's day in UTC": (PAGE_FACTS, "    first_day = words.il_time(start).date()\n", "    first_day = start.date()\n"),
+    "views: the weather's source in the present after the fetch": (VIEWS, "words.weather_source(facts.weather_over,", "words.weather_source(False,"),
+    "views: one page's footer not told of the start": (FORECAST_SITE, "views.cancellations_page(flights_, last_check, started)", "views.cancellations_page(flights_, last_check)"),
+    "words: two different figures printed alike": (WORDS, '        if a == b or Decimal(one.replace(",", "")) != Decimal(other.replace(",", "")):\n', "        if True:\n"),
+    "words: 12.0 beside 12": (WORDS, '        if a == b or Decimal(one.replace(",", "")) != Decimal(other.replace(",", "")):\n', "        if a == b or one != other:\n"),
+    "words: the total's figures always whole": (WORDS, '        if within if which == "fits" else not within and further_off == (which == "nearer"):\n', "        if True:\n"),
+    "words: the first version's sum not looked at": (WORDS, ' else not within and further_off == (which == "nearer"):\n', " else not within:\n"),
+    "words: the footer changed before the start": (WORDS, ' if started else ESTIMATES\n', ' if True else ESTIMATES\n'),
+    "words: the new version's lead given to the first": (WORDS, "{'new' if ahead == 'model' else 'first'} version was ahead", "{'first' if ahead == 'model' else 'new'} version was ahead"),
+    "words: a close in UTC": (WORDS, "scheduled up to {written(il_time(close))}", "scheduled up to {written(close)}"),
+    "sentences: short histories by the learned weight": (SENTENCES, "t.flights < SHORT_HISTORY", 't.flights < __import__("timeline.recipe").recipe.WEIGHTS.get("cancellations", (0, SHORT_HISTORY))[1]'),
 }
 
 MUTATIONS = {name: (MODEL, old, new) for name, (old, new) in MODEL_MUTATIONS.items()} | COLLECTOR_MUTATIONS

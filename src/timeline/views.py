@@ -15,11 +15,11 @@ from collections.abc import Mapping, Sequence
 from datetime import date, datetime
 from typing import NamedTuple
 
-from . import blend, counting, flights, forecast, names, words
+from . import blend, counting, flights, forecast, names, trial, words
 from .chances import Day
 from .display import Summary
 from .flights import DayInfo, ListFlight, Row
-from .forecast import PageChances
+from .forecast import HalfFacts, HowFacts, PageChances
 from .pooled import CANCELLATIONS, DELAYS
 from .rates import Rate
 from .words import Basis, WeatherNote
@@ -60,11 +60,12 @@ def _credit() -> str:
 
 
 def layout(title: str, body: str, root: str, updated: datetime, head_extra: str = "", front: bool = False,
-           credit: bool = False) -> str:
+           credit: bool = False, started: bool = False) -> str:
     """A whole page; `root` is the way back to the site's top folder ("" or "../"), `updated` the last sighting (the
     model's naive UTC), `front` whether this is the front page and `credit` whether a chance on it used the weather,
-    whose source the footer then credits after the flights'. Every page loads fromhere.js, which writes the page's age
-    into the top line."""
+    whose source the footer then credits after the flights'. `started`, the same for every page of a site, is whether
+    the forecast model's test has a start, from which the footer's line on the chances is another (words.estimates).
+    Every page loads fromhere.js, which writes the page's age into the top line."""
     source = f"{e(words.SOURCE_SHORT)} {_credit()}" if credit else e(words.SOURCE_SHORT)
     return (
         '<!doctype html>\n<html lang="en">\n<head>\n<meta charset="utf-8">\n'
@@ -80,7 +81,7 @@ def layout(title: str, body: str, root: str, updated: datetime, head_extra: str 
         f"<main>\n{body}\n</main>\n"
         "<footer>\n"
         f"<p>{source} {e(words.UNOFFICIAL)} {e(words.TIMES_NOTE)}</p>\n"
-        f'<p>{e(words.ESTIMATES)} <a href="{root}how-it-works.html#{words.MEANS_ANCHOR}">{e(words.MEANS)}</a></p>\n'
+        f'<p>{e(words.estimates(started))} <a href="{root}how-it-works.html#{words.MEANS_ANCHOR}">{e(words.MEANS)}</a></p>\n'
         f'<p><a href="{root}how-it-works.html">How this works</a> · '
         f'<a href="{e(words.CODE_URL)}">Code on GitHub</a> · Built by {e(words.BUILT_BY)}</p>\n'
         "</footer>\n</body>\n</html>\n")
@@ -416,7 +417,8 @@ def said(rows: list[Row], airline: str, published: Mapping[str, str]) -> str | N
 
 def flight_page(rows: list[Row], partners: dict[str, tuple[Row, ...]],
                 others: dict[str, tuple[str, tuple[Row, ...]]], updated: datetime, records: blend.Records,
-                flights_: list[counting.Flight], by_id: dict[str, dict], shown: PageChances) -> str:
+                flights_: list[counting.Flight], by_id: dict[str, dict], shown: PageChances,
+                started: bool = False) -> str:
     """One flight number and direction (docs/site-redesign.md, "Flight page"; docs/flight-lookup.md, "Pages", Flight
     page), in the plan's markup contract: the title and the line under it; #now, holding the traveller's day, the
     nearest day ahead whatever its label, or, with no day ahead, the line saying the number is not on the airport's
@@ -433,7 +435,7 @@ def flight_page(rows: list[Row], partners: dict[str, tuple[Row, ...]],
     (or newest) day's flight. A day ahead that was given chances, one labelled UPCOMING, carries them prepared
     (_chances); any other day ahead carries none, and neither does a page whose next flight lacks a chance of either
     kind, its airport having no rate to start from (Question 1's structure). The whole page says one name for its
-    airline (`said`)."""
+    airline (`said`). `started` is layout's, here as on every page."""
     by_time, ahead = _days(rows, updated)
     later = ahead[1:]
     past = [r for r in reversed(by_time) if r.sched_utc_final <= updated]
@@ -481,7 +483,7 @@ def flight_page(rows: list[Row], partners: dict[str, tuple[Row, ...]],
             '<div id="now">', *now, "</div>", _strip(by_time, number),
             '<div class="later">', *(day(r, True) for r in later), "</div>",
             '<div class="past">', *(day(r, False) for r in past), "</div>"]
-    return layout(title, "\n".join(body), "../", updated, credit=shown.credit)
+    return layout(title, "\n".join(body), "../", updated, credit=shown.credit, started=started)
 
 
 # --- day page --------------------------------------------------------------------------------------
@@ -497,7 +499,7 @@ def _day_row(fl: ListFlight) -> str:
     return f"<li>{' '.join(parts)}</li>"
 
 
-def day_page(info: DayInfo, flights_: list[ListFlight], updated: datetime) -> str:
+def day_page(info: DayInfo, flights_: list[ListFlight], updated: datetime, started: bool = False) -> str:
     """One day's flights (docs/site-redesign.md, "Day page"): the title with the day's counts, the line for a day the
     records may not hold whole and the line for its UNKNOWN flights, each left out when it has nothing to say; then
     departures and arrivals in scheduled order, each number linked to its row. `updated` is the last sighting."""
@@ -514,7 +516,7 @@ def day_page(info: DayInfo, flights_: list[ListFlight], updated: datetime) -> st
         body.append(f"<h2>{heading}</h2>")
         body.append('<ul class="flights">\n' + "\n".join(_day_row(fl) for fl in fls) + "\n</ul>" if fls
                     else f"<p>{e(empty)}</p>")
-    return layout(words.long_date(info.day), "\n".join(body), "../", updated)
+    return layout(words.long_date(info.day), "\n".join(body), "../", updated, started=started)
 
 
 # --- cancelled flights -----------------------------------------------------------------------------
@@ -531,14 +533,14 @@ def _cancellations_table(cancelled: list[ListFlight], root: str) -> str:
             f"<thead><tr>{heads}</tr></thead>\n<tbody>\n" + "\n".join(rows) + "\n</tbody>\n</table>\n</div>")
 
 
-def cancellations_page(flights_: list[ListFlight], updated: datetime) -> str:
+def cancellations_page(flights_: list[ListFlight], updated: datetime, started: bool = False) -> str:
     """Every cancelled flight among `flights_`, newest first (docs/site-redesign.md, "Cancelled flights"), under the
     title, the introduction and the line on "Notice given". `updated` is the last sighting."""
     cancelled = flights.recent_cancellations(flights_, n=len(flights_))
     table = _cancellations_table(cancelled, "") if cancelled else f"<p>{e(words.NONE_CANCELLED)}</p>"
     body = [f"<h1>{e(words.CANCELLED_TITLE)}</h1>", f"<p>{e(words.CANCELLED_INTRO)}</p>",
             f'<p class="note">{e(words.CANCELLED_UNDER)}</p>', table]
-    return layout(words.CANCELLED_TITLE, "\n".join(body), "", updated)
+    return layout(words.CANCELLED_TITLE, "\n".join(body), "", updated, started=started)
 
 
 # --- how this works --------------------------------------------------------------------------------
@@ -547,12 +549,6 @@ def _gap(start: datetime, end: datetime) -> str:
     """A stretch with no records, from the model's naive UTC times, in Israel time with the dates."""
     a, b = words.il_time(start), words.il_time(end)
     return f"There are no records from {a.day} {a:%B %H:%M} to {b.day} {b:%B %H:%M}."
-
-
-def _written(day: date | datetime) -> str:
-    """A date written out with its year, as the page writes a date: "27 October 2026". A datetime is read as its own
-    date (the counting start, already in Israel time)."""
-    return f"{day.day} {day:%B %Y}"
 
 
 def _shares(airport: blend.Airport) -> str:
@@ -602,9 +598,152 @@ def _items(tag: str, items: list[str]) -> str:
     return "\n".join([f"<{tag}>", *(f"<li>{item}</li>" for item in items), f"</{tag}>"])
 
 
+def _lead(pair: tuple[str, str]) -> str:
+    """The site's own words that open in bold: (the bold start, the rest)."""
+    return f"<b>{e(pair[0])}</b> {e(pair[1])}"
+
+
+def _para(pair: tuple[str, str]) -> str:
+    return f"<p>{_lead(pair)}</p>"
+
+
+def _tagged(tag: str) -> str:
+    """A tag's name, linked to the code it fixed."""
+    return f'<a href="{e(f"{words.CODE_URL}/tree/{tag}")}">{e(tag)}</a>'
+
+
+def _time_left(airport: blend.Airport) -> str:
+    """How soon a flight leaves, for the first version and the new one alike."""
+    return f"""The closer a flight gets, the fewer cancellations are still to come.{_shares(airport)} So a flight's chance is adjusted for the time it has left. If flights this close to leaving are cancelled half as often as flights in general, the flight's chance is halved. When the time left falls between two rows of the front page's table, the site uses the row with more time to go: with 10 hours left, the “12 hours away” row. A page with no flight ahead uses the “3 days away” row."""
+
+
+# What the first version's text says of the three histories, and what both versions' say of a chance of zero.
+THREE_HISTORIES = ("A flight's chance comes from three histories: the flight number's own, its airline's, and all "
+                   "flights at Ben Gurion. Each is a count of flights that flew and flights that were marked "
+                   "cancelled.")
+A_SHARE = ("Even a flight number with no cancelled flight takes a share of its airline's figure. Below 1%, a chance "
+           "reads “under 1%”. A flight number with a clean history can still show a higher chance, when its airline "
+           "cancels often. A flight number with no flights yet gets its airline's figure, and an airline with none "
+           "gets the figure for all flights.")
+
+
+def _first_cancellation(airport: blend.Airport, histories: str, tested: str) -> str:
+    """The first version's chance of a cancellation. `histories` is what it says of the three histories and what else it
+    looks at, `tested` what it says of its two numbers; both are HTML."""
+    return f"""<p><b>It only counts what the airport's list has shown.</b> {histories}</p>
+<p><b>The flight's own history comes first.</b> But a flight number with only a few flights can't say much on its own. So the site pretends that every flight number has 14 more flights behind it, cancelled as often as its airline's figure says. A flight number with a long history mostly speaks for itself. One with fewer than 14 flights gets most of its chance from its airline's figure. The “Worked out from” line on its page then says the chance was worked out mostly from its airline or, when its airline has few flights too, mostly from all airlines.</p>
+<p><b>The airline's figure is worked out the same way.</b> The site pretends that every airline has 100 more flights, cancelled as often as all flights at Ben Gurion. A big airline's own flights easily outweigh those 100. An airline with fewer than 100 flights leans mostly on the figure for all airlines.</p>
+<p><b>Why 14 and 100.</b> 14 is two weeks of a daily flight, so every day of the week is in it twice. And once an airline has 100 flights, a single flight can't move its figure by more than one point: from 5% to 6%, say. Both numbers are a starting choice. {tested}</p>
+<p><b>Then, how soon the flight leaves.</b> {_time_left(airport)}</p>
+<p><b>A chance is never zero.</b> {A_SHARE}</p>"""
+
+
+def _new_steps(h: HalfFacts, airport: blend.Airport) -> str:
+    """The new version's chance of the half, step by step, with its weights and tonight's numbers (W-how-10, W-how-11
+    and W-how-12). The weather's step stands only when the version kept the weather."""
+    if h.half == DELAYS:
+        steps, count = words.delay_steps(_delays(airport), *h.weights), "three"
+        under = f"<p>{e(words.DELAY_FLAT)} {e(words.DELAY_CAP)}</p>"
+    else:
+        share = words.average(airport.total.cancelled, airport.total.flights)
+        steps, count = words.cancellation_steps(share, *h.weights, _time_left(airport)), "four"
+        under = f"<p><b>{e(words.NEVER_ZERO)}</b> {A_SHARE}</p>"
+    steps.append(words.total_right(count, h.figures.level))
+    if h.slot == "model":
+        steps.append(words.weather_step(h.figures.yes, h.figures.no))
+    return "\n".join([_para(words.IN_STEPS[h.half]), _items("ol", [_lead(step) for step in steps]), under,
+                      _para(words.weights_from(h.half, *h.weights))])
+
+
+def _how_worked_out(airport: blend.Airport, since: str, facts: HowFacts | None) -> str:
+    """"How a flight's chance is worked out": the first version's text while both chances come from it, with three
+    sentences changed once there is a new version to speak of; from a half's pass, which version each chance comes from
+    and a block for each, the cancellation first. `since` is the first record's date as written."""
+    stand = () if facts is None else forecast.lines(facts)
+    record, blind, after = (f"This is a simple first version, and the record only goes back to {since}.",
+                            "And the numbers know nothing about the news or the weather.",
+                            " A tested version is planned to take this one's place.")
+    no_weather, tested = "The site doesn't look at the weather or the news.", "They haven't been tested yet."
+    if facts is not None:
+        no_weather, tested, after = e(words.NO_WEATHER), e(words.LEARNED), f" {e(words.NEW_WRITTEN)}"
+    if "W-how-9" not in stand:
+        out = [_first_cancellation(airport, f"{THREE_HISTORIES} {no_weather}", tested),
+               f"""<p><b>The chance of a delay is worked out the same way,</b> counting flights delayed an hour or more in place of cancelled flights. Three things differ. It counts only flights that flew. It starts from all departures or all arrivals at Ben Gurion, whichever the flight is. And it isn't adjusted for how soon the flight leaves, because the chance of a delay is about the same however soon you fly.{_delays(airport)}</p>"""]
+    else:
+        new = tuple(h.half for h in facts.halves if h.slot != "blend")
+        out = [f"<p>{e(words.two_ways(new, None not in (facts.delays.verdict, facts.cancellations.verdict)))}</p>",
+               _new_steps(facts.cancellations, airport) if "W-how-11" in stand
+               else _first_cancellation(airport, e(words.CANCELLATION_ALONE), tested),
+               _new_steps(facts.delays, airport) if "W-how-10" in stand
+               else f"<p>{_lead(words.FIRST_DELAY)} {e(words.DELAY_FLAT)}</p>"]
+        if "W-how-13" in stand:
+            out.append(_para(words.bad_weather_means(*facts.limits)))
+            blind = e(words.news(facts.weathered))
+        record, after = e(words.record_since(since)), ""
+    return "\n".join([
+        "<section>", "<h2>How a flight's chance is worked out</h2>",
+        "<p>The short version is in “What the numbers mean”, above. This is the longer one.</p>",
+        *out,
+        f"""<p><b>What this can't do yet.</b> {record} One bad week can move a short history a long way. That is why a flight's page gives the dates when one bad week is behind its figures. The adjustment for how soon a flight leaves is the same for every airline and every flight. {blind} A storm, a strike or a security closure is when you'd most want this site, and it's when these numbers are most wrong.{after}</p>""",
+        "</section>\n"])
+
+
+def _accuracy(h: HalfFacts, upto: datetime) -> list[str]:
+    """The half's accuracy table (W-how-25), of tonight: for each band of chance, the flights each version put in it and
+    how many of them were delayed (cancelled)."""
+    def row(band: str, counts: tuple[int, int, int, int]) -> str:
+        first, first_k, new, new_k = counts
+        cells = [band, words._n(first), words.table_cell(first_k, first, trial.SHARE_FLOOR), words._n(new),
+                 words.table_cell(new_k, new, trial.SHARE_FLOOR)]
+        return f"<tr>{''.join(f'<td>{e(cell)}</td>' for cell in cells)}</tr>"
+
+    heads = "".join(f"<th>{e(head)}</th>" for head in words.table_columns(h.half))
+    return [f"<p><b>{e(words.table_title(h.half))}</b></p>", f"<p>{e(words.table_counted(upto))}</p>",
+            '<div class="table-card">', '<table class="accuracy">', f"<thead><tr>{heads}</tr></thead>", "<tbody>",
+            *(row(band, counts) for band, counts in zip(words.BANDS, h.table.rows, strict=True)),
+            "</tbody>", "</table>", "</div>"]
+
+
+def _the_test(facts: HowFacts) -> str:
+    """"The test of the new version": what is tested; then each half, the delays first, undecided or with its verdict,
+    its three results, the luck, the weather's own result and its table. All but the table is read from the verdict
+    alone, so it is the same every night. What the halves share stands once: what an error is, under the first results;
+    the line on flights at the cut, under the first results with a count that is not whole; how to read the table, under
+    the last one."""
+    stand = forecast.lines(facts)
+    decided = [h.half for h in facts.halves if f"W-how-21 {h.half}" in stand]
+    out = [f"<p>{line}</p>" for line in words.what_is_tested(facts.fixed_on, facts.start, _tagged(facts.tag), e)]
+    cut_told = False
+    for h in facts.halves:
+        if h.half not in decided:
+            out.append(_para(words.undecided(h.half, *trial.NEED[h.half])))
+            continue
+        v = h.verdict
+        limit = None if v.se is None else trial.ERRORS * v.se
+        out += [_para(words.verdict(h.half, v.passed, words.verdict_day(v.board_time))),
+                f"<p>{e(words.took_in(h.half, v.flights, v.close, v.happened))}</p>",
+                _items("ul", [_lead(words.total_result(h.half, v.total, v.happened, v.gaps, limit)),
+                              _lead(words.error_result(v.error_lower, v.errors)),
+                              _lead(words.tenth_result(h.half, v.tenth_holds, v.tenth_size, v.tenth))])]
+        if h.half == decided[0]:
+            out.append(f"<p>{e(words.AN_ERROR)}</p>")
+        if not cut_told and any(count.denominator != 1 for count in v.tenth):
+            out.append(f"<p>{e(words.AT_THE_CUT)}</p>")
+            cut_told = True
+        if f"W-how-23 {h.half}" in stand:
+            out.append(f"<p>{e(words.luck_line(v.ahead))}</p>")
+        out += [_para(words.weather_result(v.weather_kept, v.weather)), *_accuracy(h, facts.upto)]
+        if h.half == decided[-1]:
+            how_to, *rest = words.how_to_read(h.half, trial.SHARE_FLOOR, facts.start)
+            out += [_para(how_to), *(f"<p>{e(line)}</p>" for line in rest)]
+    if "W-how-20 both" in stand:
+        out.append(f"<p>{e(words.BOTH_FIRST)}</p>")
+    return "\n".join(["<section>", f"<h2>{e(words.THE_TEST)}</h2>", *out, "</section>\n"])
+
+
 def how_it_works_page(summary: Summary, airport: blend.Airport, attribution: str,
                       gaps: Sequence[tuple[datetime, datetime]], tag: str, counting_start: datetime,
-                      updated: datetime) -> str:
+                      updated: datetime, facts: HowFacts | None = None) -> str:
     """"How this works" (docs/site-redesign.md, "How this works"; docs/flight-lookup.md, "How this works"): the
     approved opening, then ten sections. The first is "What the numbers mean" (words.WHAT_THE_NUMBERS_MEAN), at the
     anchor every page's footer links to; sections 2 to 10 are as drafted for the owner's approval at the hand check,
@@ -612,13 +751,39 @@ def how_it_works_page(summary: Summary, airport: blend.Airport, attribution: str
     record's Israel date) and `airport` (blend.Airport: the frozen total and rows, and the delays). The only page that
     may say "I" and name how the data is collected. `gaps` are (start, end) in the model's naive UTC. `tag` is the
     frozen code's tag (record.TAG), linked to its code; `counting_start` (record.COUNTING_START, the model's naive
-    UTC) is written as its Israel date. `updated` is the last sighting. The quoted words take curly quotes."""
+    UTC) is written as its Israel date. `updated` is the last sighting. The quoted words take curly quotes.
+
+    `facts` is what the page tells of the forecast model once its test has a start (forecast.how): an eleventh section,
+    "The test of the new version", after the one on a flight's chance, and the lines of docs/forecast-model-words.md
+    ("W-how" and "W-mean") in place of today's. Without it the page is as it was before there was a test."""
     gap_sentences = "".join(f" {_gap(a, b)}" for a, b in gaps)
     start = words.il_time(counting_start)
-    tagged = f'<a href="{e(f"{words.CODE_URL}/tree/{tag}")}">{e(tag)}</a>'
-    since = _written(summary.first_record)
-    means = "\n".join("<p>" + " ".join(f"<b>{e(lead)}</b> {e(rest)}" for lead, rest in pairs) + "</p>"
-                      for pairs in words.WHAT_THE_NUMBERS_MEAN)
+    tagged = _tagged(tag)
+    since = words.written(summary.first_record)
+    opening, meaning, source, test = words.HOW_OPENING, words.WHAT_THE_NUMBERS_MEAN, "", ""
+    if facts is not None:
+        opening = words.how_opening(facts.weathered)
+        meaning = words.numbers_mean({h.half: h.verdict and h.verdict.passed for h in facts.halves}, facts.weathered)
+        credit = f'<a href="{e(words.WEATHER_URL)}">{e(words.WEATHER_CREDIT.removesuffix("."))}</a>'
+        licence = f'<a href="{e(words.LICENCE_URL)}">{e(words.LICENCE)}</a>'
+        source = f"<p>{words.weather_source(facts.weather_over, credit, licence, e)}</p>\n"
+        test = _the_test(facts)
+
+    def now(today: str, line: str) -> str:
+        """Today's words, or from the test's start the document's `line`."""
+        return today if facts is None else e(line)
+
+    doesnt_wait, too_high = ("A flight's own page doesn't wait. Its counts, for the flight number and for its airline, "
+                             "take in every flight whose ending is known:",
+                             "For up to 3 days, that can make an airline's figure too high.")
+    stand = () if facts is None else forecast.lines(facts)
+    if "W-how-17" in stand:
+        doesnt_wait, too_high = e(words.DO_NOT_WAIT), e(words.DOES_WAIT)
+    if "W-how-18" in stand:
+        too_high += f" {e(words.DELAY_COUNTS)}"
+    frozen_too = ("The mix behind a flight's chance is separate code and no part of that freeze." if facts is None
+                  else words.both_fixed(_tagged(facts.tag), e))
+    means = "\n".join(f"<p>{' '.join(_lead(pair) for pair in pairs)}</p>" for pairs in meaning)
     reads, figures = _figures(airport)
     left_out = _items("ul", [
         "Flights that dropped off the list during a gap in the records (see “Gaps in the records”, below): "
@@ -638,7 +803,7 @@ def how_it_works_page(summary: Summary, airport: blend.Airport, attribution: str
         "counted flight in the row.",
         "The sign has passed its test, read on the counted flights scheduled up to that time."])
     body = f"""<h1>How this works</h1>
-<p>{e(words.HOW_OPENING)}</p>
+<p>{e(opening)}</p>
 <section id="{words.MEANS_ANCHOR}">
 <h2>{e(words.MEANS)}</h2>
 {means}
@@ -647,31 +812,19 @@ def how_it_works_page(summary: Summary, airport: blend.Airport, attribution: str
 <h2>Where the information comes from</h2>
 <p>The airport's list of departures and arrivals is published by the Israel Airports Authority, on data.gov.il.</p>
 <p>A flight shows up on that list about 3 days before its scheduled time. About a day after, it drops off, and the list no longer says what happened to it.</p>
-<p>That is why this site keeps its own copies. Each new version of the list is saved, so a flight's history is still there after the flight drops off. Everything on this site is worked out from those saved versions.</p>
+<p>That is why this site keeps its own copies. Each new version of the list is saved, so a flight's history is still there after the flight drops off. {now("Everything on this site is worked out from those saved versions.", words.FROM_SAVED)}</p>
 <p>The terms of data.gov.il ask anyone who uses its information to say where it came from. Here is the source in full:</p>
 <p>{e(attribution)}</p>
 <p>The part in brackets is the list's own name and ID on data.gov.il, for anyone who wants to look it up.</p>
-<p>Airline names are spelled the way the airport's list spells them, even where the spelling looks odd. Inside a sentence, some airlines go by their everyday names, like {d("El Al")} or {d("Lufthansa")}.</p>
+{source}<p>Airline names are spelled the way the airport's list spells them, even where the spelling looks odd. Inside a sentence, some airlines go by their everyday names, like {d("El Al")} or {d("Lufthansa")}.</p>
 </section>
-<section>
-<h2>How a flight's chance is worked out</h2>
-<p>The short version is in “What the numbers mean”, above. This is the longer one.</p>
-<p><b>It only counts what the airport's list has shown.</b> A flight's chance comes from three histories: the flight number's own, its airline's, and all flights at Ben Gurion. Each is a count of flights that flew and flights that were marked cancelled. The site doesn't look at the weather or the news.</p>
-<p><b>The flight's own history comes first.</b> But a flight number with only a few flights can't say much on its own. So the site pretends that every flight number has 14 more flights behind it, cancelled as often as its airline's figure says. A flight number with a long history mostly speaks for itself. One with fewer than 14 flights gets most of its chance from its airline's figure. The “Worked out from” line on its page then says the chance was worked out mostly from its airline or, when its airline has few flights too, mostly from all airlines.</p>
-<p><b>The airline's figure is worked out the same way.</b> The site pretends that every airline has 100 more flights, cancelled as often as all flights at Ben Gurion. A big airline's own flights easily outweigh those 100. An airline with fewer than 100 flights leans mostly on the figure for all airlines.</p>
-<p><b>Why 14 and 100.</b> 14 is two weeks of a daily flight, so every day of the week is in it twice. And once an airline has 100 flights, a single flight can't move its figure by more than one point: from 5% to 6%, say. Both numbers are a starting choice. They haven't been tested yet.</p>
-<p><b>Then, how soon the flight leaves.</b> The closer a flight gets, the fewer cancellations are still to come.{_shares(airport)} So a flight's chance is adjusted for the time it has left. If flights this close to leaving are cancelled half as often as flights in general, the flight's chance is halved. When the time left falls between two rows of the front page's table, the site uses the row with more time to go: with 10 hours left, the “12 hours away” row. A page with no flight ahead uses the “3 days away” row.</p>
-<p><b>A chance is never zero.</b> Even a flight number with no cancelled flight takes a share of its airline's figure. Below 1%, a chance reads “under 1%”. A flight number with a clean history can still show a higher chance, when its airline cancels often. A flight number with no flights yet gets its airline's figure, and an airline with none gets the figure for all flights.</p>
-<p><b>The chance of a delay is worked out the same way,</b> counting flights delayed an hour or more in place of cancelled flights. Three things differ. It counts only flights that flew. It starts from all departures or all arrivals at Ben Gurion, whichever the flight is. And it isn't adjusted for how soon the flight leaves, because the chance of a delay is about the same however soon you fly.{_delays(airport)}</p>
-<p><b>What this can't do yet.</b> This is a simple first version, and the record only goes back to {since}. One bad week can move a short history a long way. That is why a flight's page gives the dates when one bad week is behind its figures. The adjustment for how soon a flight leaves is the same for every airline and every flight. And the numbers know nothing about the news or the weather. A storm, a strike or a security closure is when you'd most want this site, and it's when these numbers are most wrong. A tested version is planned to take this one's place.</p>
-</section>
-<section>
+{_how_worked_out(airport, since, facts)}{test}<section>
 <h2>The table for all flights, and who is counted</h2>
 <p><b>What the table shows.</b> The table on the front page looks at six moments before a flight's scheduled time: 3 days, 2 days, 1 day, 12 hours, 6 hours and 3 hours. For each one it takes every flight that was still on then, and gives the share that were cancelled later.</p>
 <p><b>“Still on”</b> means on the list with any status but cancelled. A delayed flight counts as still on. <b>“Cancelled later”</b> means any time after that moment, however late, even after the scheduled time. The time left is measured from the scheduled time the list showed at that moment, because that is the only time a traveller has.</p>
 <p><b>The same table on a flight's page.</b> A flight's page has a line such as “All airlines at Ben Gurion, 6 to 12 hours before a flight”. The cancelled share in that line is the table's figure for 12 hours before. It means that this share of the flights still on 12 hours before were cancelled some time after that. It doesn't mean they were cancelled during those six hours.</p>
 <p><b>Why it starts at 3 days.</b> The airport's list shows a flight only for its last 3 days, so there is nothing to count before that. The first row, “3 days away”, is really 70 hours before, a little short of 3 days, so that every flight that showed up on the list at the usual time is in it. A flight further off isn't on the list yet. That says nothing about whether it will fly. A flight that is already cancelled when it first shows up is almost never seen, so the table is about flights that reached the list normally.</p>
-<p><b>Who is counted.</b> For the table and the total, a flight is counted two days after its scheduled time. That way, all the flights of one hour are counted at the same moment, whether they flew or were cancelled. A flight's own page doesn't wait. Its counts, for the flight number and for its airline, take in every flight whose ending is known: one that departed or landed, and one that is marked cancelled, even when its scheduled time is still ahead. So a flight cancelled ahead of time is counted at once, while flights due at the same time are counted only once they have flown. For up to 3 days, that can make an airline's figure too high.</p>
+<p><b>Who is counted.</b> For the table and the total, a flight is counted two days after its scheduled time. That way, all the flights of one hour are counted at the same moment, whether they flew or were cancelled. {doesnt_wait} one that departed or landed, and one that is marked cancelled, even when its scheduled time is still ahead. So a flight cancelled ahead of time is counted at once, while flights due at the same time are counted only once they have flown. {too_high}</p>
 <p><b>Who is left out.</b> Flights with no record of how they ended are left out of every figure: {words._n(summary.unknown)} so far. They are of two kinds:</p>
 {left_out}
 <p>A flight of the second kind may have been cancelled, or moved to another time. The list doesn't say. If some were cancelled, the true share of cancelled flights is higher than the figures here.</p>
@@ -687,7 +840,7 @@ def how_it_works_page(summary: Summary, airport: blend.Airport, attribution: str
 {_items("ul", figures)}
 <p><b>Why the ranges are wide.</b> Cancellations come in bunches: an airline cancels several flights in the same week, and a bad day hits many flights at once. So each range is worked out twice, once allowing for an airline's bad week and once for a bad day at the airport, and the wider of the two is used.</p>
 <p><b>When there are too few flights.</b> The total and each row of the table get a percentage only when they rest on at least 10 cancelled flights, from at least 5 airlines and at least 5 days. The delay ranges are held to the same rule, with 10 delayed flights. A row with too few reads “Not enough flights yet”.</p>
-<p><b>Why a flight's own chance has no range.</b> The chance on a flight's page isn't a measured figure like the ones above. It's a mix of three histories, using the numbers 14 and 100, which haven't been tested yet. A flight number's own history is often short: one with 6 flights and none cancelled could be a flight that is never cancelled, or one that is cancelled a third of the time. In place of a range, the “Worked out from” line at the top of a flight's page says what the chance rests on: whose history, how many flights, and the dates of a bad week. The lines below it give plain counts, so you can see how much, or how little, is behind the chance.</p>
+<p><b>Why a flight's own chance has no range.</b> The chance on a flight's page isn't a measured figure like the ones above. {now("It's a mix of three histories, using the numbers 14 and 100, which haven't been tested yet.", words.A_MIX)} A flight number's own history is often short: one with 6 flights and none cancelled could be a flight that is never cancelled, or one that is cancelled a third of the time. {now("In place of a range, the “Worked out from” line at the top of a flight's page says what the chance rests on:", words.RESTS_ON)} whose history, how many flights, and the dates of a bad week. The lines below it give plain counts, so you can see how much, or how little, is behind the chance.</p>
 </section>
 <section>
 <h2>What “cancelled”, “delayed” and “notice” mean</h2>
@@ -714,25 +867,25 @@ def how_it_works_page(summary: Summary, airport: blend.Airport, attribution: str
 <p>A gap also blurs anything that changed during it. Such a change can only be placed between the last saved version before the gap and the first one after it. So its line in a list of changes starts “Between”. A cancellation's notice may then be a wide range, or unknown, with the words “(There's a gap in the records then.)”. A day that the records don't fully cover is marked “some flights missing”.</p>
 </section>
 <section>
-<h2>What is being tested next</h2>
+<h2>{now("What is being tested next", words.FOUR_SIGNS)}</h2>
 <p>A sign is an early clue: something the airport's list shows about a flight that might go with a later cancellation. Four signs are being tested. The chances on this site don't use any of them yet. None will be used until it passes the test below, and the result will be reported here whether the signs pass or fail.</p>
 <p>The rest of this section gives the test in its exact words, for readers who want them. In it, “the 24-hour row” is the row the front page calls “1 day away”, and “listed as cancelled” means marked cancelled on the airport's list.</p>
-<p>I am testing four signs that might go with a later cancellation: a flight of the same airline from the same airport, scheduled to land 30 minutes to 12 hours before a departure, listed as cancelled; the same flight number's previous flight listed as cancelled; another flight of the same airline, scheduled within a day either side, listed as cancelled; and a flight number first listed less than two days before its scheduled time. The rules were fixed beforehand, in the code tagged {tagged}. The counted flights are those first listed from {_written(start)}, the counting start; the 24-hour row is the table's row for 24 hours to go, and its checkpoint is that moment.</p>
+<p>I am testing four signs that might go with a later cancellation: a flight of the same airline from the same airport, scheduled to land 30 minutes to 12 hours before a departure, listed as cancelled; the same flight number's previous flight listed as cancelled; another flight of the same airline, scheduled within a day either side, listed as cancelled; and a flight number first listed less than two days before its scheduled time. The rules were fixed beforehand, in the code tagged {tagged}. The counted flights are those first listed from {words.written(start)}, the counting start; the 24-hour row is the table's row for 24 hours to go, and its checkpoint is that moment.</p>
 <p>A sign may change what this site shows only when both of these hold:</p>
 {gate}
 <p>The lift is the rate with the sign over the rate without it. Its range is 2.5 standard errors of its logarithm either side, grouped as the ranges above are. 2.5, not 2, because four signs are tested at once. A sign passes when it clears the floor (10 cancelled flights with the sign, from 5 airlines and 5 days) and the whole range lies above 1. A sign that fails stays failed for this version.</p>
 </section>
 <section>
 <h2>How it's built</h2>
-<p><b>Collecting.</b> The program runs on AWS Lambda and saves each version once, to storage where it is locked for ten years. The lock is S3 Object Lock in governance mode, set on each saved version for 3,650 days from the moment it is saved. The saved versions aren't published. This site shows only what is worked out from them.</p>
-<p><b>From saved versions to pages.</b> A Python data model turns the saved versions into one history per flight, and this site is generated from that model. The model is kept as Parquet files, and the site's build reads them with DuckDB. The same data always gives the same pages, byte for byte: the build uses no clock and no random numbers.</p>
+<p><b>Collecting.</b> The program runs on AWS Lambda and saves each version once, to storage where it is locked for ten years. The lock is S3 Object Lock in governance mode, set on each saved version for 3,650 days from the moment it is saved. The saved versions aren't published. {now("This site shows only what is worked out from them.", words.NEVER_SAVED)}</p>
+<p><b>From saved versions to pages.</b> A Python data model turns the saved versions into one history per flight, and this site is generated from that model. The model is kept as Parquet files, and the site's build reads them with DuckDB. {now("The same data always gives the same pages, byte for byte: the build uses no clock and no random numbers.", words.OWN_FILES)}</p>
 <p><b>The pages</b> are plain HTML and CSS with two small scripts. One runs the search box. The other works out how old the page is, and how long is left before a flight, from the clock on your own device. Every page can still be read with scripts turned off, and nothing is loaded from any other site. A program builds the pages again every night and uploads them. If a night's build fails, the pages from the night before stay up. Before each upload, a check reads every page and refuses the upload if it finds wording that claims more than the airport's list showed.</p>
 <p><b>The ranges</b> are two standard errors either side of a figure on the logit scale, so they never fall below zero. The standard error is the larger of two grouped ones: flights grouped by airline and week, and by day.</p>
 <p><b>Tests.</b> Every rule has tests, and the tests are themselves checked by breaking the code on purpose and confirming that a test fails.</p>
-<p><b>What is frozen.</b> The counting rules and the sign test are fixed in the code tagged {tagged}. The mix behind a flight's chance is separate code and no part of that freeze.</p>
+<p><b>What is frozen.</b> The counting rules and the sign test are fixed in the code tagged {tagged}. {frozen_too}</p>
 <p>The code is <a href="{e(words.CODE_URL)}">on GitHub</a>.</p>
 </section>"""
-    return layout("How this works", body, "", updated)
+    return layout("How this works", body, "", updated, started=facts is not None)
 
 
 # --- front page ------------------------------------------------------------------------------------
@@ -896,20 +1049,21 @@ def day_list(days: list[DayInfo]) -> str:
 
 
 def front_page(summary: Summary, airport: blend.Airport, story: tuple[Row, str] | None, recent: list[ListFlight],
-               chart_days: list[DayInfo], all_days: list[DayInfo], entries: list[dict], last_record: datetime) -> str:
+               chart_days: list[DayInfo], all_days: list[DayInfo], entries: list[dict], last_record: datetime,
+               weather: bool = False, started: bool = False) -> str:
     """The front page, top to bottom as docs/site-redesign.md ("Front page") lists it. The caller chooses: the figures
     beside the airport's rates (display.summary), the airport's rates (blend.Airport), the story (the told row and
     its flight page's title; None for none), the recent cancellations newest first (at most RECENT shown), the
-    chart's days and every day for the list under it, the search entries, and the last record's time (the model's
-    naive UTC)."""
+    chart's days and every day for the list under it, the search entries, the last record's time (the model's naive
+    UTC), and whether one of the site's chances uses the `weather`, which the introduction then names."""
     about = words.description()
     head = "\n".join([f'<meta name="description" content="{e(about)}">',
                       f'<meta property="og:title" content="{e(words.TITLE)}">',
                       f'<meta property="og:description" content="{e(about)}">',
                       '<meta property="og:type" content="website">',
                       '<script src="search.js" defer></script>'])
-    body = [_search(), f'<p class="lede">{e(words.intro(summary.first_record))}</p>', chance_table(summary, airport),
-            _total(summary, airport.total)]
+    body = [_search(), f'<p class="lede">{e(words.intro(summary.first_record, weather))}</p>',
+            chance_table(summary, airport), _total(summary, airport.total)]
     if story is not None:
         body.append(_story(story))
     recent_part = _cancellations_table(recent[:RECENT], "") if recent else f"<p>{e(words.NONE_CANCELLED)}</p>"
@@ -919,4 +1073,4 @@ def front_page(summary: Summary, airport: blend.Airport, story: tuple[Row, str] 
     # The search data last in <main>, so the table above renders before it has arrived; search.js is deferred and
     # finds it by id.
     body.append(f'<script type="application/json" id="flights-data">{search_json(entries)}</script>')
-    return layout(words.TITLE, "\n".join(body), "", last_record, head, front=True)
+    return layout(words.TITLE, "\n".join(body), "", last_record, head, front=True, started=started)

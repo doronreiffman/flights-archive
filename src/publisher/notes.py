@@ -273,12 +273,11 @@ def verdict_email(v: Verdict, other: Verdict | None, key: str) -> tuple[str, str
                    f"first version. {beside_it} This version is finished. A new one needs a new tag, a new start and "
                    'the same bar (docs/forecast-model.md, "Trying again without fishing").')
 
-    night = words.il_time(v.board_time)
     subject = (f"Will It Fly?: the new {name} chance {result} its test"
                + (", by the nearer total" if v.passed and v.total == "nearer" else ""))
     return subject, "\n\n".join([
         f"The test of the new {name} chance is decided: it {result}. The verdict is from the night of "
-        f"{night.day} {night:%B %Y}. It is stored once and does not change.",
+        f"{words.verdict_day(v.board_time)}. It is stored once and does not change.",
         results,
         f"What changed: {changed}",
         'Nothing waits for you. The figures and the table are on "How this works", under "The test of the new '

@@ -8,9 +8,11 @@ from __future__ import annotations
 
 import math
 import string
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
+from decimal import Decimal
+from fractions import Fraction
 from typing import NamedTuple
 from zoneinfo import ZoneInfo
 
@@ -22,7 +24,7 @@ UNOFFICIAL = ("This site is unofficial: it isn't run by, connected to or approve
               "data.gov.il or the State of Israel.")
 SOURCE_SHORT = "Flight data: Israel Airports Authority, published on data.gov.il."
 TIMES_NOTE = "All times are Israel time."
-ESTIMATES = "The chances on this site are estimates from past flights, not promises."
+ESTIMATES = "The chances on this site are estimates from past flights, not promises."  # until the test has started
 MEANS = "What the numbers mean"  # the footer's link to that section of how-it-works.html
 MEANS_ANCHOR = "what-the-numbers-mean"
 PLACEHOLDER = "[owner's wording]"  # the upload check refuses a site that still contains it
@@ -36,6 +38,12 @@ NOTICE_GIVEN = "Notice given"  # the column and phone label for a cancellation's
 DEPARTED, LANDED, CANCELLED, UPCOMING, NO_NEWS_YET, UNKNOWN = (
     "DEPARTED", "LANDED", "CANCELLED", "UPCOMING", "NO NEWS YET", "UNKNOWN")
 LABEL_ORDER = (DEPARTED, LANDED, CANCELLED, UPCOMING, NO_NEWS_YET, UNKNOWN)
+
+
+def estimates(started: bool) -> str:
+    """The footer's line on the chances: another once the test of the forecast model has `started`, since the model may
+    use the weather (docs/forecast-model-words.md, W-mean-1)."""
+    return "The chances on this site are estimates, not promises." if started else ESTIMATES
 
 
 # --- times -----------------------------------------------------------------------------------------
@@ -452,10 +460,11 @@ CHART_HEADING = "Flights each day"
 PICK_A_DAY = "Pick a day:"  # over the list of every day
 
 
-def intro(since: date) -> str:
-    """The introduction under the search; `since` is the Israel date of the records' first list."""
+def intro(since: date, weather: bool = False) -> str:
+    """The introduction under the search; `since` is the Israel date of the records' first list, `weather` whether one
+    of the site's chances uses the weather (docs/forecast-model-words.md, W-page-24)."""
     return ("Look up your flight to see the chance it's cancelled or delayed an hour or more. Based on every flight at "
-            f"Ben Gurion Airport since {_day_month(since)}.")
+            f"Ben Gurion Airport since {_day_month(since)}{', and on the weather expected' if weather else ''}.")
 
 
 def description() -> str:
@@ -839,11 +848,17 @@ def mark_name(day: date, label: str) -> str:
 
 # --- how this works (docs/site-redesign.md, "How this works"; docs/flight-lookup.md, "What the numbers mean") ------
 
-HOW_OPENING = ("Ben Gurion Airport publishes its list of departures and arrivals on data.gov.il, the government's "
-               "open-data site. Since 27 October 2026, a small program I built has checked that list every 2 minutes "
-               "and saved each new version. From that history, this site works out the chance that a flight is "
-               "cancelled or delayed an hour or more. It's my own project, not an official airport site, and it isn't "
-               "live: each page says when it was last updated.")
+_OPENING = ("Ben Gurion Airport publishes its list of departures and arrivals on data.gov.il, the government's "
+            "open-data site. Since 27 October 2026, a small program I built has checked that list every 2 minutes "
+            "and saved each new version. From that history, this site works out the chance that a flight is "
+            "cancelled or delayed an hour or more.",
+            "It's my own project, not an official airport site, and it isn't live: each page says when it was last "
+            "updated.")
+HOW_OPENING = " ".join(_OPENING)
+# The start of the second paragraph below, which stays whichever version the chances come from.
+_CHANCE_IN_SHORT = ("It starts from the flight's own history. When that history is short, it leans on the airline's "
+                    "history, and beyond that on all flights at Ben Gurion. Then it's adjusted for how soon the flight "
+                    "leaves, because the closer a flight gets, the less likely it is to be cancelled.")
 # The disclaimer every page links to (MEANS, at MEANS_ANCHOR): seven paragraphs, each its (bold lead, rest) pairs; the
 # fourth has two, as the approved words set "Cancelled" and "Notice given" both in bold.
 WHAT_THE_NUMBERS_MEAN = (
@@ -852,10 +867,8 @@ WHAT_THE_NUMBERS_MEAN = (
       "chance of cancellation” means that among past flights like yours, about 2 in 100 were cancelled. It's not a "
       "promise about your flight."),),
     (("How a flight's chance is worked out.",
-      "It starts from the flight's own history. When that history is short, it leans on the airline's history, and "
-      "beyond that on all flights at Ben Gurion. Then it's adjusted for how soon the flight leaves, because the closer "
-      "a flight gets, the less likely it is to be cancelled. This is a simple first version. A fuller one, with more "
-      "factors and a public check of how accurate it is, is on the way."),),
+      f"{_CHANCE_IN_SHORT} This is a simple first version. A fuller one, with more factors and a public check of how "
+      "accurate it is, is on the way."),),
     (("Bad weeks come in bunches.",
       "An airline can cancel many flights in a few days, because of a strike, a storm or a security alert. When one "
       "bad week is behind a flight's number, the page says when it happened."),),
@@ -872,3 +885,392 @@ WHAT_THE_NUMBERS_MEAN = (
       "Flight data: Israel Airports Authority, published on data.gov.il. This site isn't run by, connected to or "
       "approved by them or the State of Israel."),),
 )
+
+
+# --- how this works, once the test of the new version has started (docs/forecast-model-words.md, W-how and W-mean) -
+
+# On that page alone "the first version" is the blend and "the new version" the forecast model. `half` is "delays" or
+# "cancellations"; `weathered` holds the halves whose new version gives the site's chance and kept the weather. A pair
+# is a paragraph's start in bold, then the rest of it. The ids are the document's.
+_HALF = {"delays": "Delays", "cancellations": "Cancellations"}
+_EVENT = {"delays": "a delay", "cancellations": "being cancelled"}
+_DONE = {"delays": "delayed", "cancellations": "cancelled"}
+
+THE_TEST = "The test of the new version"  # the section's heading, where the verdict's email sends its reader
+LICENCE, LICENCE_URL = "CC BY 4.0", "https://creativecommons.org/licenses/by/4.0/"  # Open-Meteo's data are under it
+
+# W-how-1
+FROM_SAVED = "Every flight on this site, and what happened to it, comes from those saved versions."
+# W-how-3
+A_MIX = "It's a mix of several histories, made for one flight."
+RESTS_ON = ("In place of a range, the words “Worked out from” at the top of a flight's page say what a chance rests "
+            "on:")
+# W-how-4
+NEVER_SAVED = "This site shows what is worked out from them, never the saved versions themselves."
+# W-how-5
+OWN_FILES = ("The build also reads a few files of its own: the weather, the chances it gave on earlier nights, and the "
+             "results of the test. The same files always give the same pages, byte for byte: the build uses no clock "
+             "and no random numbers.")
+# W-how-7
+FOUR_SIGNS = "Four signs being tested"
+# W-how-8
+NO_WEATHER = "The chances don't use the weather or the news."
+LEARNED = "The numbers in the new version, below, are learned from past flights."
+NEW_WRITTEN = f"A new version was written to take this one's place. Its test is described below, under “{THE_TEST}”."
+CANCELLATION_ALONE = ("The chance of being cancelled comes from three histories: the flight number's own, its "
+                      "airline's, and all flights at Ben Gurion. Each is a count of flights that flew and flights that "
+                      "were marked cancelled. This chance doesn't use the weather or the news.")
+# W-how-10 and W-how-11: their first paragraphs and what follows their steps
+IN_STEPS = {"delays": ("The chance of a delay is worked out in steps.", "Only flights that flew are counted."),
+            "cancellations": ("The chance of being cancelled is worked out in steps.",
+                              "A flight is counted two days after its scheduled time, whether it flew or was "
+                              "cancelled.")}
+DELAY_FLAT = ("It isn't adjusted for how soon the flight leaves, because the chance of a delay is about the same "
+              "however soon you fly.")
+DELAY_CAP = "And it's never more than 95%."
+NEVER_ZERO = "A chance is never zero, and never more than 95%."
+# W-how-14, before DELAY_FLAT
+FIRST_DELAY = ("The chance of a delay comes from the first version.",
+               "It takes how often this flight number was delayed, and pretends that it has 14 more flights, delayed "
+               "as often as its airline's. The airline's own figure gets 100 more flights, delayed as often as all "
+               "departures or all arrivals. These two numbers were a starting choice. Only flights that flew are "
+               "counted.")
+# W-how-17
+DO_NOT_WAIT = "The “so far” lines on a flight's page don't wait. They take in every flight whose ending is known:"
+DOES_WAIT = ("The chance of being cancelled does wait. It uses only flights counted two days after their time. That's "
+             "why its “Worked out from” line says up to when it counts, and can give fewer flights than the “so far” "
+             "lines.")
+# W-how-18
+DELAY_COUNTS = ("For a flight number and its airline, the chance of a delay counts a flight as soon as it has flown. "
+                "For an airline it counts only departures, or only arrivals, so that number can be smaller than the "
+                "airline's “so far” line.")
+# W-how-20, its last line
+BOTH_FIRST = "For now, both chances on this site come from the first version."
+# W-how-22, the two lines under the three results
+AN_ERROR = ("An error is the gap between a chance and what happened, multiplied by itself, so that a big miss counts "
+            "for more.")
+AT_THE_CUT = ("Some flights had exactly the same chance at the cut, so each of them counts as part of a flight. That "
+              "is why a number here can have a decimal.")
+# W-how-25: the table's bands of chance, which are trial.EDGES
+BANDS = ("under 1%", "1% to 2%", "2% to 5%", "5% to 10%", "10% to 20%", "20% to 50%", "50% or more")
+
+
+def written(day: date) -> str:
+    """A date with its year, as "How this works" writes one: "27 October 2026". A datetime is read as its own date."""
+    return f"{day.day} {day:%B %Y}"
+
+
+def verdict_day(board_time: datetime) -> str:
+    """The date a verdict was taken on, for the page and the email alike: the Israel day of the lists' last sighting,
+    which is naive UTC."""
+    return written(il_time(board_time))
+
+
+def how_opening(weathered: tuple[str, ...]) -> str:
+    """The page's first paragraph, with W-how-16 once a chance uses the weather."""
+    before, after = _OPENING
+    if not weathered:
+        return f"{before} {after}"
+    looks = "also looks at the weather expected."
+    return (f"{before} It {looks} {after}" if len(weathered) > 1
+            else f"{before} For the chance of {_EVENT[weathered[0]]}, it {looks} {after}")
+
+
+def numbers_mean(passed: Mapping[str, bool | None], weathered: tuple[str, ...]) -> tuple:
+    """WHAT_THE_NUMBERS_MEAN once the test has started (W-mean-2 and W-mean-3), by whether each half's new version has
+    `passed`; None while it is undecided."""
+    come = {True: "from a newer version, which passed its test.",
+            False: "from a simple first version. A newer one was tested and didn't pass.",
+            None: "from a simple first version. A newer one is being tested."}
+    if set(passed.values()) == {None}:
+        end = ("This is a simple first version. A new one is being tested, on flights that weren't on the airport's "
+               "list yet when its rules were fixed. The result will be given on this page.")
+    elif passed["delays"] is passed["cancellations"]:
+        end = f"Both chances come {come[passed['delays']]}"
+    else:
+        end = " ".join(f"The chance of {event} comes {come[passed[half]]}" for half, event in _EVENT.items())
+    if weathered:
+        end += (" Both chances also depend" if len(weathered) > 1
+                else f" The chance of {_EVENT[weathered[0]]} also depends") + " on whether bad weather is expected."
+    ((_, since),), ((lead, _),), *rest = WHAT_THE_NUMBERS_MEAN
+    return (("They're estimates.", since),), ((lead, f"{_CHANCE_IN_SHORT} {end}"),), *rest
+
+
+def weather_source(over: bool, credit: str, licence: str, text: Callable[[str], str] = str) -> str:
+    """W-how-2, in its second form once the weather is asked for no more. `credit` and `licence` are links, and stand as
+    given."""
+    template = (
+        "One more thing came from somewhere else: the weather expected at each airport, for the test of the new "
+        "version. {credit}, under the {licence} licence. This site changed the data: it took the wind, the visibility "
+        "and the snow around a flight's time and turned them into one answer, bad weather or not. The test left the "
+        "weather out."
+        if over else
+        "One more thing comes from somewhere else: the weather expected at each airport. {credit}, under the {licence} "
+        "licence. This site changes the data: it takes the wind, the visibility and the snow around a flight's time "
+        "and turns them into one answer, bad weather or not. Only the new version of the chances can use it (see "
+        f"“{THE_TEST}”, below).")
+    return _fill(text, template, credit=credit, licence=licence)
+
+
+def both_fixed(tag: str, text: Callable[[str], str] = str) -> str:
+    """W-how-6. `tag` stands as given: it is a link."""
+    return _fill(text, "The two versions behind a flight's chance, and the test between them, are fixed in the code "
+                       "tagged {tag}.", tag=tag)
+
+
+# How a flight's chance is worked out
+
+def two_ways(new: tuple[str, ...], other_failed: bool) -> str:
+    """W-how-9: which version each chance comes from. `new` holds the halves whose new version passed, one or both;
+    `other_failed` is whether the other half's did not pass, or is not decided yet."""
+    if len(new) == len(_HALF):
+        return "Both chances come from the new version, which passed its test."
+    [half], [other] = new, _HALF.keys() - set(new)
+    why = "because the new one didn't pass" if other_failed else "while the new one is tested"
+    return (f"The two chances are worked out in different ways. The chance of {_EVENT[half]} comes from the new "
+            f"version, which passed its test. The chance of {_EVENT[other]} still comes from the first version, {why}.")
+
+
+def delay_steps(shares: str, airline: int, number: int) -> list[tuple[str, str]]:
+    """W-how-10, steps 1 to 3: each step's name and its words. `shares` is the sentences on both directions, with the
+    space before them; `airline` and `number` are the learned weights."""
+    return [("All flights.", "It starts from all departures at Ben Gurion, or all arrivals, whichever the flight is."
+                             f"{shares}"),
+            ("The airline.", "Next comes how often the airline's own departures, or arrivals, were delayed. The site "
+                             f"pretends that the airline has {_n(airline)} more of them, delayed as often as "
+                             "everyone's. An airline with a long history mostly speaks for itself."),
+            ("The flight number.", "Then comes how often this flight number was delayed. The site pretends that it has "
+                                   f"{_n(number)} more flights, delayed as often as its airline's. A flight number "
+                                   "with a long history mostly speaks for itself.")]
+
+
+def cancellation_steps(share: str, airline: int, number: int, time_left: str) -> list[tuple[str, str]]:
+    """W-how-11, steps 1 to 4. `share` is the cancelled part of all flights as written, `time_left` the paragraph on how
+    soon a flight leaves, which both versions share."""
+    return [("All flights.", f"It starts from all flights at Ben Gurion: {share} of them were cancelled."),
+            ("The airline.", "Next comes how often the airline's flights were cancelled. The site pretends that the "
+                             f"airline has {_n(airline)} more flights, cancelled as often as everyone's."),
+            ("The flight number.", "Then comes how often this flight number was cancelled. The site pretends that it "
+                                   f"has {_n(number)} more flights, cancelled as often as its airline's."),
+            ("How soon the flight leaves.", time_left)]
+
+
+def _two_decimals(x: float) -> str:
+    """At most two decimals, with no zero at the end: "1.06", "1.4", "1"."""
+    return f"{x:.2f}".rstrip("0").rstrip(".")
+
+
+def total_right(steps: str, level: float) -> tuple[str, str]:
+    """The level's step, after `steps` others ("three")."""
+    return ("Making the total right.",
+            f"Added up over past flights, the first {steps} steps come out a little too low or too high. So every "
+            "chance is multiplied by one number, the same for every flight, that corrects this. It's worked out again "
+            f"every night. When this page was last updated, it was {_two_decimals(level)}.")
+
+
+def weather_step(yes: float, no: float) -> tuple[str, str]:
+    return ("The weather.",
+            f"If bad weather is expected at either airport, the chance is multiplied by {_two_decimals(yes)}. If it "
+            f"isn't, by {_two_decimals(no)}. These two numbers come from past flights and are worked out again every "
+            "night. If the weather isn't known, the chance stays as it is.")
+
+
+def weights_from(half: str, airline: int, number: int) -> tuple[str, str]:
+    """W-how-12."""
+    return (f"Where {_n(number)} and {_n(airline)} come from, for the chance of {_EVENT[half]}.",
+            "They were learned from past flights. Seven numbers were tried for each, from 5 to 500, and the pair that "
+            "came closest to what happened was kept. They were fixed before the test began, and they stay the same for "
+            "as long as this version is used.")
+
+
+def bad_weather_means(gust_kmh: int, visibility_m: int, snow_cm: int) -> tuple[str, str]:
+    """W-how-13."""
+    return ("What bad weather means here.",
+            f"It means that at least one of three things is expected: gusts of wind of {_n(gust_kmh)} km/h or more, "
+            f"visibility under {_n(visibility_m)} metres, or {_n(snow_cm)} cm of snow or more in all. The site looks "
+            "at the hour the plane is due at the airport, the hour before and the hour after. It looks at Ben Gurion "
+            "and at the other airport, and works out the time there from the distance. It uses the weather outlook "
+            "made early in the afternoon, Israel time, on the day before the page was updated. The outlook is made by "
+            "the European weather centre, ECMWF, and comes through Open-Meteo.")
+
+
+def record_since(since: str) -> str:
+    """W-how-15, its first line."""
+    return f"The record only goes back to {since}."
+
+
+def news(weathered: tuple[str, ...]) -> str:
+    """W-how-15, what the chances know of the news and the weather, once one uses the weather."""
+    looks = ("They look at the weather only" if len(weathered) > 1
+             else f"Only the chance of {_EVENT[weathered[0]]} looks at the weather, and only")
+    return (f"The chances know nothing about the news. {looks} as a yes or no, so a bad storm counts the same as an "
+            "average one.")
+
+
+# The test of the new version
+
+def what_is_tested(fixed_on: date, start: date, tag: str, text: Callable[[str], str] = str) -> tuple[str, ...]:
+    """W-how-19, a paragraph each. `tag` stands as given: it is a link."""
+    return (
+        text("This site began with a simple first version, whose numbers were a starting choice. A new version was "
+             "written to take its place. Its numbers are learned from past flights, and it was also given the weather "
+             "to look at."),
+        _fill(text, f"The new version and the rules of its test were fixed on {written(fixed_on)}, in public, in the "
+                    "code tagged {tag}. It is judged only on flights that first showed up on the airport's list on or "
+                    f"after {written(start)}. So none of those flights was on the list yet when the rules were fixed.",
+              tag=tag),
+        text("To take over, it has to do three things on those flights. Its chances must add up to about what "
+             "happened, or come nearer to it than the first version's. Its average error must be lower. And among the "
+             "one flight in ten it gives the highest chances, at least as many must have been cancelled or delayed as "
+             "among the first version's."),
+        text("The two chances are tested apart. Each flight is judged by the last chance saved for it at least a day "
+             "before its time."))
+
+
+def undecided(half: str, days: int, count: int) -> tuple[str, str]:
+    """W-how-20: what the half's test needs, and nothing of how it is going."""
+    return (f"{_HALF[half]}: not decided yet.",
+            f"The test needs at least {_n(days)} days and {_n(count)} {_DONE[half]} flights. Until then, nothing works "
+            "out how the new version is doing. The result will be given here, whichever way it goes.")
+
+
+def verdict(half: str, passed: bool, day: str) -> tuple[str, str]:
+    """W-how-21. `day` is verdict_day's."""
+    if passed:
+        return (f"{_HALF[half]}: the new version passed, on {day}.",
+                f"The chance of {_EVENT[half]} on this site now comes from it.")
+    return (f"{_HALF[half]}: the new version did not pass, on {day}.",
+            f"The chance of {_EVENT[half]} on this site still comes from the first version. This version won't get a "
+            "second try. A later one would be a new test, on new flights.")
+
+
+def took_in(half: str, flights: int, close: datetime, happened: int) -> str:
+    """W-how-21, what both verdicts add. `close` is naive UTC."""
+    kind, done = ("flights that flew", "delayed an hour or more") if half == "delays" else ("flights", "cancelled")
+    return (f"The test took in {_n(flights)} {kind}, scheduled up to {written(il_time(close))}. {_n(happened)} of them "
+            f"were {done}.")
+
+
+def _total_figures(which: str, happened: int, gaps: tuple[float, float], limit: float) -> list[str]:
+    """What the new version's chances add up to, the limit, and what the first version's add up to, all with the same
+    number of decimals: the fewest at which the printed figures say what `which` does, the new version's gap within the
+    limit or past it, and the first version's further off or not."""
+    new, first = (Decimal(happened) - Decimal(repr(gap)) for gap in gaps)
+    for places in range(20):
+        told = [f"{x:,.{places}f}" for x in (new, Decimal(repr(limit)), first)]
+        new_sum, reach, first_sum = (Decimal(figure.replace(",", "")) for figure in told)
+        within, further_off = abs(happened - new_sum) <= reach, abs(happened - first_sum) > abs(happened - new_sum)
+        if within if which == "fits" else not within and further_off == (which == "nearer"):
+            return told
+    raise ValueError("the figures of a verdict's total do not say what the verdict says of it")
+
+
+def total_result(half: str, which: str, happened: int, gaps: tuple[float, float],
+                 limit: float | None) -> tuple[str, str]:
+    """W-how-22, the total. `which` is the verdict's: "fits", "nearer" or "neither"; `gaps` are what happened less what
+    the new version's chances add up to, then the first's; `limit` is the gap that luck alone could explain.
+
+    ValueError with no limit: a verdict has none only when its flights are all of one day, or of one airline in one
+    week, and no test is decided on so few days. There are no words for it."""
+    if limit is None:
+        raise ValueError("a verdict with no standard error has no limit to print")
+    done = _DONE[half]
+    new, reach, first = _total_figures(which, happened, gaps, limit)
+    said = (f"The new version's chances add up to {new} {done} flights, and {_n(happened)} were {done}. Luck alone "
+            f"could explain a gap of up to {reach}")
+    if which == "fits":
+        return "The total: passed.", f"{said}."
+    if which == "nearer":
+        return ("The total: passed, by being nearer.",
+                f"{said}, and this one is bigger. But the first version's chances add up to {first}, which is further "
+                "off.")
+    return ("The total: not passed.",
+            f"{said}, and this one is bigger. The first version's chances add up to {first}, which is as near, or "
+            "nearer.")
+
+
+def apart(a: float | Fraction, b: float | Fraction, start: int = 0) -> tuple[str, str]:
+    """Two figures as they print side by side, with as many decimals as it takes for two that differ to read as
+    different; two equal ones print alike. An average error prints from `start` decimals up. From 0, a count: whole when
+    it is, else one decimal or more."""
+    def told(x: float | Fraction, places: int) -> str:
+        return f"{float(x):,.{0 if not start and x == int(x) else places}f}"
+
+    for places in range(max(start, 1), 20):
+        one, other = told(a, places), told(b, places)
+        if a == b or Decimal(one.replace(",", "")) != Decimal(other.replace(",", "")):
+            return one, other
+    raise ValueError("two figures that differ and print alike")
+
+
+ERROR_DECIMALS = 4  # an average error's, at least
+
+
+def error_result(lower: bool, errors: tuple[float, float]) -> tuple[str, str]:
+    """W-how-22, the average error: the new version's, then the first's."""
+    new, first = apart(*errors, ERROR_DECIMALS)
+    lead, end = ("passed", "Lower is better.") if lower else ("not passed", "It had to be lower.")
+    return f"The average error: {lead}.", f"The new version's is {new}, and the first version's is {first}. {end}"
+
+
+def tenth_result(half: str, holds: bool, size: int, counts: tuple[Fraction, Fraction]) -> tuple[str, str]:
+    """W-how-22, the one flight in ten with the highest chances: how many were delayed (cancelled) by the new version's
+    chances, then by the first's."""
+    new, first = apart(*counts)
+    return (f"The highest chances: {'passed' if holds else 'not passed'}.",
+            f"Of the {_n(size)} flights with the new version's highest chances, {new} were {_DONE[half]}. Of the first "
+            f"version's {_n(size)}, {first} were.")
+
+
+def luck_line(ahead: str) -> str:
+    """W-how-23, by which version was `ahead` on average error: "model", "blend" or "level". It stands only when the
+    lead could be luck, or when there is none (forecast.lines)."""
+    if ahead == "level":
+        return "On average error, the two came out level."
+    return (f"The {'new' if ahead == 'model' else 'first'} version was ahead on average error, but by so little that "
+            "it could still be luck.")
+
+
+def weather_result(kept: bool, errors: tuple[float, float]) -> tuple[str, str]:
+    """W-how-24: the new version's average error with the weather, then without it."""
+    with_it, without = apart(*errors, ERROR_DECIMALS)
+    if errors[0] == errors[1]:
+        return ("The weather was left out.",
+                f"With it or without it, the new version's average error was {without}. It made no difference, so the "
+                "results here are for the new version without it.")
+    both = f"With it, the new version's average error was {with_it}. Without it, it was {without}."
+    if kept:
+        return "The weather stayed in.", f"{both} That's enough to keep it, but it doesn't prove that it helps."
+    return ("The weather was left out.",
+            f"{both} It didn't help, so the results here are for the new version without it.")
+
+
+def table_title(half: str) -> str:
+    """W-how-25, this and what follows."""
+    return f"{_HALF[half]}: the chances given, and what happened"
+
+
+def table_counted(upto: datetime) -> str:
+    return f"Counted up to {counted_to(upto)}. New flights are added every night. The results above don't change."
+
+
+def table_columns(half: str) -> tuple[str, ...]:
+    return ("The chance given", *(f"{version} version: {what}" for version in ("First", "New")
+                                  for what in ("flights", _DONE[half])))
+
+
+def table_cell(k: int, n: int, floor: int) -> str:
+    """How many of a band's `n` flights were delayed (cancelled), with their share from `floor` of them up."""
+    return f"{_n(k)} ({pct1(k, n)})" if k >= floor else _n(k)
+
+
+def how_to_read(half: str, floor: int, start: date) -> tuple[tuple[str, str], str, str]:
+    """The three paragraphs under the table, the first of them a pair."""
+    done = _DONE[half]
+    return (("How to read it.",
+             f"In the row “2% to 5%”, between 2 and 5 of every 100 flights should have been {done}. The nearer the "
+             f"table comes to that, the more accurate the chances are. A percentage is given only where {floor} or "
+             f"more were {done}. A chance right on an edge is in the higher row."),
+            "Each flight is in the table once, with the last chance saved for it at least a day before its time. Only "
+            f"flights that first showed up on the list on or after {written(start)} are in it.",
+            "Both versions are still worked out every night, so the table goes on comparing them.")

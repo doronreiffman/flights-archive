@@ -7,7 +7,8 @@ import pytest
 
 from publisher_helpers import OFF
 from test_timeline_build import delay_model, text
-from timeline import blend, build, counting, rates, sentences
+from test_timeline_views import STATES, how, how_facts
+from timeline import blend, build, counting, rates, recipe, sentences
 from timeline.sentences import GUARDED, Reading, SentenceError
 
 SCHED = datetime(2026, 11, 20, 8)
@@ -79,10 +80,19 @@ def records(*counts: int) -> blend.Records:
 
 
 def test_short_histories_counts_pages_under_14():
-    """A page whose number has 13 flights is short; one with 14 no longer leans on its airline
-    (words.MOSTLY_BELOW_NUMBER)."""
+    """A page whose number has 13 flights is short; one with 14, two weeks of a daily flight, is not."""
     assert sentences.short_histories(records(13, 14)) == Reading(3, ((1, 2),), True)
     assert sentences.short_histories(records(0, 1, 13, 14, 15, 400)) == Reading(3, ((3, 6),), True)
+
+
+@pytest.mark.parametrize("learned", [5, 50, 500])
+def test_short_histories_counts_at_14_whatever_the_weights(monkeypatch, learned):
+    """The number is the check's own: if it followed a learned weight, the first night of a new version could stop on it
+    with nobody watching (the plan, decision 9)."""
+    for half in recipe.HALVES:
+        monkeypatch.setitem(recipe.WEIGHTS, half, recipe.Weights(airline=100, number=learned))
+    assert recipe.LIVE.on
+    assert sentences.short_histories(records(4, 13, 14, 49, 499)) == Reading(3, ((2, 5),), True)
 
 
 def test_short_histories_holds_at_25_percent_and_stops_under_it():
@@ -208,3 +218,12 @@ def test_each_guarded_sentence_is_on_how_this_works():
     assert sorted(GUARDED) == [2, 3, 4, 5]
     assert [n for n, words in GUARDED.items() if words not in page] == []
     assert "The closer a flight gets, the fewer cancellations are still to come." in page
+
+
+def test_the_guarded_sentences_are_on_the_page_in_every_state():
+    """No verdict of the new version's test takes one away, nor its start, so the checks go on guarding what the page
+    says."""
+    for name, verdicts in STATES.items():
+        page = text(how(facts=how_facts(*verdicts)))
+        assert [n for n, words in GUARDED.items() if page.count(words) != 1] == [], name
+        assert page.count("The closer a flight gets, the fewer cancellations are still to come.") == 1, name

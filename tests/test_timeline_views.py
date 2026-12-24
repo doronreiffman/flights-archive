@@ -2,32 +2,36 @@
 made with flights.make_rows. Expected values by hand; the how-it-works copy is its approved opening and "What the
 numbers mean", with sections 2 to 10 as drafted for the owner's approval, verbatim."""
 import dataclasses
+import hashlib
 import html
 import json
 import re
 from collections import Counter
 from datetime import date, datetime, timedelta
+from fractions import Fraction
 from html.parser import HTMLParser
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
 from counting_helpers import board
 from model.report import ATTRIBUTION
-from publisher_helpers import OFF
+from publisher_helpers import NO_CHANCES, OFF
 from test_blend import AP, made
 from test_forecast_free_rules import verdict
 from test_timeline_flights import CLEAN, LAST_FETCH, RESUMES, ey_ly, first, flight, lh, local, os_pair, then, utc
 from test_timeline_words import TO3459_OBS
 from test_timeline_words import israeli_machine  # noqa: F401  (a fixture: run as on the owner's Mac)
-from timeline import blend, build, chances, check, counting, display, flights, forecast, names, pooled, views, words
+from timeline import (blend, build, chances, check, counting, display, flights, forecast, names, pooled, trial, views,
+                      words)
 from timeline.blend import Tally
 from timeline.chances import Three
 from timeline.flights import DayInfo
 from timeline.inputs import Folder
 from timeline.pooled import Cancelled, Count, Figures
 from timeline.rates import Rate
-from timeline.recipe import LIMITS, Recipe, Weights
+from timeline.recipe import LIMITS, Limits, Recipe, Weights
 from timeline.weather import Flag
 
 TO = dict(airline="TO", flight_no="3459", airline_name="TRANSAVIA FRANCE", airport="ORY", city_en="PARIS",
@@ -62,11 +66,12 @@ def records_of(fs, updated=LAST_FETCH, airport=AP, **airlines) -> blend.Records:
     return dataclasses.replace(got, airport=airport, airlines=got.airlines | airlines)
 
 
-def page_of(*fs, obs=None, only=None, updated=LAST_FETCH, records=None, recipe=OFF, change=lambda result: result):
+def page_of(*fs, obs=None, only=None, updated=LAST_FETCH, records=None, recipe=OFF, change=lambda result: result,
+            started=False):
     """The flight page of these numbers' rows, or of the rows with flight_id `only` (one, or a set) among them, at the
     last sighting `updated`. Their flights (C1), partners, twins and records (records_of, unless `records` is given)
     are made of all of them, and its chances as the build works them out, by `recipe`, off unless given; `change` is
-    made to the night's result before the page is given its part of it."""
+    made to the night's result before the page is given its part of it. `started` is as for views.flight_page."""
     table = list(fs)
     keep = {only} if isinstance(only, str) else only
     every = rows(*fs, obs=obs, updated=updated)
@@ -80,7 +85,7 @@ def page_of(*fs, obs=None, only=None, updated=LAST_FETCH, records=None, recipe=O
     shown = forecast.page(worked_out, build.key(own[0]), airline, own, views.said(own, airline, records.published),
                           date(2026, 10, 27))
     return views.flight_page(own, flights.partners(listed, table), flights.others(listed), updated, records, flights_,
-                             {f["flight_id"]: f for f in table}, shown)
+                             {f["flight_id"]: f for f in table}, shown, started)
 
 
 def day_block(page: str, anchor: str) -> str:
@@ -2326,9 +2331,10 @@ def how_summary(ap: blend.Airport = HOW_AP, first_record: date = date(2026, 10, 
                                first_record=first_record)
 
 
-def how(gaps=(GAP,), ap: blend.Airport = HOW_AP, summary: display.Summary | None = None) -> str:
+def how(gaps=(GAP,), ap: blend.Airport = HOW_AP, summary: display.Summary | None = None,
+        facts: forecast.HowFacts | None = None) -> str:
     return views.how_it_works_page(how_summary(ap) if summary is None else summary, ap, ATTRIBUTION, list(gaps), TAG,
-                                   COUNTING_START, LAST_FETCH)
+                                   COUNTING_START, LAST_FETCH, facts)
 
 
 SECTION = re.compile(r'<section( id="[^"]*")?>\n<h2>(.*?)</h2>\n(.*?)\n</section>', re.S)
@@ -2499,6 +2505,490 @@ def test_how_it_works_carries_the_full_attribution_and_the_footer():
     assert all(t in text(page) for t in (words.SOURCE_SHORT, words.UNOFFICIAL, words.TIMES_NOTE))
 
 
+# --- "How this works" once the new version's test has started (docs/forecast-model-words.md, W-how and W-mean) --------
+
+STARTED = Recipe({"delays": Weights(airline=100, number=20), "cancellations": Weights(airline=500, number=50)}, LIMITS,
+                 datetime(2027, 1, 31, 22))  # 1 February 2027, 00:00 in Israel
+NIGHT = datetime(2027, 4, 12, 1, 30)  # the last sighting of a night after the made-up verdicts
+TONIGHT = {"delays": Figures(level=1.06, yes=1.4, no=0.98, on=True),
+           "cancellations": Figures(level=1.132, yes=1.75, no=0.9, on=True)}
+TABLES = {  # for each band: the first version's flights and how many were delayed (cancelled), then the new one's
+    "delays": trial.Table(((310, 2, 412, 3), (1480, 19, 1733, 24), (7210, 262, 6905, 229), (8460, 498, 7990, 455),
+                           (4180, 371, 4310, 391), (960, 101, 1210, 135), (40, 9, 80, 25)), 22640),
+    "cancellations": trial.Table(((15200, 61, 15820, 52), (5600, 58, 5010, 49), (2400, 60, 2260, 57),
+                                  (520, 27, 560, 34), (130, 10, 180, 18), (36, 4, 52, 9), (4, 1, 8, 2)), 23890)}
+PASS, NEAR, FAIL = "passed", "passed by the nearer total", "failed"
+# By half and result: the two gaps of the total, the two counts in the highest tenth, and the two average errors with a
+# lead that is more than luck and with one that is not; then what the verdict says of the total.
+MADE_UP = {
+    "delays": {PASS: ((61.5, 217.25), (Fraction(615, 2), Fraction(217)), (0.0517, 0.0617), (0.0612, 0.0617), "fits"),
+               NEAR: ((161.5, 217.25), (Fraction(231), Fraction(217)), (0.0517, 0.0617), (0.0612, 0.0617), "nearer"),
+               FAIL: ((233.5, 217.25), (Fraction(190), Fraction(217)), (0.0644, 0.0617), (0.0621, 0.0617), "neither")},
+    "cancellations": {
+        PASS: ((12.4, 30.1), (Fraction(61), Fraction(48)), (0.0081, 0.0093), (0.0092, 0.0093), "fits"),
+        NEAR: ((33.2, 41.7), (Fraction(48), Fraction(48)), (0.0081, 0.0093), (0.0092, 0.0093), "nearer"),
+        FAIL: ((-44.6, 41.7), (Fraction(121, 3), Fraction(48)), (0.0099, 0.0093), (0.0094, 0.0093), "neither")}}
+SIZES = {"delays": dict(flights=21700, happened=1217, tenth_size=2170, se=70.75),
+         "cancellations": dict(flights=22900, happened=212, tenth_size=2290, se=15.2, close=datetime(2027, 4, 1, 9),
+                               board_time=datetime(2027, 4, 3, 22, 30))}
+
+
+def made_up(half: str, result: str, luck: bool = False, kept: bool = True, **changes) -> trial.Verdict:
+    """A made-up verdict whose answers are the ones its figures give."""
+    gaps, tenth, sure, close_run, total = MADE_UP[half][result]
+    new, first = errors = close_run if luck else sure
+    lead, reach = round(first - new, 6), 0.002 if luck else round(abs(first - new) / 2, 6)
+    return verdict(half, **SIZES[half] | dict(
+        gaps=gaps, tenth=tenth, errors=errors, total=total, error_lower=new < first, tenth_holds=tenth[0] >= tenth[1],
+        passed=result != FAIL, weather_kept=kept, luck=luck, ahead="model" if new < first else "blend",
+        weather=(new, round(new + 0.0004, 6)) if kept else (round(new + 0.0004, 6), new),
+        lead=(lead, round(lead - reach, 6), round(lead + reach, 6))) | changes)
+
+
+def how_facts(*verdicts: trial.Verdict, night: datetime = NIGHT, **changes) -> forecast.HowFacts:
+    """What the build hands the page on a night when these verdicts stand, by forecast.how itself."""
+    result = forecast.Result(
+        days={}, figures=TONIGHT, run=None, no_position=(), last=night, blended=None, recipe=STARTED,
+        pooled_=SimpleNamespace(closed_until=night - timedelta(hours=48)),
+        verdicts={v.half: v for v in verdicts}, tables={v.half: TABLES[v.half] for v in verdicts})
+    return forecast.how(dataclasses.replace(result, **changes))
+
+
+def made_up_states() -> dict[str, tuple[trial.Verdict, ...]]:
+    """The states the owner reads before the tag (docs/forecast-model.md, "What the traveller reads"): for each half, a
+    pass, a pass by the nearer total and a fail, each with and without the luck, the weather used and not used, and the
+    other half undecided, passed and failed; and both undecided."""
+    states = {"both undecided": ()}
+    for half, other in (BOTH, BOTH[::-1]):
+        for result in MADE_UP[half]:
+            for luck in (False, True):
+                for kept in (True, False):
+                    for beside in (None, PASS, FAIL):
+                        name = (f"{half} {result}{', by luck' if luck else ''}, {'with' if kept else 'without'} the "
+                                f"weather; {other} {beside or 'undecided'}")
+                        states[name] = (made_up(half, result, luck, kept),
+                                        *([made_up(other, beside, kept=kept)] if beside else []))
+    return states
+
+
+STATES = made_up_states()
+
+
+def outcomes(verdicts) -> tuple[str, str]:
+    """"Passed", "Failed" or "Undecided" for the delays, then for the cancellations, as the document's table says."""
+    found = {v.half: "Passed" if v.passed else "Failed" for v in verdicts}
+    return tuple(found.get(half, "Undecided") for half in BOTH)
+
+
+# The words document's table, "Which lines stand in which state", row by row: the states a row is for, and the lines of
+# each of its two cells as forecast.lines names them, in the page's order. A half's own lines end in its name; "tested"
+# stands for the lines on a half's test, 21 to 25 once it is decided and 20 until then.
+FIRST_CANCELLATION, CANCELLATION_STEPS = ["W-how-8 cancellations"], ["W-how-11", "W-how-12 cancellations"]
+DELAY_STEPS = ["W-how-10", "W-how-12 delays"]
+ROWS = {
+    "| Undecided / undecided | 8 | 19, 20 twice and its last line |": (
+        [("Undecided", "Undecided")], ["W-how-8"], []),
+    "| Passed / undecided | 9, today's cancellation text with 8's changes, 10, 12, 15, 18 | 19; delay 21 to 25; "
+    "cancellation 20 |": (
+        [("Passed", "Undecided")], ["W-how-9", *FIRST_CANCELLATION, *DELAY_STEPS, "W-how-15"], ["W-how-18"]),
+    "| Failed / undecided | 8 | 19; delay 21 to 25; cancellation 20 |": (
+        [("Failed", "Undecided")], ["W-how-8"], []),
+    "| Undecided / failed | 8 | 19; delay 20; cancellation 21 to 25 |": (
+        [("Undecided", "Failed")], ["W-how-8"], []),
+    "| Passed / failed | as passed / undecided, 9's second form | 19; both 21 to 25 |": (
+        [("Passed", "Failed")], ["W-how-9", *FIRST_CANCELLATION, *DELAY_STEPS, "W-how-15"], ["W-how-18"]),
+    "| Passed / passed | 9's last form, 11, 10, 12, 15, 17, 18 | 19; both 21 to 25 |": (
+        [("Passed", "Passed")], ["W-how-9", *CANCELLATION_STEPS, *DELAY_STEPS, "W-how-15"], ["W-how-17", "W-how-18"]),
+    "| Failed or undecided / passed | 9 changed round, 11, 14, 12, 15, 17 | 19; 21 to 25 for a decided half, 20 for "
+    "one that is not |": (
+        [("Failed", "Passed"), ("Undecided", "Passed")],
+        ["W-how-9", *CANCELLATION_STEPS, "W-how-14", "W-how-15"], ["W-how-17"]),
+    "| Failed / failed | 8 | 19; both 21 to 25 |": (
+        [("Failed", "Failed")], ["W-how-8"], [])}
+
+
+def of_the_test(half: str, outcome: str, luck: bool) -> list[str]:
+    numbers = [20] if outcome == "Undecided" else [21, 22, *([23] if luck else []), 24, 25]
+    return [f"W-how-{n} {half}" for n in numbers]
+
+
+def test_the_lines_are_the_words_documents_table():
+    """Row by row, and the table in the document still reads so: a row changed there fails here."""
+    document = (Path(__file__).parent.parent / "docs" / "forecast-model-words.md").read_text(encoding="utf-8")
+    table = document[document.index("### Which lines stand in which state"):document.index("## W-mean:")]
+    assert [line for line in table.splitlines() if line.startswith("|")][2:] == list(ROWS)
+    assert "\n13 and 16 join when a half in the slot kept the weather.\n" in table
+    rows = {state: row for states, *row in ROWS.values() for state in states}
+    assert len(rows) == 9  # every pair of outcomes
+    for name, verdicts in STATES.items():
+        chance, counted = rows[outcomes(verdicts)]
+        uses = any(v.passed and v.weather_kept for v in verdicts)
+        luck = {v.half: v.luck for v in verdicts}
+        chance = [*chance[:-1], *(["W-how-13"] if uses else []), chance[-1]]
+        test = ["W-how-19", *(line for half, outcome in zip(BOTH, outcomes(verdicts))
+                              for line in of_the_test(half, outcome, luck.get(half, False)))]
+        last = [] if verdicts else ["W-how-20 both"]
+        assert forecast.lines(how_facts(*verdicts)) == (
+            *(["W-how-16"] if uses else []), *chance, *test, *last, *counted), name
+
+
+def test_the_level_line_stands_by_who_was_ahead_whatever_the_range():
+    for ahead, luck, stands in (("level", True, True), ("level", False, True), ("model", False, False),
+                                ("blend", False, False), ("model", True, True), ("blend", True, True)):
+        facts = how_facts(made_up("delays", FAIL, ahead=ahead, luck=luck))
+        assert ("W-how-23 delays" in forecast.lines(facts)) is stands
+
+
+# --- the page in every state, word for word: the lines themselves are held in tests/test_timeline_words.py
+
+TODAY = SECTIONS["How a flight's chance is worked out"]
+OPENED, HISTORIES, OWN, AIRLINES, WHY, TIME_LEFT, NOT_ZERO, DELAY_TOO, CANNOT = TODAY
+SHARES = " Among departures that flew, about 8% were delayed an hour or more. Among arrivals, about 5%."
+
+
+def said(pair: tuple[str, str]) -> str:
+    return " ".join(pair)
+
+
+def swap(paragraph: str, *changes: tuple[str, str]) -> str:
+    """A paragraph of today's with these sentences changed, each found once."""
+    for old, new in changes:
+        assert paragraph.count(old) == 1, old
+        paragraph = paragraph.replace(old, new)
+    return paragraph
+
+
+def chance_text(verdicts) -> list[str]:
+    """What "How a flight's chance is worked out" says, by the document's table."""
+    passed = {v.half: v for v in verdicts if v.passed}
+    weathered = tuple(half for half in BOTH if half in passed and passed[half].weather_kept)
+    why = swap(WHY, ("They haven't been tested yet.", words.LEARNED))
+    if not passed:
+        return [OPENED, swap(HISTORIES, ("The site doesn't look at the weather or the news.", words.NO_WEATHER)), OWN,
+                AIRLINES, why, TIME_LEFT, NOT_ZERO, DELAY_TOO,
+                swap(CANNOT, ("A tested version is planned to take this one's place.", words.NEW_WRITTEN))]
+    decided_, new = {v.half for v in verdicts}, tuple(half for half in BOTH if half in passed)
+    out = [OPENED, words.two_ways(new, len(new) == 1 and len(decided_) == 2)]
+
+    def steps(half: str, first: list, count: str) -> list[str]:
+        w, night = STARTED.weights[half], TONIGHT[half]
+        rest = [words.total_right(count, night.level)] + (
+            [words.weather_step(night.yes, night.no)] if half in weathered else [])
+        return [said(words.IN_STEPS[half]), *map(said, [*first, *rest])]
+    if "cancellations" in passed:
+        w = STARTED.weights["cancellations"]
+        soon = TIME_LEFT.removeprefix("Then, how soon the flight leaves. ")
+        out += [*steps("cancellations", words.cancellation_steps("1.7%", *w, soon), "four"),
+                swap(NOT_ZERO, ("A chance is never zero.", words.NEVER_ZERO)),
+                said(words.weights_from("cancellations", *w))]
+    else:
+        out += [f"It only counts what the airport's list has shown. {words.CANCELLATION_ALONE}", OWN, AIRLINES, why,
+                TIME_LEFT, NOT_ZERO]
+    if "delays" in passed:
+        w = STARTED.weights["delays"]
+        out += [*steps("delays", words.delay_steps(SHARES, *w), "three"), f"{words.DELAY_FLAT} {words.DELAY_CAP}",
+                said(words.weights_from("delays", *w))]
+    else:
+        out.append(f"{said(words.FIRST_DELAY)} {words.DELAY_FLAT}")
+    news = [("And the numbers know nothing about the news or the weather.", words.news(weathered))] if weathered else []
+    return out + ([said(words.bad_weather_means(60, 1000, 1))] if weathered else []) + [
+        swap(CANNOT, ("This is a simple first version, and the record only goes back to 27 October 2026.",
+                      words.record_since("27 October 2026")), *news,
+             (" A tested version is planned to take this one's place.", ""))]
+
+
+def half_text(half: str, v: trial.Verdict | None, first: bool, last: bool, cut: bool) -> list[str]:
+    """What the test's section says of one half. `first` and `last` are its place among the decided ones, `cut` whether
+    the line on flights at the cut is this half's to say."""
+    if v is None:
+        return [said(words.undecided(half, *trial.NEED[half]))]
+    luck = v.luck or v.ahead == "level"
+    heads = "".join(words.table_columns(half))
+    rows = ["".join([band, f"{a:,}", words.table_cell(b, a, 10), f"{c:,}", words.table_cell(d, c, 10)])
+            for band, (a, b, c, d) in zip(words.BANDS, TABLES[half].rows, strict=True)]
+    lead, *rest = words.how_to_read(half, 10, date(2027, 2, 1))
+    return [said(words.verdict(half, v.passed, words.verdict_day(v.board_time))),
+            words.took_in(half, v.flights, v.close, v.happened),
+            said(words.total_result(half, v.total, v.happened, v.gaps, 2 * v.se)),
+            said(words.error_result(v.error_lower, v.errors)),
+            said(words.tenth_result(half, v.tenth_holds, v.tenth_size, v.tenth)),
+            *([words.AN_ERROR] if first else []), *([words.AT_THE_CUT] if cut else []),
+            *([words.luck_line(v.ahead)] if luck else []),
+            said(words.weather_result(v.weather_kept, v.weather)), words.table_title(half),
+            words.table_counted(NIGHT - timedelta(hours=48)), heads, *rows, *([said(lead), *rest] if last else [])]
+
+
+def the_test_text(verdicts) -> list[str]:
+    stand = {v.half: v for v in verdicts}
+    order = [half for half in BOTH if half in stand]
+    parts = [half for half in order if any(x.denominator > 1 for x in stand[half].tenth)]
+    out = [*words.what_is_tested(date(2027, 1, 31), date(2027, 2, 1), "forecast-v1")]
+    for half in BOTH:
+        out += half_text(half, stand.get(half), order[:1] == [half], order[-1:] == [half], parts[:1] == [half])
+    return out + ([] if stand else [words.BOTH_FIRST])
+
+
+@pytest.mark.parametrize("name", STATES)
+def test_every_made_up_verdict_builds_its_page(name):
+    """The 72 states and the one with both halves undecided. The two sections that hang on a verdict, "What the numbers
+    mean" and the opening are the ones their state calls for, whole and in order; the other sections differ from
+    today's only where the document says so. Nothing on the page trips the upload check's word rules."""
+    verdicts = STATES[name]
+    page = how(facts=how_facts(*verdicts))
+    sections = how_sections(page)
+    passed = {v.half: v.passed for v in verdicts}
+    weathered = tuple(half for half in BOTH if any(v.half == half and v.passed and v.weather_kept for v in verdicts))
+    assert list(sections) == [*HEADINGS[:3], "The test of the new version", *HEADINGS[3:8], "Four signs being tested",
+                              *HEADINGS[9:]]
+    assert sections["How a flight's chance is worked out"] == " ".join(chance_text(verdicts))
+    assert sections["The test of the new version"] == " ".join(the_test_text(verdicts))
+    means = words.numbers_mean({half: passed.get(half) for half in BOTH}, weathered)
+    assert sections[words.MEANS] == " ".join(said(pair) for pairs in means for pair in pairs)
+    assert f"<h1>How this works</h1>\n<p>{html.escape(words.how_opening(weathered))}</p>\n<section" in page
+
+    was = {heading: " ".join(SECTIONS[heading]) for heading in SECTIONS}
+    counted = was["The table for all flights, and who is counted"]
+    if passed.get("cancellations"):
+        counted = swap(counted, ("A flight's own page doesn't wait. Its counts, for the flight number and for its "
+                                 "airline, take in every flight whose ending is known:", words.DO_NOT_WAIT),
+                       ("For up to 3 days, that can make an airline's figure too high.", words.DOES_WAIT))
+    if passed.get("delays"):
+        last = words.DOES_WAIT if passed.get("cancellations") else "that can make an airline's figure too high."
+        counted = swap(counted, (last, f"{last} {words.DELAY_COUNTS}"))
+    over = len(verdicts) == 2 and not any(v.weather_kept for v in verdicts)
+    source = words.weather_source(over, "Weather data by Open-Meteo.com", "CC BY 4.0")
+    assert sections["The table for all flights, and who is counted"] == counted
+    assert sections["Where the information comes from"] == swap(
+        was["Where the information comes from"],
+        ("Everything on this site is worked out from those saved versions.", words.FROM_SAVED),
+        ("for anyone who wants to look it up. ", f"for anyone who wants to look it up. {source} "))
+    assert sections["How sure the numbers are"] == swap(
+        was["How sure the numbers are"],
+        ("It's a mix of three histories, using the numbers 14 and 100, which haven't been tested yet.", words.A_MIX),
+        ("In place of a range, the “Worked out from” line at the top of a flight's page says what the chance rests on:",
+         words.RESTS_ON))
+    assert sections["How it's built"] == swap(
+        was["How it's built"], ("This site shows only what is worked out from them.", words.NEVER_SAVED),
+        ("The same data always gives the same pages, byte for byte: the build uses no clock and no random numbers.",
+         words.OWN_FILES),
+        ("The mix behind a flight's chance is separate code and no part of that freeze.",
+         words.both_fixed("forecast-v1")))
+    assert sections["Four signs being tested"] == was["What is being tested next"]
+    for heading in ("What “cancelled”, “delayed” and “notice” mean", "What the labels mean", "Gaps in the records"):
+        assert sections[heading] == was[heading]
+
+    assert hits("how it works", page) == []
+    assert "{" not in page and "}" not in page and not re.search(r"\bNone\b(?! will be used)", page)
+    tree(page)  # every element closed
+
+
+def test_a_verdicts_page_is_made_from_its_file_alone():
+    """What the first night prints is what every later night reads back: the verdict's own bytes hold all its lines."""
+    for name, verdicts in STATES.items():
+        read = [trial.read_verdict(trial.body(v)) for v in verdicts]
+        assert how(facts=how_facts(*read)) == how(facts=how_facts(*verdicts)), name
+
+
+def test_the_bold_starts_the_lists_and_the_links_of_a_decided_page():
+    page = how(facts=how_facts(made_up("delays", PASS), made_up("cancellations", FAIL)))
+    chance, test = (page[page.index(f"<h2>{heading}</h2>"):page.index(f"<h2>{after}</h2>")] for heading, after in (
+        ("How a flight's chance is worked out", "The test of the new version"),
+        ("The test of the new version", "The table for all flights, and who is counted")))
+    assert [html.unescape(b) for b in re.findall(r"<b>(.*?)</b>", chance)][-10:] == [
+        "A chance is never zero.", "The chance of a delay is worked out in steps.", "All flights.", "The airline.",
+        "The flight number.", "Making the total right.", "The weather.", "Where 20 and 100 come from, for the chance "
+        "of a delay.", "What bad weather means here.", "What this can't do yet."]
+    assert [html.unescape(b) for b in re.findall(r"<b>(.*?)</b>", test)] == [
+        "Delays: the new version passed, on 27 March 2027.", "The total: passed.", "The average error: passed.",
+        "The highest chances: passed.", "The weather stayed in.", "Delays: the chances given, and what happened",
+        "Cancellations: the new version did not pass, on 4 April 2027.", "The total: not passed.",
+        "The average error: not passed.", "The highest chances: not passed.", "The weather stayed in.",
+        "Cancellations: the chances given, and what happened", "How to read it."]
+    lists_ = re.findall(r"<(ul|ol)>\n(.*?)\n</\1>", chance + test, re.S)
+    assert [(kind, body.count("<li>")) for kind, body in lists_] == [("ol", 5), ("ul", 3), ("ul", 3)]
+    tagged = f'<a href="{words.CODE_URL}/tree/forecast-v1">forecast-v1</a>'
+    assert page.count(f"in public, in the code tagged {tagged}. It is judged") == 1
+    assert page.count(f"are fixed in the code tagged {tagged}.</p>") == 1
+    assert page.count('<a href="https://open-meteo.com/">Weather data by Open-Meteo.com</a>, under the '
+                      '<a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a> licence. This site changes the '
+                      "data: it takes") == 1
+    footer = page[page.index("<footer>"):]
+    assert "eather" not in footer  # no chance stands on this page, so its footer owes no credit
+
+
+def test_a_half_that_is_not_new_shows_no_level_and_no_weather_number():
+    """The two numbers of tonight are those of the version that gives the chance; a half that failed or is undecided has
+    none to show, and the page is not even given them."""
+    for verdicts in ((), (made_up("delays", FAIL),), (made_up("delays", FAIL), made_up("cancellations", FAIL))):
+        facts = how_facts(*verdicts)
+        assert facts.delays.figures is None and facts.cancellations.figures is None
+        page = text(how(facts=facts))
+        assert "Making the total right" not in page and "is multiplied by" not in page
+    facts = how_facts(made_up("delays", PASS), made_up("cancellations", FAIL))
+    assert facts.delays.figures == TONIGHT["delays"] and facts.cancellations.figures is None
+    page = text(how(facts=facts))
+    assert page.count("When this page was last updated, it was 1.06.") == page.count("Making the total right.") == 1
+    assert page.count("is multiplied by 1.4. If it isn't, by 0.98.") == 1
+    # a pass without the weather shows its level and no weather number; one whose figure is not on yet, two ones
+    page = text(how(facts=how_facts(made_up("cancellations", PASS, kept=False))))
+    assert "it was 1.13." in page and "If bad weather is expected" not in page
+    off = TONIGHT | {"delays": Figures(1.0, 1.0, 1.0, False)}
+    page = text(how(facts=how_facts(made_up("delays", PASS), figures=off)))
+    assert ("it was 1. The weather. If bad weather is expected at either airport, the chance is multiplied by 1. If it "
+            "isn't, by 1. These two") in page
+
+
+def test_an_undecided_half_shows_no_result_and_no_table():
+    """Not even one it were handed: nothing says how an undecided half is doing."""
+    for half, other in (BOTH, BOTH[::-1]):
+        facts = how_facts(made_up(other, PASS))
+        assert (getattr(facts, half).verdict, getattr(facts, half).table) == (None, None)
+        given = dataclasses.replace(facts, **{half: dataclasses.replace(getattr(facts, half), table=TABLES[half])})
+        page = how(facts=given)
+        assert page == how(facts=facts)
+        name = half.capitalize()
+        assert page.count("The test took in") == page.count("<table") == page.count("Counted up to ") == 1
+        test = how_sections(page)["The test of the new version"]
+        assert test.count(f"{name}: ") == 1 and f"{name}: not decided yet. The test needs at least" in test
+    page = how(facts=how_facts())
+    assert "<table" not in page and "The test took in" not in page and "average error was" not in page
+
+
+def test_the_results_stay_and_the_table_grows():
+    """A verdict's figures are its night's. On a later night, with the same verdicts, the table and the line that says
+    up to when it counts are all that moves."""
+    verdicts = made_up("delays", PASS, luck=True), made_up("cancellations", FAIL)
+    before = how(facts=how_facts(*verdicts))
+    grown = {half: trial.Table(tuple((a + 9, b + 1, c + 9, d + 1) for a, b, c, d in found.rows), found.flights + 63)
+             for half, found in TABLES.items()}
+    after = how(facts=how_facts(*verdicts, night=NIGHT + timedelta(days=1), tables=grown))
+
+    def less(page: str) -> tuple[str, list[str]]:
+        moving = r'<p>Counted up to .*?</p>|<table class="accuracy">.*?</table>'
+        return re.sub(moving, "", page, flags=re.S), re.findall(moving, page, re.S)
+    (stays, moved), (stays_after, moved_after) = less(before), less(after)
+    assert stays == stays_after and len(moved) == len(moved_after) == 4
+    assert all(a != b for a, b in zip(moved, moved_after))
+    assert "Counted up to early on 10 April." in before and "Counted up to early on 11 April." in after
+
+
+def test_the_table_of_a_half():
+    page = how(facts=how_facts(made_up("delays", FAIL)))
+    [table] = re.findall(r'<div class="table-card">\n<table class="accuracy">\n(.*?)\n</table>\n</div>', page, re.S)
+    assert cells(table) == [
+        ["The chance given", "First version: flights", "First version: delayed", "New version: flights",
+         "New version: delayed"],
+        ["under 1%", "310", "2", "412", "3"], ["1% to 2%", "1,480", "19 (1.3%)", "1,733", "24 (1.4%)"],
+        ["2% to 5%", "7,210", "262 (3.6%)", "6,905", "229 (3.3%)"],
+        ["5% to 10%", "8,460", "498 (5.9%)", "7,990", "455 (5.7%)"],
+        ["10% to 20%", "4,180", "371 (8.9%)", "4,310", "391 (9.1%)"],
+        ["20% to 50%", "960", "101 (10.5%)", "1,210", "135 (11.2%)"], ["50% or more", "40", "9", "80", "25 (31.3%)"]]
+
+
+def test_the_shared_lines_stand_once():
+    """With both halves decided: what an error is under the first half's results, how to read the table under the second
+    table. The line on flights at the cut stands once, under the first half with a count that is not whole."""
+    whole = dict(tenth=(Fraction(300), Fraction(217)))
+    part = dict(tenth=(Fraction(181, 3), Fraction(48)))
+
+    def order(*verdicts: trial.Verdict) -> list[str]:
+        test = how_sections(how(facts=how_facts(*verdicts)))["The test of the new version"]
+        marks = {"error": words.AN_ERROR, "cut": words.AT_THE_CUT, "read": "How to read it.",
+                 "once": "Each flight is in the table once", "both": "Both versions are still worked out",
+                 "delays": "Delays: the new version", "cancellations": "Cancellations: the new version",
+                 "delays' table": "Delays: the chances given",
+                 "cancellations' table": "Cancellations: the chances given"}
+        found = [(m.start(), mark) for mark, words_ in marks.items() for m in re.finditer(re.escape(words_), test)]
+        return [mark for _, mark in sorted(found)]
+    delays, cancellations = made_up("delays", PASS), made_up("cancellations", PASS)
+    under = ["read", "once", "both"]
+    assert order(delays, cancellations) == [
+        "delays", "error", "cut", "delays' table", "cancellations", "cancellations' table", *under]
+    assert order(made_up("delays", PASS, **whole), cancellations) == [
+        "delays", "error", "delays' table", "cancellations", "cancellations' table", *under]
+    assert order(made_up("delays", PASS, **whole), made_up("cancellations", PASS, **part)) == [
+        "delays", "error", "delays' table", "cancellations", "cut", "cancellations' table", *under]
+    assert order(delays, made_up("cancellations", PASS, **part)).count("cut") == 1
+    assert order(delays) == ["delays", "error", "cut", "delays' table", *under]
+    assert order(cancellations) == ["cancellations", "error", "cancellations' table", *under]
+
+
+def test_the_weather_is_over():
+    """W-how-2's second form, once both verdicts left the weather out, and on no page before."""
+    changed, changes = "This site changed the data: it took", "This site changes the data: it takes"
+    for name, verdicts in STATES.items():
+        over = len(verdicts) == 2 and not any(v.weather_kept for v in verdicts)
+        facts = how_facts(*verdicts)
+        page = text(how(facts=facts))
+        assert facts.weather_over is over and page.count(changed) == over and page.count(changes) == (not over), name
+        assert page.count("The test left the weather out.") == over
+
+
+@pytest.mark.parametrize("delays, cancellations, opening, news, means", [
+    (True, False, "For the chance of a delay, it also looks at the weather expected.",
+     "Only the chance of a delay looks at the weather", "The chance of a delay also depends on"),
+    (False, True, "For the chance of being cancelled, it also looks at the weather expected.",
+     "Only the chance of being cancelled looks at the weather", "The chance of being cancelled also depends on"),
+    (True, True, " It also looks at the weather expected.", "They look at the weather only as a yes or no",
+     "Both chances also depend on"),
+])
+def test_two_passes_and_the_weather_kept_by_one(delays, cancellations, opening, news, means):
+    """Each line on the weather names the chance that uses it, and only its steps have the weather's."""
+    page = text(how(facts=how_facts(made_up("delays", PASS, kept=delays),
+                                    made_up("cancellations", PASS, kept=cancellations))))
+    assert all(page.count(line) == 1 for line in (opening, news, means, "What bad weather means here."))
+    assert page.count("is multiplied by 1.4. If") == delays and page.count("is multiplied by 1.75. If") == cancellations
+    assert page.count("Both chances come from the new version, which passed its test.") == 1
+    assert page.count("Both chances come from a newer version, which passed its test.") == 1
+
+
+def test_the_dates_of_the_test_are_israels(israeli_machine):
+    """The start as a day, the day before it as the one the rules were fixed on, the verdict's and the close by the
+    Israel day of each instant."""
+    facts = how_facts(made_up("delays", PASS, close=datetime(2027, 3, 24, 22, 30),
+                              board_time=datetime(2027, 3, 26, 22, 30)))
+    assert (facts.start, facts.fixed_on, facts.tag) == (date(2027, 2, 1), date(2027, 1, 31), "forecast-v1")
+    assert facts.upto == NIGHT - timedelta(hours=48)
+    test = how_sections(how(facts=facts))["The test of the new version"]
+    assert "Delays: the new version passed, on 27 March 2027." in test and "scheduled up to 25 March 2027." in test
+    assert "were fixed on 31 January 2027, in public" in test and "on or after 1 February 2027. So none" in test
+
+
+def test_the_limits_and_the_weights_are_the_recipes():
+    recipe = dataclasses.replace(STARTED, limits=Limits(75, 800, 2), weights={
+        "delays": Weights(airline=200, number=5), "cancellations": Weights(airline=10, number=500)})
+    page = text(how(facts=how_facts(made_up("delays", PASS), made_up("cancellations", PASS), recipe=recipe)))
+    assert "gusts of wind of 75 km/h or more, visibility under 800 metres, or 2 cm of snow or more in all" in page
+    assert "the airline has 200 more of them" in page and "it has 5 more flights, delayed" in page
+    assert "the airline has 10 more flights, cancelled" in page and "it has 500 more flights, cancelled" in page
+    assert "Where 5 and 200 come from, for the chance of a delay." in page
+    assert "Where 500 and 10 come from, for the chance of being cancelled." in page
+
+
+def test_without_a_start_how_this_works_is_todays():
+    """Byte for byte the page the code before these lines made (commit f9bf72a), for a caller that hands it no facts."""
+    assert forecast.how(dataclasses.replace(NO_CHANCES, recipe=NEW)) is None
+    page = how([GAP, LATER_GAP], facts=None)
+    assert hashlib.sha256(page.encode()).hexdigest() == (
+        "fe3d523bcd76adf5a1659064fd406728e70b0b9069d79e34b0e301c92ad5aaae")
+    assert how([GAP, LATER_GAP]) == page
+
+
+def test_the_footers_estimates_line_changes_with_the_start():
+    """One argument, on every kind of page: today's line without it."""
+    fs = [flight("up", AHEAD, outcome="open")]
+    before, now = f"<p>{words.ESTIMATES} <a href", f"<p>{words.estimates(True)} <a href"
+    made = {"layout": lambda **kw: views.layout("t", "", "", LAST_FETCH, **kw),
+            "front": lambda **kw: front(**kw), "flight": lambda **kw: page_of(*fs, **kw),
+            "day": lambda **kw: views.day_page(DayInfo(DAY, 1, 0, 0, "past", False), [], LAST_FETCH, **kw),
+            "cancelled": lambda **kw: views.cancellations_page([], LAST_FETCH, **kw)}
+    for name, page in made.items():
+        assert page().count(before) == 1 and now not in page(), name
+        assert page(started=True) == page().replace(before, now), name  # and nothing else on it
+    assert how().count(before) == 1 and now not in how()
+    assert how(facts=how_facts()).count(now) == 1 and before not in how(facts=how_facts())
+
+
 # --- front page (docs/site-redesign.md, "Front page"; docs/flight-lookup.md, "Front page: the table", "Front page: the
 # total" and "Pages", Front page) --------------------------------------------------------------------------------
 
@@ -2564,12 +3054,14 @@ def told(rs: list, i: int) -> tuple:
     return rs[i], flights.page_title(rs)
 
 
-def front(ap=AP, s=None, story="TO 3459", recent=None, chart_days=None, all_days=None, data=None, last=LAST_FETCH):
+def front(ap=AP, s=None, story="TO 3459", recent=None, chart_days=None, all_days=None, data=None, last=LAST_FETCH,
+          **kw):
     story_ = told(to3459_rows(), 1) if story == "TO 3459" else story
     return views.front_page(summary_of(ap) if s is None else s, ap, story_,
                             recent_default() if recent is None else recent,
                             CHART_DAYS if chart_days is None else chart_days,
-                            ALL_DAYS if all_days is None else all_days, entries() if data is None else data, last)
+                            ALL_DAYS if all_days is None else all_days, entries() if data is None else data, last,
+                            **kw)
 
 
 def unknown_only_front():

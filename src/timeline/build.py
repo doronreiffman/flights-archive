@@ -144,17 +144,6 @@ def render(table: list[dict], obs: list[dict], snaps: list[dict], *, inputs: Fol
     summary = display.summary(table, obs, snaps)
     story = flights.featured(flights_, censored)
     told = None if story is None else (story, flights.page_title(by_page[story.page]))  # its flight page's title
-    files = {"index.html": views.front_page(summary, records.airport, told,
-                                            flights.recent_cancellations(flights_), chart_days, infos,
-                                            flights.search_entries(rows), last_check)}
-    files["how-it-works.html"] = views.how_it_works_page(summary, records.airport, ATTRIBUTION,
-                                                         gaps, record.TAG, record.COUNTING_START, last_check)
-    files["cancellations.html"] = views.cancellations_page(flights_, last_check)
-    by_day: dict[date, list[flights.ListFlight]] = {}
-    for fl in flights_:
-        by_day.setdefault(fl.day, []).append(fl)
-    for info in infos:
-        files[f"day/{info.day:%Y-%m-%d}.html"] = views.day_page(info, by_day[info.day], last_check)
     partners, others = flights.partners(flights_, table), flights.others(flights_)
     # Each page's flights (C1), and the airlines whose partner lines take the fallback: a partner line names the
     # airline a page's flight is grouped under (C8) by its spoken name, and one with no kept name by the airport's own
@@ -167,12 +156,28 @@ def render(table: list[dict], obs: list[dict], snaps: list[dict], *, inputs: Fol
                        if airline != page_rows[0].airline and names.spoken(airline) is None})
     worked_out = forecast.work_out(now, days_ahead(by_page, page_flights, last_check),
                                    inputs if recipe.on else Folder(None), recipe)
+    # What "How this works" tells of the forecast model's test, from its start on; and with that start the line at the
+    # foot of every page changes, so every page is told of it.
+    facts = forecast.how(worked_out)
+    started = facts is not None
+    files = {"index.html": views.front_page(summary, records.airport, told,
+                                            flights.recent_cancellations(flights_), chart_days, infos,
+                                            flights.search_entries(rows), last_check,
+                                            weather=started and bool(facts.weathered), started=started)}
+    files["how-it-works.html"] = views.how_it_works_page(summary, records.airport, ATTRIBUTION, gaps, record.TAG,
+                                                         record.COUNTING_START, last_check, facts)
+    files["cancellations.html"] = views.cancellations_page(flights_, last_check, started)
+    by_day: dict[date, list[flights.ListFlight]] = {}
+    for fl in flights_:
+        by_day.setdefault(fl.day, []).append(fl)
+    for info in infos:
+        files[f"day/{info.day:%Y-%m-%d}.html"] = views.day_page(info, by_day[info.day], last_check, started)
     for page, page_rows in sorted(by_page.items()):
         airline = views.page_flight(page_rows, last_check, page_flights[page]).airline
         shown_there = forecast.page(worked_out, key(page_rows[0]), airline, page_rows,
                                     views.said(page_rows, airline, records.published), summary.first_record)
         files[page] = views.flight_page(page_rows, partners, others, last_check, records, page_flights[page], by_id,
-                                        shown_there)
+                                        shown_there, started)
     for name in ("search.js", "fromhere.js", "style.css"):
         files[name] = (STATIC / name).read_text(encoding="utf-8")
     for name in FONT_FILES:

@@ -21,6 +21,11 @@ from test_timeline_flights import first, flight
 from test_timeline_words import israeli_machine  # noqa: F401  (a fixture: run as on the owner's Mac)
 from timeline import blend, build, check, counting, flights, names, sentences, words
 from timeline.check import BANNED
+from timeline.recipe import LIMITS, Recipe, Weights
+
+# A made-up recipe whose test has started, on the last model of this file: nothing is scored yet.
+STARTED = Recipe({half: Weights(airline=100, number=20) for half in ("delays", "cancellations")}, LIMITS,
+                 datetime(2026, 11, 8, 22))
 
 
 def upload_check(site) -> None:
@@ -738,13 +743,15 @@ def test_the_build_hands_back_the_board_time_and_the_story(tmp_path, site):
     assert build.render(*delay_model(0), recipe=OFF, check_sentences=False).facts.story is None  # no flight cancelled
 
 
-def test_how_it_works_reads_the_figures_the_front_page_reads():
+@pytest.mark.parametrize("recipe", [OFF, STARTED], ids=["no start", "a start"])
+def test_how_it_works_reads_the_figures_the_front_page_reads(recipe):
     """build.render hands "How this works" the front page's figures (docs/flight-lookup.md, "How this works"): on the
     delay model, 200 closed flights that flew, none cancelled and none left out, each first listed 30 hours before its
     time, so in the rows from 24 hours down; one in ten of each direction an hour late, which clears the floor; the
     records' one list made at 02:00 on 10 November in Israel."""
     model = delay_model(0)
-    page = text(build.render(*model, recipe=OFF, check_sentences=False).files["how-it-works.html"])
+    page = text(build.render(*model, recipe=recipe, check_sentences=False).files["how-it-works.html"])
+    assert (words.THE_TEST in page) is (recipe is STARTED)
     delay = blend.records(*model).airport.delay
     assert ("Among departures that flew, about 10% were delayed an hour or more. Among arrivals, about 10%. "
             "What this can't do yet. This is a simple first version, and the record only goes back to 10 November "

@@ -7,14 +7,15 @@ are scored, whether a half's test has closed and its verdict are trial.py's. Thi
 inputs.Folder, hands them on, and keeps what comes back. Two rules are here all the same, held by what they return
 (tests/test_forecast_free_rules.py): which chance a page shows after a verdict (`slot`), and when the weather is asked
 for no more (`fetch_over`). It also gathers what a page says of the chances it shows (`page`): whose history each rests
-on, by the counts the chance itself was worked out from, and where the weather raised one. All times are naive UTC; no
-clock.
+on, by the counts the chance itself was worked out from, and where the weather raised one; and what "How this works"
+tells of the two halves once their test has started (`how`), with which of the approved lines stand (`lines`). All
+times are naive UTC; no clock.
 """
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from types import MappingProxyType
 from typing import NamedTuple
 
@@ -22,7 +23,7 @@ from . import airports, blend, chances, pooled, trial, weather, words
 from .flights import Row
 from .inputs import Folder
 from .pooled import CANCELLATIONS, DELAYS
-from .recipe import HALVES, Recipe, Weights
+from .recipe import HALVES, Limits, Recipe, Weights
 from .weather import Hours
 from .words import Basis, History, WeatherNote
 
@@ -226,3 +227,82 @@ def page(result: Result, key: blend.Key, airline: str, rows: Sequence[Row], spok
                replace(delay, ahead=False)),
         weather={fid: ahead[fid].flag.value for fid in used},
         notes={fid: note for fid, note in notes.items() if note is not None})
+
+
+# --- what "How this works" is given -------------------------------------------------------------------
+
+@dataclass(frozen=True)
+class HalfFacts:
+    """One half's chance on the site and its test. An undecided half has no verdict, table or figures, so nothing here
+    can say how it is doing."""
+    half: str
+    weights: Weights
+    slot: str  # which of a Three's chances the site shows
+    verdict: trial.Verdict | None  # its figures are the deciding night's and never move
+    table: trial.Table | None  # tonight's, once decided
+    figures: pooled.Figures | None  # tonight's level and weather numbers, only while the new version holds the slot
+
+
+@dataclass(frozen=True)
+class HowFacts:
+    """What the page tells of the two versions and the test between them, once the test has a start."""
+    tag: str
+    fixed_on: date  # the Israel day before the start, which is the first midnight after the tag was pushed
+    start: date
+    upto: datetime  # naive UTC: every flight scheduled by then is closed, and so may be in a table
+    limits: Limits
+    weather_over: bool  # whether the weather is asked for no more
+    delays: HalfFacts
+    cancellations: HalfFacts
+
+    @property
+    def halves(self) -> tuple[HalfFacts, HalfFacts]:
+        return self.delays, self.cancellations
+
+    @property
+    def weathered(self) -> tuple[str, ...]:
+        """The halves whose new version gives the site's chance and kept the weather."""
+        return tuple(h.half for h in self.halves if h.slot == "model")
+
+
+def how(result: Result) -> HowFacts | None:
+    """The night's facts for the page. None without a start: the page, and every footer, is then as it was before there
+    was a test."""
+    start = result.recipe.start
+    if start is None:
+        return None
+
+    def of(half: str) -> HalfFacts:
+        held = slot(result, half)
+        return HalfFacts(half, result.recipe.weights[half], held, result.verdicts.get(half), result.tables.get(half),
+                         None if held == "blend" else result.figures[half])
+
+    first_day = words.il_time(start).date()
+    return HowFacts(tag=result.recipe.version, fixed_on=first_day - timedelta(days=1), start=first_day,
+                    upto=result.pooled_.closed_until, limits=result.recipe.limits,
+                    weather_over=fetch_over(result.verdicts), delays=of(DELAYS), cancellations=of(CANCELLATIONS))
+
+
+def lines(facts: HowFacts) -> tuple[str, ...]:
+    """Which of W-how-8 to W-how-25 stand on the page, in its order, by the ids of docs/forecast-model-words.md ("Which
+    lines stand in which state"). A line on one half alone ends in the half's name; "W-how-8 cancellations" is the first
+    version's text on that chance alone, and "W-how-20 both" the last line of W-how-20."""
+    new = {h.half for h in facts.halves if h.slot != "blend"}
+    if not new:
+        chance = ["W-how-8"]
+    else:
+        chance = ["W-how-9",
+                  *(["W-how-11", "W-how-12 cancellations"] if CANCELLATIONS in new else ["W-how-8 cancellations"]),
+                  *(["W-how-10", "W-how-12 delays"] if DELAYS in new else ["W-how-14"]),
+                  *(["W-how-13"] if facts.weathered else []), "W-how-15"]
+    test = ["W-how-19"]
+    for h in facts.halves:
+        if h.verdict is None:
+            test.append(f"W-how-20 {h.half}")
+        else:
+            luck = h.verdict.luck or h.verdict.ahead == "level"
+            test += [f"W-how-{n} {h.half}" for n in (21, 22, *((23,) if luck else ()), 24, 25)]
+    if facts.delays.verdict is None and facts.cancellations.verdict is None:
+        test.append("W-how-20 both")
+    return (*(["W-how-16"] if facts.weathered else []), *chance, *test,
+            *(["W-how-17"] if CANCELLATIONS in new else []), *(["W-how-18"] if DELAYS in new else []))

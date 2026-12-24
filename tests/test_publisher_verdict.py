@@ -40,7 +40,7 @@ from test_publisher_forecast import CHANCES, PLACES, RUN, Service, bad, never, p
 from test_publisher_handler import (NOTE, SECOND, STATE, SUMMARY_KEYS, World, next_build, prime_state, site_writes,
                                     state_doc)
 from test_timeline_flights import first, flight, then
-from timeline import airports, blend, chances, forecast, inputs, pooled, trial
+from timeline import airports, blend, chances, check, forecast, inputs, pooled, trial, words
 from timeline.chances import InputError, Three
 from timeline.inputs import chances_key, verdict_key, weather_body, weather_key
 from timeline.recipe import HALVES, LIMITS, Recipe
@@ -111,6 +111,18 @@ def old_chances(delays: tuple[Three, Three] = KEPT, cancellations: tuple[Three, 
     ids = [f"{airline} {n}" for airline in ("LY", "LO", "IZ") for n in range(8)]
     return chance_file(WRITTEN, {fid: delays[not fid.startswith("LY")] for fid in ids},
                        {fid: cancellations[not fid.startswith("IZ")] for fid in ids}, recipe=STARTED)
+
+
+def check_after_the_start(patch: pytest.MonkeyPatch, started: bool = True) -> None:
+    """The upload check asks every page for the estimates line of before the test's start until its own rules follow the
+    start (docs/forecast-model-plan.md, Task 16, which takes this away). Until then a night here with a start gives it
+    the line its pages have."""
+    patch.setitem(check.NOTICES, "estimates line", words.estimates(started))
+
+
+@pytest.fixture(autouse=True)
+def the_check(monkeypatch):
+    check_after_the_start(monkeypatch)
 
 
 @pytest.fixture
@@ -401,6 +413,7 @@ def follows_a_verdict(root: Path, patch: pytest.MonkeyPatch) -> World:
         patch.setattr(module, "load", lambda model_dir: made_model())
     for code, position in PLACES.items():
         patch.setitem(airports.POSITIONS, code, position)
+    check_after_the_start(patch)
     world = World(config(root), model_bucket(small_model(root)), MemorySiteBucket(),
                   MemoryBucket(STATE_BUCKET, {OLD: old_chances()}))
     stored(world.state, "delays")
@@ -457,6 +470,7 @@ def test_the_verdicts_are_read_only_once_there_is_a_start(world, recipe, reads):
 def test_with_no_start_nothing_is_scored(world, bars, monkeypatch, mode):  # noqa: F811
     """A rehearsal: the chances are stored, and the test's one function is never asked."""
     bars(delays=1, cancellations=1)
+    check_after_the_start(monkeypatch, started=False)
     monkeypatch.setattr(trial, "decide", never)
     summary = night(world, build=functools.partial(build, recipe=ON), recipe=ON, mode=mode)
     assert ended(summary) == ("not decided", "not decided", "none") and world.mails == []
@@ -602,10 +616,12 @@ def test_the_nights_own_files_change_none_of_its_pages(world, bars, tmp_path):  
     assert again.forecast.taken == () and set(again.forecast.verdicts) == set(HALVES)
 
 
-def test_the_table_goes_on_growing_after_the_verdict(world, bars, lists):  # noqa: F811
-    """The night of the 10th decides both halves on the flights of the 7th. The night of the 11th follows the stored
-    verdicts, and its tables hold the flights of the 8th as well."""
+def test_the_table_goes_on_growing_after_the_verdict(world, bars, lists, monkeypatch):  # noqa: F811
+    """The night of the 10th decides both halves on the flights of the 7th, which in Israel run past midnight into the
+    8th: a verdict on one day's flights has no standard error. The night of the 11th follows the stored verdicts, and
+    its tables hold the flights of a day later as well."""
     bars(delays=4, cancellations=4)
+    monkeypatch.setitem(globals(), "DUE", datetime(2026, 12, 7, 21, 50))
     results = []
 
     def building(*args):
@@ -709,17 +725,20 @@ def long_model(late: int, cancelled: int) -> tuple[tuple, bytes]:
     return (table, obs, board((datetime(2026, 11, 20), SPRING))), file
 
 
-def test_nothing_is_said_before_decision_night(world, lists, tmp_path, caplog):  # noqa: F811
+def test_nothing_is_said_before_decision_night(world, lists, tmp_path, caplog, monkeypatch):  # noqa: F811
     """By the real bars, one delayed and one cancelled flight short of them: the night says of the test only that
-    neither half is decided. Its pages, log, ping and summary are those of a rehearsal, which scores nothing. One flight
-    more of each, and both are decided."""
+    neither half is decided. Its pages are those of a night on which no flight is scored, and but for the lines that
+    come with the start, those of a rehearsal; its log, ping and summary are the rehearsal's too. One flight more of
+    each, and both are decided."""
     caplog.set_level(logging.INFO)
 
-    def the_night(name: str, late: int, cancelled: int, recipe: Recipe) -> tuple[World, dict, dict]:
+    def the_night(name: str, late: int, cancelled: int, recipe: Recipe,
+                  scored: bool = True) -> tuple[World, dict, dict]:
         tables, file = long_model(late, cancelled)
         lists(tables)
+        check_after_the_start(monkeypatch, started=recipe is STARTED)
         own = World(replace(world.cfg, work_dir=tmp_path / name), world.models, MemorySiteBucket(),
-                    MemoryBucket(STATE_BUCKET, {chances_key(START + 4 * HOUR): file}))
+                    MemoryBucket(STATE_BUCKET, {chances_key(START + 4 * HOUR): file} if scored else {}))
         results = []
 
         def building(*args):
@@ -736,8 +755,17 @@ def test_nothing_is_said_before_decision_night(world, lists, tmp_path, caplog): 
 
     short, said, result = the_night("one short", 999, 199, STARTED)
     rehearsal, rehearsed, _ = the_night("a rehearsal", 999, 199, ON)
-    assert short.site.objects == rehearsal.site.objects and len(short.site.objects) > 80
-    assert said == rehearsed and short.mails == rehearsal.mails == []
+    unscored, unsaid, _ = the_night("none scored", 999, 199, STARTED, scored=False)
+    assert short.site.objects == unscored.site.objects and said == unsaid
+    was, now = (f"<p>{words.estimates(started)} <a".encode() for started in (False, True))
+    pages, before = dict(short.site.objects), dict(rehearsal.site.objects)
+    how_this_works = pages.pop("how-it-works.html").decode()
+    assert before.pop("how-it-works.html") and len(pages) > 80
+    assert pages == {key: page.replace(was, now) for key, page in before.items()}
+    assert how_this_works.count(": not decided yet.</b> The test needs at least ") == 2
+    assert "The test took in" not in how_this_works and "<table" not in how_this_works
+    assert said | {"bytes": 0} == rehearsed | {"bytes": 0}  # the start's own lines are a few bytes more
+    assert short.mails == rehearsal.mails == []
     assert ended(said) == ("not decided", "not decided", "none")
     assert (result.verdicts, result.taken, result.tables) == ({}, (), {})
     assert not [key for key in short.state.objects if "verdict" in key or "told" in key]
@@ -835,13 +863,14 @@ def test_no_error_text_carries_a_cancellation_figure(tmp_path):
 def test_two_nights_from_a_stored_chance_to_a_verdict(tmp_path, bars):  # noqa: F811
     """The whole way, on parquet tables built from raw lists: the night of the 7th stores its chances, and the night of
     the 11th scores the flights of the 8th by them and takes both verdicts. The verdicts' errors are the ones worked out
-    here from the first night's file."""
+    here from the first night's file. The last flight of each airline leaves after Israel's midnight: a verdict on one
+    day's flights has no standard error."""
     bars(delays=6, cancellations=5)
     listed, night_one = datetime(2026, 12, 4, 6), datetime(2026, 12, 7, 1, 30)
     past = [dict(airline="LH", flight_no="100", sched_local=f"2026-12-0{n % 3 + 1}T{10 + n}:00:00", airport="ATH",
                  city_en="ATHENS") for n in range(9)]  # before the start, so that there is a chance to give
-    due = [dict(airline=airline, flight_no=str(200 + n), sched_local=f"2026-12-08T{9 + n:02}:{minute}:00",
-                airport="ATH", city_en="ATHENS")
+    due = [dict(airline=airline, flight_no=str(200 + n), airport="ATH", city_en="ATHENS",
+                sched_local=f"2026-12-08T{9 + n:02}:{minute}:00" if n < 5 else f"2026-12-09T00:{minute}:00")
            for airline, minute in (("LO", "05"), ("LY", "20"), ("IZ", "40")) for n in range(6)]
     ahead = dict(airline="LH", flight_no="100", sched_local="2026-12-12T12:00:00", airport="ATH", city_en="ATHENS")
 
@@ -863,7 +892,7 @@ def test_two_nights_from_a_stored_chance_to_a_verdict(tmp_path, bars):  # noqa: 
     store(datetime(2026, 11, 28, 6), past, datetime(2026, 12, 3, 6))
     store(listed, [*map(as_it_ended, past), *due], datetime(2026, 12, 6, 12))
     store(night_one, due, datetime(2026, 12, 7, 23))
-    store(datetime(2026, 12, 8, 20), [*map(as_it_ended, due), ahead], datetime(2026, 12, 9, 6))
+    store(datetime(2026, 12, 9, 0), [*map(as_it_ended, due), ahead], datetime(2026, 12, 9, 6))
     store(LAST, [ahead])
 
     world = World(config(tmp_path), None, MemorySiteBucket(), MemoryBucket(STATE_BUCKET))
@@ -890,4 +919,4 @@ def test_two_nights_from_a_stored_chance_to_a_verdict(tmp_path, bars):  # noqa: 
                                     for n in range(3))
         assert v.errors[1] == pytest.approx(blend) and v.weather == pytest.approx(with_and_without)
         assert ended(summary)[HALVES.index(half)] == ("passed" if v.passed else "failed")
-    assert (len(flew), v.close) == (13, datetime(2026, 12, 8, 12, 40))  # the fifth cancelled flight's time
+    assert (len(flew), v.close) == (13, datetime(2026, 12, 8, 22, 40))  # the fifth cancelled flight's time

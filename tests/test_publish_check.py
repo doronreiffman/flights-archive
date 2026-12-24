@@ -80,6 +80,7 @@ def forecast_side(tmp_path_factory) -> Iterator[tuple[dict[str, bytes], dict[str
     with pytest.MonkeyPatch.context() as placed:
         for code, position in PLACES.items():
             placed.setitem(airports.POSITIONS, code, position)
+        verdicts.check_after_the_start(placed)
         world = World(config(root), model_bucket(small_model(root)), MemorySiteBucket(), MemoryBucket(STATE_BUCKET))
         world.night(started_build, fetch=Service(), recipe=STARTED)
         world.night(started_build, fetch=never, recipe=STARTED, mode="dry_run", clock=lambda: NOW + MINUTE)
@@ -389,7 +390,8 @@ def test_the_proof_builds_from_the_listed_inputs(check, forecast_state, forecast
 
 def test_the_proof_can_fail_on_the_stored_files(check, tmp_path, monkeypatch, capsys):
     """On a model whose pages change with them: the two sites are identical when this machine builds from the files the
-    dry run lists, and differ in every flight page when its list lacks the verdict."""
+    dry run lists, and differ in every flight page, the front page and "How this works" when its list lacks the
+    verdict."""
     world = verdicts.follows_a_verdict(tmp_path / "night", monkeypatch)
     verdicts.night(world, never, mode="dry_run", clock=lambda: NOW + MINUTE)
     code, out, err = run_main(check, capsys, world.state, world.models, tmp_path / "all", verdicts.build)
@@ -399,7 +401,8 @@ def test_the_proof_can_fail_on_the_stored_files(check, tmp_path, monkeypatch, ca
     assert len(listed) == len(doc["inputs"]) - 1
     set_dry_run(world.state, doc | {"inputs": listed}, NEXT)
     code, out, err = run_main(check, capsys, world.state, world.models, tmp_path / "without it", verdicts.build)
-    pages = sorted(file["key"] for file in doc["files"] if file["key"].startswith("flight/"))
+    pages = sorted(file["key"] for file in doc["files"]
+                   if file["key"].startswith("flight/") or file["key"] in ("how-it-works.html", "index.html"))
     assert (code, err) == (1, "") and len(pages) > 20
     assert [line for line in out.splitlines() if "differs" in line] == [f"differs: {key}" for key in pages]
 

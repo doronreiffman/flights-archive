@@ -11,7 +11,7 @@ from __future__ import annotations
 from collections.abc import Iterable
 from dataclasses import dataclass
 
-from . import blend, counting, words
+from . import blend, counting
 
 # Sentences 2 to 5, exactly as the site prints them (tests/test_timeline_sentences.py holds them to the page).
 GUARDED: dict[int, str] = {
@@ -23,6 +23,9 @@ GUARDED: dict[int, str] = {
     5: "Then it's adjusted for how soon the flight leaves, because the closer a flight gets, the less likely it is to "
        "be cancelled.",
 }
+# Fewer counted flights than this, two weeks of a daily flight, is what sentence 3's check calls a short history. The
+# first version's own weight is 14 too (blend.NUMBER_WEIGHT); this one stays when a new version leans by another.
+SHORT_HISTORY = 14
 TIME_LEFT_ROWS = (3, 24, 70)  # sentence 5's rows of the "from here" table, in hours: three well apart
 
 
@@ -54,10 +57,10 @@ def first_sight(flights_: list[counting.Flight], by_id: dict[str, dict]) -> Read
 
 
 def short_histories(records: blend.Records) -> Reading:
-    """Sentence 3: of the flight pages (each key of `records.numbers`), those whose number has fewer than 14 flights
-    with a known ending, the count below which a page leans on its airline. Stops under 25%."""
+    """Sentence 3: of the flight pages (each key of `records.numbers`), those whose number has a short history: fewer
+    than 14 flights with a known ending. Stops under 25%."""
     lower = len(records.numbers)
-    upper = sum(t.flights < words.MOSTLY_BELOW_NUMBER for t in records.numbers.values())
+    upper = sum(t.flights < SHORT_HISTORY for t in records.numbers.values())
     return Reading(3, ((upper, lower),), holds=not upper * 4 < lower)
 
 

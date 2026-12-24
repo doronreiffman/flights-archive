@@ -23,7 +23,7 @@ from publisher import open_meteo
 from publisher_helpers import OFF
 from test_forecast_free_rules import verdict
 from test_forecast_weather import reply
-from test_timeline_build import closing_model, delay_model
+from test_timeline_build import closing_model, delay_model, text
 from test_timeline_flights import first, flight, then
 from test_timeline_words import israeli_machine  # noqa: F401  (a fixture: run as on the owner's Mac)
 from timeline import airports, blend, build, chances, check, counting, forecast, pooled, sentences, trial, words
@@ -39,6 +39,7 @@ LAST = datetime(2026, 11, 10)  # the last sighting of busy_model
 RUN = datetime(2026, 11, 9, 12)  # the run of the weather that night reads
 WRITTEN = datetime(2026, 11, 10, 2, 1, 5)
 AB100 = "flight/AB100-D.html"
+HOW = "how-it-works.html"
 SOLD_BY = {("LY", "9102", "D"): "AD", ("AH", "9103", "D"): "AD",  # the pages under a partner
            ("LY", "9614", "D"): "EY", ("LY", "8090", "D"): "UA"}
 CANCELLED = dict(outcome="canceled", cancel_lead_min=600.0, cancel_lead_max_min=616.0, cancel_lead_censored=False)
@@ -156,6 +157,7 @@ def by_hand(monkeypatch, model: tuple) -> dict[str, str | bytes]:
     with monkeypatch.context() as patch:
         patch.setattr(forecast, "work_out", lambda now, ahead, folder, recipe: (now.blended, ahead, now.last))
         patch.setattr(forecast, "page", page)
+        patch.setattr(forecast, "how", lambda result: None)
         return render(model, recipe=OFF).files
 
 
@@ -196,15 +198,39 @@ def ruled(folder: Path, *verdicts: trial.Verdict) -> Path:
     return folder
 
 
+@pytest.mark.parametrize("name, pages, digest", [
+    ("closing", 17, "0085ff28791b282f7b4782a93c377bee3f9444630b51a3c0f64ef01bc2310f45"),
+    ("busy", 215, "681cca13a3698d34b63c1df6caa109e78c73dde17292bacd5eb377750c14f711")])
+@pytest.mark.parametrize("recipe", [OFF, ON], ids=["off", "with weights and no start"])
+def test_without_a_start_every_page_is_todays(models, tmp_path, name, pages, digest, recipe):
+    """The owner's condition: byte for byte the pages the code before "How this works" knew of the test made (commit
+    f9bf72a), the footer and "What the numbers mean" among them, whatever verdicts are stored. A page's words changed on
+    purpose change these digests with it."""
+    site = render(models[name], ruled(store(tmp_path, *RUNS), *map(verdict, HALVES)), recipe)
+    assert forecast.how(site.forecast) is None
+    made = {path: page for path, page in site.files.items() if path.endswith(".html")}
+    assert (len(made), hashlib.sha256("\n".join(f"{path}\n{page}" for path, page in sorted(made.items())).encode())
+            .hexdigest()) == (pages, digest)
+    assert all(words.ESTIMATES in page and words.estimates(True) not in page for page in made.values())
+    assert words.THE_TEST not in made[HOW] and "They&#x27;re estimates from past flights." in made[HOW]
+
+
 @pytest.mark.parametrize("name", ["closing", "busy"])
 @pytest.mark.parametrize("failed", [(), ("delays",), ("cancellations",), HALVES],
                          ids=["no verdict", "the delays failed", "the cancellations failed", "both failed"])
 def test_until_a_half_passes_the_page_is_todays(models, tmp_path, monkeypatch, name, failed):
-    """Byte for byte, the whole site: the owner's condition. The weather was kept, the test has started."""
+    """Byte for byte, the whole site but for the two things the start itself changes. The weather was kept."""
     folder = ruled(store(tmp_path, *RUNS), *(verdict(half, passed=False) for half in failed))
     site = render(models[name], folder, STARTED)
     assert tuple(site.forecast.verdicts) == failed
-    assert site.files == by_hand(monkeypatch, models[name])
+    expected = by_hand(monkeypatch, models[name])
+    # once the test has started, "How this works" tells of it and the estimates line at the foot of every page changes
+    before, now = (f"<p>{words.estimates(started)} <a href=" for started in (False, True))
+    assert expected.pop(HOW) != site.files.pop(HOW)
+    pages = [page for name, page in expected.items() if name.endswith(".html")]
+    assert len(pages) > 15 and all(page.count(before) == 1 for page in pages)
+    assert site.files == {name: page.replace(before, now) if name.endswith(".html") else page
+                          for name, page in expected.items()}
 
 
 def test_a_stored_pass_and_the_stored_weather_change_the_pages(models, tmp_path):
@@ -225,10 +251,48 @@ def test_a_stored_pass_and_the_stored_weather_change_the_pages(models, tmp_path)
     (tmp_path / weather_key(RUN)).unlink()
     assert "eather" not in render(models["busy"], tmp_path, STARTED).files[AB100]
     changed = {path for path in after.files if after.files[path] != before.files[path]}
-    assert changed == {path for path, page in before.files.items() if path.startswith("flight/") and "Worked out" in page}
+    assert changed == {"index.html", HOW} | {path for path, page in before.files.items()
+                                             if path.startswith("flight/") and "Worked out" in page}
     out = tmp_path / "site"
     build.write_site(after.files, out)
-    assert check.scan(out) == [] and check.missing_notices(out) == []
+    assert check.scan(out) == []
+    assert {which for _, which in check.missing_notices(out)} == {"estimates line"}  # the check asks for today's yet
+
+
+def test_the_front_page_names_the_weather_only_while_a_slot_uses_it(models, tmp_path):
+    """W-page-24, by the night's stored verdicts: undecided, failed, and passed without the weather give today's
+    sentence; a pass of either half that kept it gives the other."""
+    today, with_it = "since 10 November.</p>", "since 10 November, and on the weather expected.</p>"
+    folder = store(tmp_path, *RUNS)
+    for half in HALVES:
+        other = HALVES[half == HALVES[0]]
+        for verdicts, uses in (((), False), ((verdict(half, passed=False),), False),
+                               ((verdict(half, weather_kept=False),), False), ((verdict(half),), True),
+                               ((verdict(half), verdict(other, passed=False)), True),
+                               ((verdict(half, weather_kept=False), verdict(other)), True),
+                               ((verdict(half, weather_kept=False), verdict(other, passed=False)), False)):
+            for old in folder.glob("chances/verdicts/*"):
+                old.unlink()
+            page = render(models["busy"], ruled(folder, *verdicts), STARTED).files["index.html"]
+            assert (page.count(today), page.count(with_it)) == (not uses, uses), [v.half for v in verdicts]
+
+
+def test_how_this_works_follows_the_nights_result(models, tmp_path):
+    """The build hands the page the night's own facts: a stored verdict's figures, tonight's level and weather numbers
+    of the half that passed, and the moment the flights are counted up to."""
+    site = render(models["busy"], ruled(store(tmp_path, *RUNS), verdict("delays")), STARTED)
+    page, night = text(site.files[HOW]), site.forecast
+    facts = forecast.how(night)
+    assert facts.delays == forecast.HalfFacts("delays", ON.weights["delays"], "model", night.verdicts["delays"],
+                                              night.tables["delays"], night.figures["delays"])
+    assert facts.cancellations == forecast.HalfFacts("cancellations", ON.weights["cancellations"], "blend", None, None,
+                                                     None)
+    assert (facts.limits, facts.weather_over, facts.upto) == (LIMITS, False, LAST - timedelta(hours=48))
+    assert "Delays: the new version passed, on 27 March 2027." in page and "Cancellations: not decided yet." in page
+    assert "Counted up to early on 8 November." in page
+    figures = night.figures["delays"]
+    assert words.total_right("three", figures.level)[1] in page
+    assert words.weather_step(figures.yes, figures.no)[1] in page and figures.on
 
 
 def test_no_byte_of_the_chance_file_changed(models, stored):

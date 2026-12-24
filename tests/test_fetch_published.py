@@ -119,7 +119,7 @@ def test_a_build_from_the_two_folders_is_the_published_site(fetch, night, tmp_pa
 
 def test_the_build_follows_the_fetched_files(tool, tmp_path, monkeypatch):
     """A site whose pages change with the stored files: built from all that is fetched it is the published one, and with
-    the verdict left out every flight page is another."""
+    the verdict left out every flight page is another, and the two pages that tell of the chances."""
     world, out = verdicts.follows_a_verdict(tmp_path / "night", monkeypatch), tmp_path / "published"
     assert tool.main(["--state-bucket", STATE_BUCKET, "--model-bucket", MODEL_BUCKET, "--out", str(out)],
                      opener={STATE_BUCKET: world.state, MODEL_BUCKET: world.models}.__getitem__,
@@ -135,7 +135,7 @@ def test_the_build_follows_the_fetched_files(tool, tmp_path, monkeypatch):
     other = pages("without it")
     assert other.keys() == world.site.objects.keys()
     assert {path for path in other if other[path] != world.site.objects[path]} == {
-        path for path in other if path.startswith("flight/")}
+        path for path in other if path.startswith("flight/") or path in ("how-it-works.html", "index.html")}
 
 
 def test_with_no_file_stored_the_folder_is_there_and_empty(fetch, state, tmp_path):
