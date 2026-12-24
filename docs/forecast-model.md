@@ -4,7 +4,7 @@ Grade: it runs unattended every night and shows public figures, so it gets teste
 
 Cost: about 8 cents a month added at list price, about 30 cents a year on ("Cost"). No new stack, function, schedule or dependency.
 
-Status: a design, approved by me on 2026-12-23. Written that day by an agent (Fable 5.2) to my decisions of that day and reviewed the same day by a fresh one (Opus 5.6), then by a second outside reader whose findings another agent (Fable 5.2) checked. What held up is folded in, with my answers to the questions the reviews left. Both halves, their test and decision night are built and switched off; no weight is learned yet. "(designer's call)" marks what the design chose by itself.
+Status: a design, approved by me on 2026-12-23. Written that day by an agent (Fable 5.2) to my decisions of that day and reviewed the same day by a fresh one (Opus 5.6), then by a second outside reader whose findings another agent (Fable 5.2) checked. What held up is folded in, with my answers to the questions the reviews left. Both halves, their test, decision night and their pages are built and switched off; no weight is learned yet. "(designer's call)" marks what the design chose by itself.
 
 Data: flights from the Israel Airports Authority, published on data.gov.il (dataset `flydata`); weather from Open-Meteo. Counts are of archived boards, not official figures. (M) marks a count made for this design on model build `20261210T074913Z-6beddde9` ("Sources").
 
