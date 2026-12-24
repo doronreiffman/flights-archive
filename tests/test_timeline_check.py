@@ -1,6 +1,7 @@
 """The upload check run on the real site before every upload (docs/publishing.md; docs/site-redesign.md,
 "Anti-goals", "Footer (every page)" and "Tests and checks")."""
 import html
+import inspect
 import re
 import subprocess
 import sys
@@ -11,10 +12,12 @@ from pathlib import Path
 import pytest
 
 from model.report import ATTRIBUTION
+from publisher_helpers import OFF
 from test_blend import AP  # the design's airport: the total, the rows and the delays, each with a range
-from test_timeline_views import (BOTH, FAIL, LOT, NEAR, NEW, NOV_LAST, PASS, STATES, VOID, decided, every_page, how,
-                                 how_facts, lo155, lo155_late, made_up, page_of, records_of)
+from test_timeline_views import (BOTH, FAIL, LOT, NEAR, NEW, NOV_LAST, PASS, STARTED, STATES, VOID, decided, every_page,
+                                 how, how_facts, lo155, lo155_late, made_up, page_of, records_of)
 from timeline import check, counting, display, record, views, words
+from timeline.recipe import LIVE
 from timeline.weather import Flag
 from timeline.words import ESTIMATES, PLACEHOLDER, SOURCE_SHORT, UNOFFICIAL
 
@@ -251,6 +254,9 @@ def test_a_clean_site_passes_and_the_cli_exits_zero(tmp_path):
                            "style.css": "p{}"})
     assert check.scan(site) == []
     assert check.missing_notices(site) == []
+    if LIVE.start is not None:  # the command holds a site to the live recipe
+        site = make(tmp_path / "started", {"index.html": f"<p>{HEADLINE}</p>" + NEW_FOOTER,
+                                           "how-it-works.html": NOT_DECIDED})
     done = run_cli(site)
     assert done.returncode == 0, done.stderr
 
@@ -278,9 +284,9 @@ def test_main_returns_zero_one_or_two_and_names_hits(tmp_path, capsys):
     clean = make(tmp_path / "a", {"index.html": "<p>ok</p>" + FOOTER})
     dirty = make(tmp_path / "b", {"index.html": "<p>delayed by 5 min</p>" + FOOTER})
     words = make(tmp_path / "c", {"index.html": "<p>We stored it</p>" + FOOTER})
-    assert check.main([str(clean)]) == 0
-    assert check.main([str(dirty)]) == 1 and "index.html: 'delayed by'" in capsys.readouterr().err
-    assert check.main([str(words)]) == 1
+    assert check.main([str(clean)], recipe=OFF) == 0
+    assert check.main([str(dirty)], recipe=OFF) == 1 and "index.html: 'delayed by'" in capsys.readouterr().err
+    assert check.main([str(words)], recipe=OFF) == 1
     assert capsys.readouterr().err.splitlines() == ["index.html: 'we'", "index.html: 'stored'"]
     assert check.main([str(tmp_path / "missing")]) == 2 and "no HTML pages" in capsys.readouterr().err
 
@@ -772,10 +778,55 @@ def test_a_flight_page_of_every_state_passes(tmp_path):
 def test_the_cli_names_the_page_and_the_line(tmp_path, capsys):
     page = f'<div data-weather="no">{CANCELLED_CHANCE}{DELAYED_CHANCE}</div>{CANCELLATION_LINE}{NEW_FOOTER}'
     site = make(tmp_path, {"flight/a.html": page, "how-it-works.html": DELAY_PASSED})
-    assert check.main([str(site)]) == 1
+    assert check.main([str(site)], recipe=STARTED) == 1
     assert capsys.readouterr().err.splitlines() == [
         'flight/a.html: missing the "Delay: Worked out from" line',
         "flight/a.html: missing the weather credit (0 of 1)"]
     (site / "how-it-works.html").write_text(TODAYS, encoding="utf-8")
     assert check.main([str(site)]) == 1
     assert "flight/a.html: 'Cancellation: Worked out (no half has passed)'" in capsys.readouterr().err
+
+
+# --- a site of another stage of the test ---------------------------------------------------------------------------
+
+NO_START = "the built site shows no start of the new version's test, though the recipe has one"
+A_START = "the built site shows a start of the new version's test, though the recipe has none"
+NO_PASS = "the built site shows no pass of the new version, though a half has passed"
+A_PASS = "the built site shows a pass of the new version, though no half has passed"
+
+
+@pytest.mark.parametrize("explainer, footer, recipe, other, wrong", [
+    (TODAYS, FOOTER, OFF, STARTED, NO_START), (TODAYS, FOOTER, NEW, STARTED, NO_START),
+    (NOT_DECIDED, NEW_FOOTER, STARTED, OFF, A_START), (DELAY_PASSED, NEW_FOOTER, STARTED, NEW, A_START)],
+    ids=["today's", "a rehearsal's", "from the start", "after a pass"])
+def test_the_command_refuses_a_whole_site_of_another_start_than_the_recipes(tmp_path, capsys, explainer, footer, recipe,
+                                                                            other, wrong):
+    """The site has no fault of its own, and by its own recipe it goes up. The command knows of no verdict, so it takes
+    the pages' word on a pass."""
+    site = make(tmp_path, {"index.html": "<p>ok</p>" + footer, "how-it-works.html": explainer})
+    assert check.main([str(site)], recipe=recipe) == 0 and capsys.readouterr().err == ""
+    assert check.main([str(site)], recipe=other) == 1
+    assert capsys.readouterr().err.splitlines() == [f"{wrong}: build it again"]
+
+
+def test_the_command_goes_by_the_live_recipe():
+    assert inspect.signature(check.main).parameters["recipe"].default is LIVE
+
+
+def test_every_two_stages_are_told_apart_and_nothing_else_is_said(tmp_path):
+    """Each half's pass, with the other undecided, failed or passed too: the words are the same for all, with no figure
+    and no half named."""
+    passes = [(made_up(half, PASS), *beside) for half, other in (BOTH, BOTH[::-1])
+              for beside in ((), (made_up(other, FAIL),), (made_up(other, PASS),))]
+    before = [(), *((made_up(half, FAIL),) for half in BOTH), tuple(made_up(half, FAIL) for half in BOTH)]
+    nights = [(OFF, (), "no start"), (NEW, (), "no start"), *((STARTED, verdicts, "a start") for verdicts in before),
+              *((STARTED, verdicts, "a pass") for verdicts in passes)]
+    wrong = {("no start", "a start"): NO_START, ("no start", "a pass"): NO_START, ("a start", "no start"): A_START,
+             ("a pass", "no start"): A_START, ("a start", "a pass"): NO_PASS, ("a pass", "a start"): A_PASS}
+    for n, (made_by, shown, stage) in enumerate(nights):
+        site = make(tmp_path / str(n), {"how-it-works.html": how(facts=how_facts(*shown) if made_by.start else None)})
+        for recipe, known, tonights in nights:
+            said = check.wrong_stage(site, recipe, {v.half: v for v in known})
+            assert said == wrong.get((stage, tonights)), (shown, known)
+    for said in wrong.values():
+        assert not re.search(r"\d|delay|cancel", said, re.I)

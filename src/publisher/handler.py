@@ -20,6 +20,9 @@ night. And a night whose weather is the third failed one in a row, or a later on
 the site is published, the state written and the summary logged. Weather that does not arrive stops nothing before that.
 With the recipe off none of this happens and no call is made for it.
 
+Before the wording check a night also compares how far the forecast's test has come, by its recipe and its verdicts (a
+start, a half passed), with what the built site shows, and stops when the two differ, as on any fault in a page.
+
 Once the recipe has a start, the test of its two halves runs too ("Decision night"), each half by itself. Right after
 the state the night reads this version's two verdicts, if they are stored, and for each whether its email was accepted.
 On the first night a half's test has closed the build takes its verdict and its pages follow it; the night writes the
@@ -130,6 +133,11 @@ class WordingError(Exception):
     """The built site holds wording timeline.check refuses, or lacks a line it requires."""
 
 
+class StageError(Exception):
+    """The built site shows another stage of the forecast model's test (a start, a half passed) than the one the night's
+    recipe and verdicts give."""
+
+
 def parse_event(event) -> str:
     """"drill" for {"drill": true}, "dry_run" for {"dry_run": true}, each only for an exact true, the drill first;
     "publish" for anything else, the schedule's event among them."""
@@ -193,6 +201,14 @@ def _check_age(board_time: datetime, now: datetime) -> None:
                      f"than the {MAX_AGE / timedelta(hours=1):.0f} allowed: either no new model has been built for "
                      "two nights or more, or a new one was built from boards this old, as when the collector has "
                      "stopped; the site stays as it was")
+
+
+def _check_stage(folder: Path, recipe: Recipe, verdicts: Mapping[str, Verdict]) -> None:
+    """StageError when the built site shows another stage of the test than `recipe` and tonight's `verdicts` give. The
+    wording check cannot see it: it reads the stage from the site."""
+    wrong = check.wrong_stage(folder, recipe, verdicts)
+    if wrong:
+        raise StageError(f"{wrong}; the public site stays as it was")
 
 
 def _check_wording(folder: Path) -> None:
@@ -445,6 +461,7 @@ def _night(cfg: Config, models: Bucket, site: SiteBucket, state: Bucket, runtime
     letters = _letters([*untold, *taken], verdicts)
 
     with _timed(seconds, "check"):
+        _check_stage(out, recipe, verdicts)  # first: at a wrong stage the wording check names pages, not the cause
         _check_wording(out)
         files = site_files(out)
         the_plan = upload.plan(files, site.list())

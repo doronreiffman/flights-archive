@@ -30,7 +30,8 @@ from nightly.bucket import ConditionFailed, MemoryBucket
 from publisher import forecast_files, handler, notes
 from publisher.bucket import MemorySiteBucket
 from publisher.forecast_files import WeatherFailed, fetch_inputs, told_key
-from publisher_helpers import ADDRESS, BUILD, COMMIT, NOW, STATE_BUCKET, config, model_bucket, small_model
+from publisher.handler import StageError
+from publisher_helpers import ADDRESS, BUILD, COMMIT, NOW, OFF, STATE_BUCKET, config, model_bucket, small_model
 from test_forecast_build import CANCELLED, ON
 from test_forecast_files import changed
 from test_forecast_free_rules import verdict as made_up
@@ -39,8 +40,9 @@ from test_forecast_trial import MISFITS, NOON, archive, cancelled, chance_file, 
 from test_publisher_forecast import CHANCES, PLACES, RUN, Service, bad, never, places  # noqa: F401  (a fixture)
 from test_publisher_handler import (NOTE, SECOND, STATE, SUMMARY_KEYS, World, next_build, prime_state, site_writes,
                                     state_doc)
+from test_timeline_check import A_PASS, A_START, NO_PASS, NO_START
 from test_timeline_flights import first, flight, then
-from timeline import airports, blend, chances, forecast, inputs, pooled, trial, words
+from timeline import airports, blend, chances, check, forecast, inputs, pooled, trial, words
 from timeline.chances import InputError, Three
 from timeline.inputs import chances_key, verdict_key, weather_body, weather_key
 from timeline.recipe import HALVES, LIMITS, Recipe
@@ -677,6 +679,134 @@ def test_a_failed_weather_night_still_fails_after_one_verdict(world):  # noqa: F
         world.state.force(weather_key(run_), bad(run_))
     with pytest.raises(WeatherFailed):
         night(world, Service(*PLACES))
+
+
+# --- a site of another stage of the test ---------------------------------------------------------------------------
+
+PASSED, FAILED = {"passed": True}, {"passed": False}
+DROPPED_BOTH = {"passed": True, "weather_kept": False}, {"passed": False, "weather_kept": False}
+
+
+def handed(recipe: Recipe, **shown: dict):
+    """The night's own build, whose site another then takes the place of: built from the same lists by `recipe`, with
+    the verdicts `shown`, by half, and no other stored file. A whole site, and the wording check has nothing against
+    it."""
+    def building(model_dir: Path, out_dir: Path, inputs_dir: Path | None, **own) -> timeline.build.Built:
+        built = build(model_dir, out_dir, inputs_dir, **own)
+        others = out_dir.parent / "others"
+        for half, changes in shown.items():
+            (others / verdict_key(half)).parent.mkdir(parents=True, exist_ok=True)
+            (others / verdict_key(half)).write_bytes(trial.body(made_up(half, **changes)))
+        others.mkdir(exist_ok=True)
+        build(model_dir, out_dir, others, recipe=recipe)
+        handler._check_wording(out_dir)
+        return built
+    return building
+
+
+OTHERS = {  # the night's recipe and stored verdicts, the site's, and what is wrong with it
+    "built before the start": (STARTED, {}, ON, {}, NO_START),
+    "built with the recipe off": (STARTED, {"delays": PASSED}, OFF, {}, NO_START),
+    "a start before its time": (ON, {}, STARTED, {}, A_START),
+    "a start and the recipe off": (OFF, {}, STARTED, {"delays": PASSED}, A_START),
+    "the delays' pass left out": (STARTED, {"delays": PASSED}, STARTED, {}, NO_PASS),
+    "the cancellations' pass taken for a fail": (STARTED, {"cancellations": PASSED, "delays": FAILED}, STARTED,
+                                                 {"cancellations": FAILED, "delays": FAILED}, NO_PASS),
+    "a pass of an undecided half": (STARTED, {}, STARTED, {"cancellations": PASSED}, A_PASS),
+    "a pass of a failed half": (STARTED, {"delays": FAILED}, STARTED, {"delays": PASSED}, A_PASS)}
+
+
+@pytest.mark.parametrize("mode", ["publish", "dry_run"])
+@pytest.mark.parametrize("which", OTHERS)
+def test_a_site_of_another_stage_stops_the_night(world, which, mode):  # noqa: F811
+    recipe, known, made_by, shown, wrong = OTHERS[which]
+    for half, changes in known.items():
+        stored(world.state, half, **changes)
+    before = set(world.state.objects)
+    with pytest.raises(StageError) as stop:
+        night(world, build=functools.partial(handed(made_by, **shown), recipe=recipe), recipe=recipe, mode=mode)
+    assert str(stop.value) == f"{wrong}; the public site stays as it was"
+    assert world.pings == [(f"{ADDRESS}/start", ""), (f"{ADDRESS}/fail", f"StageError: {stop.value}")]
+    assert world.site.ops == [] and world.mails == []  # not even listed
+    assert set(world.state.objects) - before <= {WEATHER}  # no chance file, no list of a dry run, no marker
+
+
+def test_tonights_pass_missing_from_the_site_is_not_stored(world, bars):  # noqa: F811
+    """The next run takes the verdict again, and its site shows it."""
+    bars(delays=8)
+    with pytest.raises(StageError, match=NO_PASS):
+        night(world, build=handed(STARTED))
+    assert set(world.state.objects) == {OLD, WEATHER} and world.site.ops == [] and world.mails == []
+    assert ended(night(world, clock=LATER)) == ("passed", "not decided", "sent: delays")
+
+
+def test_a_heading_that_changed_is_told_as_a_missing_start(world):  # noqa: F811
+    """Every page of such a site also lacks a line by the wording check, which would name ten of them and not the
+    cause."""
+    def building(*args):
+        built = build(*args)
+        page = args[1] / "how-it-works.html"
+        text = page.read_text(encoding="utf-8")
+        assert text.count(f"<h2>{words.THE_TEST}</h2>") == 1
+        page.write_text(text.replace(f"<h2>{words.THE_TEST}</h2>", "<h2>The new version's test</h2>"), encoding="utf-8")
+        return built
+
+    with pytest.raises(StageError, match=NO_START):
+        night(world, build=building)
+
+
+GOOD = {  # the night's recipe and stored verdicts, and the stage its site shows: a start, a half passed
+    "the recipe off": (OFF, {}, (False, False)),
+    "weights and no start": (ON, {}, (False, False)),
+    "a start still to come": (Recipe(ON.weights, LIMITS, datetime(2026, 12, 11, 22)), {}, (True, False)),
+    "a start and nothing decided": (STARTED, {}, (True, False)),
+    "the delays passed": (STARTED, {"delays": PASSED}, (True, True)),
+    "the cancellations passed": (STARTED, {"cancellations": PASSED}, (True, True)),
+    "the delays failed": (STARTED, {"delays": FAILED}, (True, False)),
+    "the cancellations failed": (STARTED, {"cancellations": FAILED}, (True, False)),
+    "one of each": (STARTED, {"delays": FAILED, "cancellations": PASSED}, (True, True)),
+    "both passed": (STARTED, {"delays": PASSED, "cancellations": PASSED}, (True, True)),
+    "both failed": (STARTED, {"delays": FAILED, "cancellations": FAILED}, (True, False)),
+    "the fetch over": (STARTED, dict(zip(HALVES, DROPPED_BOTH)), (True, True)),
+    "the fetch over and no pass": (STARTED, dict.fromkeys(HALVES, DROPPED_BOTH[1]), (True, False))}
+
+
+@pytest.mark.parametrize("mode", ["publish", "dry_run"])
+@pytest.mark.parametrize("which", GOOD)
+def test_a_site_of_the_nights_own_stage_goes_through(world, which, mode):  # noqa: F811
+    recipe, known, stage = GOOD[which]
+    for half, changes in known.items():
+        stored(world.state, half, **changes)
+    shown = []
+
+    def building(*args):
+        built = build(*args, recipe=recipe)
+        shown.append(check._stage(args[1]))
+        return built
+
+    summary = night(world, build=building, recipe=recipe, mode=mode)
+    assert summary["action"] == {"publish": "published", "dry_run": "dry_run"}[mode] and shown == [stage]
+    assert bool(world.site.objects) == (mode == "publish")
+
+
+@pytest.mark.parametrize("given, stage", [((KEPT, KEPT), (True, True)), ((KEPT, FAILS), (True, True)),
+                                          ((FAILS, DROPPED), (True, True)), ((FAILS, FAILS), (True, False)),
+                                          ((FAILS_DROPPED, FAILS_DROPPED), (True, False))],
+                         ids=["both pass", "the delays pass", "the cancellations pass", "both fail",
+                              "both fail and the fetch ends"])
+def test_a_decision_nights_own_site_goes_through_and_so_does_the_next(world, bars, lists, given, stage):  # noqa: F811
+    bars(delays=8, cancellations=8)
+    world.state.force(OLD, old_chances(*given))
+    shown = []
+
+    def building(*args):
+        built = build(*args)
+        shown.append(check._stage(args[1]))
+        return built
+
+    assert night(world, build=building)["action"] == "published"
+    assert night(world, build=building, clock=lambda now=a_day_later(world, lists): now)["action"] == "published"
+    assert shown == [stage, stage]
 
 
 # --- nothing before decision night ---------------------------------------------------------------------------------

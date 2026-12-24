@@ -9,8 +9,10 @@ import shutil
 
 import pytest
 
+from test_timeline_views import how, how_facts
 from timeline.build import MARKER, write_site
-from timeline.words import ESTIMATES, SOURCE_SHORT, UNOFFICIAL
+from timeline.recipe import LIVE
+from timeline.words import SOURCE_SHORT, UNOFFICIAL, estimates
 
 SCRIPT = Path(__file__).parent.parent / "scripts" / "publish.sh"
 OURS = "arn:aws:iam::137953273942:user/doron-admin"
@@ -27,9 +29,12 @@ OLD_MARKER = "Made by timeline.build; replaced whole on every build.\n"  # as a 
 
 def make_site(tmp_path, page="<p>So far, 2 of 40 flights with a known outcome were listed as cancelled.</p>",
               marker=OLD_MARKER + "inputs: 47 files\n", name="site"):
+    """A small site that the upload check passes by the live recipe, whether that has a start or none."""
+    started = LIVE.start is not None
     site = tmp_path / name
     (site / "day").mkdir(parents=True)
-    footer = f"<footer><p>{SOURCE_SHORT} {UNOFFICIAL}</p><p>{ESTIMATES}</p></footer>"
+    footer = f"<footer><p>{SOURCE_SHORT} {UNOFFICIAL}</p><p>{estimates(started)}</p></footer>"
+    (site / "how-it-works.html").write_text(how(facts=how_facts() if started else None), encoding="utf-8")
     (site / "index.html").write_text("<p>index</p>" + footer)
     (site / "day" / "2026-10-28.html").write_text(page + footer)
     (site / "style.css").write_text("p{}")
@@ -128,6 +133,25 @@ def test_the_marker_the_build_writes_is_taken(tmp_path, inputs):
     done, calls = run_publish(tmp_path, make_site(tmp_path, marker=(tmp_path / "built" / MARKER).read_text()))
     assert done.returncode == 0, done.stderr
     assert len(writes(calls)) == len(UPLOADS) + 1
+
+
+@pytest.mark.parametrize("inputs", ["none", "47 files"])
+def test_a_folder_from_before_the_tests_start_uploads_nothing(tmp_path, inputs):
+    """The marker's second line cannot tell: code of before the start writes it too, with the recipe off or on. The
+    upload check refuses the folder, by the start of the recipe beside the script; here one of the other kind."""
+    repo = tmp_path / "repo"
+    (repo / "scripts").mkdir(parents=True)
+    shutil.copy(SCRIPT, repo / "scripts")
+    shutil.copytree(SCRIPT.parent.parent / "src", repo / "src", ignore=shutil.ignore_patterns("__pycache__"))
+    start = "datetime(2027, 1, 31, 22)" if LIVE.start is None else "None"
+    with open(repo / "src" / "timeline" / "recipe.py", "a", encoding="utf-8") as recipe:
+        recipe.write(f"LIVE = Recipe({{half: Weights(100, 20) for half in HALVES}}, LIMITS, {start})\n")
+    site = make_site(tmp_path, marker=OLD_MARKER + f"inputs: {inputs}\n")
+    done, calls = run_publish(tmp_path, site, script=repo / "scripts" / "publish.sh")
+    shown = "no start" if LIVE.start is None else "a start"
+    assert done.returncode != 0 and f"the built site shows {shown} of the new version's test" in done.stderr
+    assert done.stderr.endswith("the pre-upload check failed; nothing uploaded\n")
+    assert writes(calls) == [] and [c[0] for c in calls] == ["sts"]
 
 
 def test_a_banned_phrase_uploads_nothing(tmp_path):

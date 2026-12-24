@@ -36,15 +36,23 @@ version", and a half has passed when a verdict there says "the new version passe
   credit, its words and its link, and once more for each "Bad weather is expected" on it. That line needs a mark of
   "yes" and "higher because of that" on its page.
 
-Exit 0 clean, 1 on a hit or a missing line, 2 when there are no pages to check.
+These rules take the site's own word for its stage, so a whole site of another stage would pass them. This command
+therefore also refuses a site that shows a start when the live recipe (timeline.recipe) has none, or none when it has
+one; it cannot know the verdicts, so it says nothing of a pass. The nightly publish, which knows them, asks both
+(`wrong_stage`).
+
+Exit 0 clean, 1 on a hit, a missing line or a site of another stage, 2 when there are no pages to check.
 """
 import html
 import re
 import sys
+from collections.abc import Mapping
 from pathlib import Path
 from typing import NamedTuple
 
 from model.report import ATTRIBUTION
+from timeline.recipe import LIVE, Recipe
+from timeline.trial import Verdict
 from timeline.words import (BUILT_BY, LEAD_WORDS, LICENCE_URL, PLACEHOLDER, SOURCE_SHORT, THE_TEST, UNOFFICIAL,
                             WEATHER_CREDIT, WEATHER_URL, estimates)
 
@@ -153,6 +161,24 @@ def _stage(site: Path) -> Stage:
     return Stage(started, started and PASSED.search(plain(strip_tags(raw))) is not None)
 
 
+def wrong_stage(site: Path, recipe: Recipe, verdicts: Mapping[str, Verdict] | None = None) -> str | None:
+    """What is wrong when the site shows another stage than the one it should be at; None when nothing is. There is a
+    start when the `recipe` has one, and a half has passed when one of `verdicts`, all that stand, is a pass; without
+    them nothing is said of a pass. A failed night sends these words out of AWS, so they hold no figure and name no
+    half."""
+    shown, started = _stage(site), recipe.start is not None
+    if shown.started != started:
+        return ("the built site shows no start of the new version's test, though the recipe has one" if started else
+                "the built site shows a start of the new version's test, though the recipe has none")
+    if verdicts is None:
+        return None
+    passed = any(verdict.passed for verdict in verdicts.values())
+    if shown.passed != passed:
+        return ("the built site shows no pass of the new version, though a half has passed" if passed else
+                "the built site shows a pass of the new version, though no half has passed")
+    return None
+
+
 def _too_early(raw: str, stage: Stage) -> list[str]:
     """What a page holds that none may before a half has passed: the weather, and a chance's own line."""
     if stage.passed:
@@ -233,18 +259,22 @@ def lacks(which: str) -> str:
     return f"missing the {which}"
 
 
-def main(argv: list[str]) -> int:
+def main(argv: list[str], *, recipe: Recipe = LIVE) -> int:
+    site = Path(argv[0])
     try:
-        hits = scan(Path(argv[0]))
-        missing = missing_notices(Path(argv[0]))
+        hits = scan(site)
+        missing = missing_notices(site)
     except NoPages as err:
         print(err, file=sys.stderr)
         return 2
+    wrong = wrong_stage(site, recipe)
+    if wrong:
+        print(f"{wrong}: build it again", file=sys.stderr)
     for name, phrase in hits:
         print(f"{name}: {phrase!r}", file=sys.stderr)
     for name, which in missing:
         print(f"{name}: {lacks(which)}", file=sys.stderr)
-    return 1 if hits or missing else 0
+    return 1 if hits or missing or wrong else 0
 
 
 if __name__ == "__main__":
