@@ -627,10 +627,10 @@ A_SHARE = ("Even a flight number with no cancelled flight takes a share of its a
            "gets the figure for all flights.")
 
 
-def _first_cancellation(airport: blend.Airport, histories: str, tested: str) -> str:
-    """The first version's chance of a cancellation. `histories` is what it says of the three histories and what else it
-    looks at, `tested` what it says of its two numbers; both are HTML."""
-    return f"""<p><b>It only counts what the airport's list has shown.</b> {histories}</p>
+def _first_cancellation(airport: blend.Airport, counts: str, histories: str, tested: str) -> str:
+    """The first version's chance of a cancellation. `counts` is its start, in bold, `histories` what it says of the
+    three histories and what else it looks at, `tested` what it says of its two numbers; all three are HTML."""
+    return f"""<p><b>{counts}</b> {histories}</p>
 <p><b>The flight's own history comes first.</b> But a flight number with only a few flights can't say much on its own. So the site pretends that every flight number has 14 more flights behind it, cancelled as often as its airline's figure says. A flight number with a long history mostly speaks for itself. One with fewer than 14 flights gets most of its chance from its airline's figure. The “Worked out from” line on its page then says the chance was worked out mostly from its airline or, when its airline has few flights too, mostly from all airlines.</p>
 <p><b>The airline's figure is worked out the same way.</b> The site pretends that every airline has 100 more flights, cancelled as often as all flights at Ben Gurion. A big airline's own flights easily outweigh those 100. An airline with fewer than 100 flights leans mostly on the figure for all airlines.</p>
 <p><b>Why 14 and 100.</b> 14 is two weeks of a daily flight, so every day of the week is in it twice. And once an airline has 100 flights, a single flight can't move its figure by more than one point: from 5% to 6%, say. Both numbers are a starting choice. {tested}</p>
@@ -667,13 +667,14 @@ def _how_worked_out(airport: blend.Airport, since: str, facts: HowFacts | None) 
     if facts is not None:
         no_weather, tested, after = e(words.NO_WEATHER), e(words.LEARNED), f" {e(words.NEW_WRITTEN)}"
     if "W-how-9" not in stand:
-        out = [_first_cancellation(airport, f"{THREE_HISTORIES} {no_weather}", tested),
+        out = [_first_cancellation(airport, "It only counts what the airport's list has shown.",
+                                   f"{THREE_HISTORIES} {no_weather}", tested),
                f"""<p><b>The chance of a delay is worked out the same way,</b> counting flights delayed an hour or more in place of cancelled flights. Three things differ. It counts only flights that flew. It starts from all departures or all arrivals at Ben Gurion, whichever the flight is. And it isn't adjusted for how soon the flight leaves, because the chance of a delay is about the same however soon you fly.{_delays(airport)}</p>"""]
     else:
         new = tuple(h.half for h in facts.halves if h.slot != "blend")
         out = [f"<p>{e(words.two_ways(new, None not in (facts.delays.verdict, facts.cancellations.verdict)))}</p>",
                _new_steps(facts.cancellations, airport) if "W-how-11" in stand
-               else _first_cancellation(airport, e(words.CANCELLATION_ALONE), tested),
+               else _first_cancellation(airport, e(words.FIRST_COUNTS), e(words.CANCELLATION_ALONE), tested),
                _new_steps(facts.delays, airport) if "W-how-10" in stand
                else f"<p>{_lead(words.FIRST_DELAY)} {e(words.DELAY_FLAT)}</p>"]
         if "W-how-13" in stand:
@@ -734,7 +735,7 @@ def _the_test(facts: HowFacts) -> str:
             out.append(f"<p>{e(words.luck_line(v.ahead))}</p>")
         out += [_para(words.weather_result(v.weather_kept, v.weather)), *_accuracy(h, facts.upto)]
         if h.half == decided[-1]:
-            how_to, *rest = words.how_to_read(h.half, trial.SHARE_FLOOR, facts.start)
+            how_to, *rest = words.how_to_read(tuple(decided), trial.SHARE_FLOOR, facts.start)
             out += [_para(how_to), *(f"<p>{e(line)}</p>" for line in rest)]
     if "W-how-20 both" in stand:
         out.append(f"<p>{e(words.BOTH_FIRST)}</p>")
@@ -840,7 +841,7 @@ def how_it_works_page(summary: Summary, airport: blend.Airport, attribution: str
 {_items("ul", figures)}
 <p><b>Why the ranges are wide.</b> Cancellations come in bunches: an airline cancels several flights in the same week, and a bad day hits many flights at once. So each range is worked out twice, once allowing for an airline's bad week and once for a bad day at the airport, and the wider of the two is used.</p>
 <p><b>When there are too few flights.</b> The total and each row of the table get a percentage only when they rest on at least 10 cancelled flights, from at least 5 airlines and at least 5 days. The delay ranges are held to the same rule, with 10 delayed flights. A row with too few reads “Not enough flights yet”.</p>
-<p><b>Why a flight's own chance has no range.</b> The chance on a flight's page isn't a measured figure like the ones above. {now("It's a mix of three histories, using the numbers 14 and 100, which haven't been tested yet.", words.A_MIX)} A flight number's own history is often short: one with 6 flights and none cancelled could be a flight that is never cancelled, or one that is cancelled a third of the time. {now("In place of a range, the “Worked out from” line at the top of a flight's page says what the chance rests on:", words.RESTS_ON)} whose history, how many flights, and the dates of a bad week. The lines below it give plain counts, so you can see how much, or how little, is behind the chance.</p>
+<p><b>Why a flight's own chance has no range.</b> The chance on a flight's page isn't a measured figure like the ones above. {now("It's a mix of three histories, using the numbers 14 and 100, which haven't been tested yet.", words.A_MIX)} A flight number's own history is often short: one with 6 flights and none cancelled could be a flight that is never cancelled, or one that is cancelled a third of the time. {now("In place of a range, the “Worked out from” line at the top of a flight's page says what the chance rests on:", words.RESTS_ON)} whose history, how many flights, and the dates of a bad week. {now("The lines below it give plain counts", words.LINES_BELOW)}, so you can see how much, or how little, is behind the chance.</p>
 </section>
 <section>
 <h2>What “cancelled”, “delayed” and “notice” mean</h2>

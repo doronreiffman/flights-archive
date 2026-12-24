@@ -1198,6 +1198,7 @@ def test_w_how_1_and_3_to_7_the_lines_true_in_every_state():
     assert words.A_MIX == "It's a mix of several histories, made for one flight."
     assert words.RESTS_ON == ("In place of a range, the words “Worked out from” at the top of a flight's page say what "
                               "a chance rests on:")
+    assert words.LINES_BELOW == "The lines below give plain counts"
     assert words.NEVER_SAVED == "This site shows what is worked out from them, never the saved versions themselves."
     assert words.OWN_FILES == (
         "The build also reads a few files of its own: the weather, the chances it gave on earlier nights, and the "
@@ -1231,6 +1232,7 @@ def test_w_how_8_the_first_versions_three_sentences():
     assert words.NEW_WRITTEN == ("A new version was written to take this one's place. Its test is described below, "
                                  "under “The test of the new version”.")
     # and the text when only the delay is new
+    assert words.FIRST_COUNTS == "The first version only counts what the airport's list has shown."
     assert words.CANCELLATION_ALONE == (
         "The chance of being cancelled comes from three histories: the flight number's own, its airline's, and all "
         "flights at Ben Gurion. Each is a count of flights that flew and flights that were marked cancelled. This "
@@ -1401,13 +1403,13 @@ def test_w_how_21_a_verdict(israeli_machine):
         "Delays: the new version passed, on 27 March 2027.", "The chance of a delay on this site now comes from it.")
     assert words.verdict("delays", False, night) == (
         "Delays: the new version did not pass, on 27 March 2027.",
-        "The chance of a delay on this site still comes from the first version. This version won't get a second try. A "
-        "later one would be a new test, on new flights.")
+        "The chance of a delay on this site still comes from the first version. The new version won't get a second "
+        "try. A later one would be a new test, on new flights.")
     assert words.verdict("cancellations", True, night) == (
         "Cancellations: the new version passed, on 27 March 2027.",
         "The chance of being cancelled on this site now comes from it.")
     assert words.verdict("cancellations", False, night)[1].startswith(
-        "The chance of being cancelled on this site still comes from the first version. This version")
+        "The chance of being cancelled on this site still comes from the first version. The new version won't")
     close = datetime(2027, 3, 24, 22, 15)
     assert words.took_in("delays", 21700, close, 1217) == (
         "The test took in 21,700 flights that flew, scheduled up to 25 March 2027. 1,217 of them were delayed an hour "
@@ -1478,14 +1480,15 @@ def test_w_how_22_the_average_error_and_the_highest_chances():
         "lower.")
     assert joined(words.tenth_result("delays", True, 2170, (Fraction(615, 2), Fraction(217)))) == (
         "The highest chances: passed. Of the 2,170 flights with the new version's highest chances, 307.5 were delayed. "
-        "Of the first version's 2,170, 217 were.")
+        "Of the 2,170 with the first version's highest chances, 217 were.")
     assert joined(words.tenth_result("cancellations", False, 2290, (Fraction(40), Fraction(48)))) == (
         "The highest chances: not passed. Of the 2,290 flights with the new version's highest chances, 40 were "
-        "cancelled. Of the first version's 2,290, 48 were.")
+        "cancelled. Of the 2,290 with the first version's highest chances, 48 were.")
     assert words.AN_ERROR == ("An error is the gap between a chance and what happened, multiplied by itself, so that a "
                               "big miss counts for more.")
-    assert words.AT_THE_CUT == ("Some flights had exactly the same chance at the cut, so each of them counts as part "
-                                "of a flight. That is why a number here can have a decimal.")
+    assert words.AT_THE_CUT == (
+        "Where the one flight in ten ends, some flights had exactly the same chance, so each of them counts as part of "
+        "a flight. That is why a number here can have a decimal.")
 
 
 @pytest.mark.parametrize("a, b, start, told", [
@@ -1516,8 +1519,8 @@ def test_w_how_23_the_luck_sentence():
 
 def test_w_how_24_the_weathers_own_result():
     assert joined(words.weather_result(True, (0.0517, 0.0561))) == (
-        "The weather stayed in. With it, the new version's average error was 0.0517. Without it, it was 0.0561. That's "
-        "enough to keep it, but it doesn't prove that it helps.")
+        "The weather stayed in the new version. With it, the new version's average error was 0.0517. Without it, it "
+        "was 0.0561. That's enough to keep it, but it doesn't prove that it helps.")
     assert joined(words.weather_result(False, (0.05174, 0.05171))) == (
         "The weather was left out. With it, the new version's average error was 0.05174. Without it, it was 0.05171. "
         "It didn't help, so the results here are for the new version without it.")
@@ -1548,18 +1551,24 @@ def test_a_share_from_ten_only():
 
 
 def test_w_how_25_how_to_read_it():
-    def said(half: str) -> list[str]:
-        lead, *rest = words.how_to_read(half, trial.SHARE_FLOOR, date(2027, 2, 1))
+    """Under one table, in its half's own word; under the second of two, for them both."""
+    def said(*halves: str) -> list[str]:
+        lead, *rest = words.how_to_read(halves, trial.SHARE_FLOOR, date(2027, 2, 1))
         return [joined(lead), *rest]
-    assert said("delays") == [
-        "How to read it. In the row “2% to 5%”, between 2 and 5 of every 100 flights should have been delayed. The "
-        "nearer the table comes to that, the more accurate the chances are. A percentage is given only where 10 or "
-        "more were delayed. A chance right on an edge is in the higher row.",
-        "Each flight is in the table once, with the last chance saved for it at least a day before its time. Only "
-        "flights that first showed up on the list on or after 1 February 2027 are in it.",
+    after = [
+        "Each flight is in the table once for each version, with the last chance saved for it at least a day before "
+        "its time. Only flights that first showed up on the list on or after 1 February 2027 are in it.",
         "Both versions are still worked out every night, so the table goes on comparing them."]
-    assert said("cancellations")[0] == said("delays")[0].replace("delayed", "cancelled")
-    assert said("cancellations")[1:] == said("delays")[1:]
+    one = ("How to read it. In the row “2% to 5%”, between 2 and 5 of every 100 flights should have been {0}. The "
+           "nearer the table comes to that, the more accurate the chances are. A percentage is given only where 10 or "
+           "more were {0}. A chance right on an edge is in the higher row.")
+    assert said("delays") == [one.format("delayed"), *after]
+    assert said("cancellations") == [one.format("cancelled"), *after]
+    assert said("delays", "cancellations") == [
+        "How to read it. In the row “2% to 5%”, between 2 and 5 of every 100 flights should have been delayed (in the "
+        "first table) or cancelled (in the second). The nearer the table comes to that, the more accurate the chances "
+        "are. A percentage is given only where 10 or more were delayed or cancelled. A chance right on an edge is in "
+        "the higher row.", *after]
 
 
 def test_w_mean_2_and_3_what_the_numbers_mean():

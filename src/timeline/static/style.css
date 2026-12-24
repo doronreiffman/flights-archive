@@ -170,14 +170,22 @@ footer p { margin-left: calc(25% + 6px); max-width: 44em; }
 footer p:first-child { padding-top: 14px; border-top: 1px solid var(--hair); max-width: none; }
 footer p + p { margin-top: 8px; }
 
-/* --- the day page, "Cancelled flights" and "How this works": the same parts, a title, sections under a heavy rule -- */
+/* --- the day page, "Cancelled flights" and "How this works": the same parts, a title, sections under a heavy rule --
+   "How this works" sets its parts in <section>s of their own. They have no class, and no other page has such a one
+   right in <main>, so `main > section:not([class])` is that page's alone. */
 .flight-h h1, main > h1 { margin: 0; font-size: 3.75rem; line-height: .98; font-weight: 600; letter-spacing: -.012em; text-wrap: balance; }
 main > h1 { padding-top: 34px; }
-main > h2 { margin-top: 56px; padding-top: 14px; border-top: 3px solid var(--ink); }
-main > p, main > ul:not(.flights), main > ol { margin-top: 14px; margin-bottom: 0; max-width: 44em; }
-main > ul:not(.flights), main > ol { padding-left: 1.25em; }
-main > ul:not(.flights) > li + li, main > ol > li + li { margin-top: 6px; }
+main > h2, main > section:not([class]) > h2 { margin-top: 56px; padding-top: 14px; border-top: 3px solid var(--ink); }
+main > p, main > ul:not(.flights), main > ol,
+main > section:not([class]) > p, main > section:not([class]) > ul, main > section:not([class]) > ol {
+  margin-top: 14px; margin-bottom: 0; max-width: 44em;
+}
+main > ul:not(.flights), main > ol,
+main > section:not([class]) > ul, main > section:not([class]) > ol { padding-left: 1.25em; }
+main > ul:not(.flights) > li + li, main > ol > li + li,
+main > section:not([class]) > ul > li + li, main > section:not([class]) > ol > li + li { margin-top: 6px; }
 main > .table-card { margin-top: 32px; }
+main > section:not([class]) > .table-card { margin-top: 32px; margin-bottom: 32px; }
 
 /* A day's flights: the time in its own column, the rest wrapping beside it; wide screens set the numbers, the route
    and the labels in columns too. */
@@ -400,7 +408,7 @@ details .quoted { margin-top: 2px; padding-top: 8px; border-top: 1px solid var(-
 
   .flight-h, main > h1 { padding-top: 14px; }
   .flight-h h1, main > h1 { font-size: 2.125rem; }
-  main > h2 { margin-top: 40px; }
+  main > h2, main > section:not([class]) > h2 { margin-top: 40px; }
   .who { margin-top: 6px; font-size: 1rem; line-height: 1.35; }
   #now, #now > .day { display: block; }
   #now { margin-top: 14px; padding-top: 10px; }

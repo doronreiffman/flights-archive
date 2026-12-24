@@ -2682,7 +2682,7 @@ def chance_text(verdicts) -> list[str]:
                 swap(NOT_ZERO, ("A chance is never zero.", words.NEVER_ZERO)),
                 said(words.weights_from("cancellations", *w))]
     else:
-        out += [f"It only counts what the airport's list has shown. {words.CANCELLATION_ALONE}", OWN, AIRLINES, why,
+        out += [f"{words.FIRST_COUNTS} {words.CANCELLATION_ALONE}", OWN, AIRLINES, why,
                 TIME_LEFT, NOT_ZERO]
     if "delays" in passed:
         w = STARTED.weights["delays"]
@@ -2697,25 +2697,26 @@ def chance_text(verdicts) -> list[str]:
              (" A tested version is planned to take this one's place.", ""))]
 
 
-def half_text(half: str, v: trial.Verdict | None, first: bool, last: bool, cut: bool) -> list[str]:
-    """What the test's section says of one half. `first` and `last` are its place among the decided ones, `cut` whether
-    the line on flights at the cut is this half's to say."""
+def half_text(half: str, v: trial.Verdict | None, order: list[str], cut: bool) -> list[str]:
+    """What the test's section says of one half. `order` is the decided ones, `cut` whether the line on flights at the
+    cut is this half's to say."""
     if v is None:
         return [said(words.undecided(half, *trial.NEED[half]))]
     luck = v.luck or v.ahead == "level"
     heads = "".join(words.table_columns(half))
     rows = ["".join([band, f"{a:,}", words.table_cell(b, a, 10), f"{c:,}", words.table_cell(d, c, 10)])
             for band, (a, b, c, d) in zip(words.BANDS, TABLES[half].rows, strict=True)]
-    lead, *rest = words.how_to_read(half, 10, date(2027, 2, 1))
+    lead, *rest = words.how_to_read(tuple(order), 10, date(2027, 2, 1))
     return [said(words.verdict(half, v.passed, words.verdict_day(v.board_time))),
             words.took_in(half, v.flights, v.close, v.happened),
             said(words.total_result(half, v.total, v.happened, v.gaps, 2 * v.se)),
             said(words.error_result(v.error_lower, v.errors)),
             said(words.tenth_result(half, v.tenth_holds, v.tenth_size, v.tenth)),
-            *([words.AN_ERROR] if first else []), *([words.AT_THE_CUT] if cut else []),
+            *([words.AN_ERROR] if half == order[0] else []), *([words.AT_THE_CUT] if cut else []),
             *([words.luck_line(v.ahead)] if luck else []),
             said(words.weather_result(v.weather_kept, v.weather)), words.table_title(half),
-            words.table_counted(NIGHT - timedelta(hours=48)), heads, *rows, *([said(lead), *rest] if last else [])]
+            words.table_counted(NIGHT - timedelta(hours=48)), heads, *rows,
+            *([said(lead), *rest] if half == order[-1] else [])]
 
 
 def the_test_text(verdicts) -> list[str]:
@@ -2724,7 +2725,7 @@ def the_test_text(verdicts) -> list[str]:
     parts = [half for half in order if any(x.denominator > 1 for x in stand[half].tenth)]
     out = [*words.what_is_tested(date(2027, 1, 31), date(2027, 2, 1), "forecast-v1")]
     for half in BOTH:
-        out += half_text(half, stand.get(half), order[:1] == [half], order[-1:] == [half], parts[:1] == [half])
+        out += half_text(half, stand.get(half), order, parts[:1] == [half])
     return out + ([] if stand else [words.BOTH_FIRST])
 
 
@@ -2766,7 +2767,7 @@ def test_every_made_up_verdict_builds_its_page(name):
         was["How sure the numbers are"],
         ("It's a mix of three histories, using the numbers 14 and 100, which haven't been tested yet.", words.A_MIX),
         ("In place of a range, the “Worked out from” line at the top of a flight's page says what the chance rests on:",
-         words.RESTS_ON))
+         words.RESTS_ON), ("The lines below it give plain counts", words.LINES_BELOW))
     assert sections["How it's built"] == swap(
         was["How it's built"], ("This site shows only what is worked out from them.", words.NEVER_SAVED),
         ("The same data always gives the same pages, byte for byte: the build uses no clock and no random numbers.",
@@ -2800,9 +2801,11 @@ def test_the_bold_starts_the_lists_and_the_links_of_a_decided_page():
         "of a delay.", "What bad weather means here.", "What this can't do yet."]
     assert [html.unescape(b) for b in re.findall(r"<b>(.*?)</b>", test)] == [
         "Delays: the new version passed, on 27 March 2027.", "The total: passed.", "The average error: passed.",
-        "The highest chances: passed.", "The weather stayed in.", "Delays: the chances given, and what happened",
+        "The highest chances: passed.", "The weather stayed in the new version.",
+        "Delays: the chances given, and what happened",
         "Cancellations: the new version did not pass, on 4 April 2027.", "The total: not passed.",
-        "The average error: not passed.", "The highest chances: not passed.", "The weather stayed in.",
+        "The average error: not passed.", "The highest chances: not passed.",
+        "The weather stayed in the new version.",
         "Cancellations: the chances given, and what happened", "How to read it."]
     lists_ = re.findall(r"<(ul|ol)>\n(.*?)\n</\1>", chance + test, re.S)
     assert [(kind, body.count("<li>")) for kind, body in lists_] == [("ol", 5), ("ul", 3), ("ul", 3)]
