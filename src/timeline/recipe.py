@@ -33,7 +33,7 @@ class Limits(NamedTuple):
     snow_cm: int  # over the three hours together
 
 
-LIMITS = Limits(60, 1000, 1)
+LIMITS = Limits(60, 400, 1)  # by the count of scripts/weather_limits.py, 2026-12-24, before any result was set beside them
 WEIGHTS: dict[str, Weights] = {}  # by half; learned once, before the tag
 
 

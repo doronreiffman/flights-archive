@@ -9,10 +9,11 @@ import pytest
 
 from test_timeline_words import israeli_machine  # noqa: F401  (a fixture: run as on the owner's Mac)
 from timeline import airports
-from timeline.recipe import LIMITS, Limits
+from timeline.recipe import Limits
 from timeline.weather import (Flag, distance_km, due, flag, flight_time, hours_of, night_of, reads, run_of,
                               tonights_run, tripped)
 
+LIMITS = Limits(60, 1000, 1)  # the tests' own: the recipe's may move
 CALM = (20.0, 24140.0, 0.0)  # gusts in km/h, visibility in metres, snow in cm
 GUSTY = (70.0, 24140.0, 0.0)
 NOTHING = (None, None, None)

@@ -31,9 +31,10 @@ from timeline.flights import DayInfo
 from timeline.inputs import Folder
 from timeline.pooled import Cancelled, Count, Figures
 from timeline.rates import Rate
-from timeline.recipe import LIMITS, Limits, Recipe, Weights
+from timeline.recipe import Limits, Recipe, Weights
 from timeline.weather import Flag
 
+LIMITS = Limits(60, 1000, 1)  # the tests' own: the recipe's may move
 TO = dict(airline="TO", flight_no="3459", airline_name="TRANSAVIA FRANCE", airport="ORY", city_en="PARIS",
           city_he="פריז")
 TO_CANCELLED = dict(outcome="canceled", cancel_lead_min=-142.75, cancel_lead_max_min=-126.75,

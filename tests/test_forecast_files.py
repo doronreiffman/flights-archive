@@ -20,7 +20,7 @@ from timeline.chances import DayAhead, InputError, Three, next_chance, past_flig
 from timeline.inputs import (CHANCES, VERDICTS, WEATHER, Folder, Weather, asked, chances_key, needed, parse_key,
                              read_weather, verdict_key, weather_body, weather_key)
 from timeline.pooled import Count, Figures, Past
-from timeline.recipe import LIMITS, Recipe, Weights
+from timeline.recipe import Limits, Recipe, Weights
 from timeline.weather import Flag, hours_of
 
 approx = pytest.approx
@@ -30,6 +30,7 @@ RUN = datetime(2026, 12, 10, 12)  # the run that night reads
 WRITTEN = datetime(2026, 12, 11, 2, 1, 5)
 START = datetime(2027, 1, 31, 22)  # a made-up start: 1 February 2027, 00:00 in Israel
 WEIGHTS = {"delays": Weights(airline=100, number=14), "cancellations": Weights(airline=50, number=20)}
+LIMITS = Limits(60, 1000, 1)  # the tests' own: the recipe's may move
 RECIPE = Recipe(WEIGHTS, LIMITS, None)  # a rehearsal
 OFF = Recipe({}, LIMITS, None)
 NO_CHANCE = Three(None, None, None)
