@@ -1,6 +1,7 @@
 """The blend (docs/flight-lookup.md, "The blend", D12; "Left to the builder"): a flight page's two chances, that the
 flight is cancelled and that it is delayed an hour or more, from three records: its flight number's, its airline's
-and the whole airport's. A first version, to be replaced in the same slot by a tested model (q28).
+and the whole airport's. The first version: a tested model (docs/forecast-model.md) takes its slot, for each chance
+apart, once it has passed its test.
 
 Not part of the frozen rule: it reads the frozen modules' flights, results and figures (counting, rates) and C10's
 label (display), and changes nothing in them; no frozen module may import it (tests/test_frozen.py). Its counts are

@@ -3,19 +3,20 @@
 rows, the flight whose airline a page takes, the days ahead the chances are worked out for, which stored files a night
 downloads and so its test can see, which chance a page shows once a verdict stands, and when the weather is asked for
 no more. The files they live in may change; these results may not while the version is scored or shown. Expected values
-by hand; a label by its name in words.py, whose wording may change.
+by hand; a label by its name in words.py, whose wording may change. This file imports nothing from the tests folder:
+what it took from there could change what it holds without the tag noticing (tests/test_forecast_recipe.py).
 
 The last sighting is LAST. Two numbers of one flight (counting rule C1) share their time, direction, airport, terminal,
 desks and expected time here. All times are naive UTC, two hours behind Israel's.
 """
+import time
 from datetime import datetime, timedelta
 from fractions import Fraction
+from itertools import product
 from types import SimpleNamespace
 
 import pytest
 
-from counting_helpers import T, number
-from test_timeline_words import israeli_machine  # noqa: F401  (a fixture: run as on the owner's Mac)
 from timeline import build, counting, display, flights, forecast, views, words
 from timeline.chances import DayAhead, InputError
 from timeline.inputs import needed
@@ -23,12 +24,42 @@ from timeline.recipe import LIMITS, Recipe, Weights
 from timeline.trial import Verdict
 from timeline.words import CANCELLED, DEPARTED, LANDED, NO_NEWS_YET, UNKNOWN, UPCOMING
 
+
+@pytest.fixture
+def israeli_machine(monkeypatch):
+    """Run as on the owner's Mac: a naive astimezone() would then read UTC values as Israel time."""
+    monkeypatch.setenv("TZ", "Asia/Jerusalem")
+    time.tzset()
+    yield
+    monkeypatch.undo()
+    time.tzset()
+
+
+def T(day: int, hour: int, minute: int = 0) -> datetime:
+    """A model time (naive UTC) in November 2026."""
+    return datetime(2026, 11, day, hour, minute)
+
+
 LAST = T(10, 12)  # the last sighting
+
+
+def number(fid: str, sched_utc: datetime, **kw) -> dict:
+    """A row of the model's flights table with the columns counting reads, and the first scheduled time a retime
+    leaves behind; `kw` sets any of them. By default: LY 1 departing to ATH, never retimed, departed on time from
+    terminal 3 at desks 1-5, first seen three days before its time and last seen at it."""
+    local = sched_utc + timedelta(hours=2)
+    r = {"flight_id": fid, "airline": "LY", "flight_no": "1", "direction": "D", "airport": "ATH",
+         "sched_utc_final": sched_utc, "sched_local_first": local, "sched_local_final": local,
+         "est_utc_final": sched_utc, "terminal_final": 3, "counters_final": "1-5", "outcome": "departed",
+         "first_seen_at": sched_utc - timedelta(days=3), "last_seen_at": sched_utc}
+    unknown = set(kw) - set(r)
+    assert not unknown, unknown
+    return r | kw
 
 
 def row(fid: str, sched_utc: datetime, outcome: str, late: int | None = 0, **kw) -> dict:
     """A row of the model's flights table with every column a page's rows read, last expected `late` minutes after its
-    scheduled time (None: no expected time). `kw` sets any column of counting_helpers.number."""
+    scheduled time (None: no expected time). `kw` sets any column of `number`."""
     est = None if late is None else sched_utc + timedelta(minutes=late)
     cancelled = outcome == "canceled"
     return number(fid, sched_utc, outcome=outcome, est_utc_final=est, **kw) | {
@@ -252,12 +283,11 @@ def test_the_chance_a_page_shows_after_a_verdict():
 
 
 def test_the_fetch_is_over_once_both_verdicts_left_the_weather_out():
-    """Over any sooner, a half still under test would lose its weather in silence."""
-    def verdicts(**kept: bool) -> dict[str, Verdict]:
-        return {half: verdict(half, weather_kept=yes) for half, yes in kept.items()}
-
-    for going_on in ({}, verdicts(delays=False), verdicts(cancellations=False), verdicts(delays=True),
-                     verdicts(delays=False, cancellations=True), verdicts(delays=True, cancellations=False),
-                     verdicts(delays=True, cancellations=True)):
-        assert not forecast.fetch_over(going_on)
-    assert forecast.fetch_over(verdicts(delays=False, cancellations=False))
+    """Over any sooner, a half still under test would lose its weather in silence, and so would one that kept it: after
+    a fail as after a pass, since the model goes on being stored and its table goes on growing."""
+    undecided, passed, failed = None, {"passed": True}, {"passed": False}
+    left_out = [passed | {"weather_kept": False}, failed | {"weather_kept": False}]
+    for pair in product((undecided, passed, failed, *left_out), repeat=2):
+        verdicts = {half: verdict(half, **changes) for half, changes in zip(("delays", "cancellations"), pair)
+                    if changes is not undecided}
+        assert forecast.fetch_over(verdicts) == all(changes in left_out for changes in pair), pair
