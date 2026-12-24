@@ -121,7 +121,9 @@ def leads(n: int, a: int, w: Weights) -> str:
 
 
 def _first_leads(n: int, a: int) -> str:
-    """The same for the first version, by the rule its own line has always had (words.worked_out)."""
+    """The same for the first version, by the rule its own line has always had."""
+    # read for its delay line alone. Its cancellation line is words.worked_out's, which makes this choice itself, by the
+    # same two numbers, and reads neither `leads` nor `second`
     if n >= words.MOSTLY_BELOW_NUMBER:
         return "number"
     return "airline" if a >= words.MOSTLY_BELOW_AIRLINE else "airport"
@@ -182,10 +184,19 @@ def _used(result: Result, day: chances.Day) -> tuple[str, ...]:
     return tuple(half for half in shown if slot(result, half) == "model" and result.figures[half].on)
 
 
+def _raised(result: Result, day: chances.Day, half: str) -> bool:
+    """Whether bad weather raised the half's chance on a day that used its flag: the number for it is above 1 and above
+    the one for calm weather, and it left the chance higher in every stretch the day shows. A chance at its limit
+    (pooled.CAP) without that number is there with it too."""
+    if day.flag.value != "yes" or result.figures[half].yes <= max(1.0, result.figures[half].no):
+        return False
+    shown = day.cancel.values() if half == CANCELLATIONS else [day.delay]
+    return all(three.model > three.plain for three in shown)
+
+
 def _note(result: Result, day: chances.Day, used: tuple[str, ...], city: str) -> WeatherNote | None:
     """What the day says of bad weather; None when it raised no chance the day shows."""
-    figures = result.figures
-    raised = tuple(half for half in used if day.flag.value == "yes" and figures[half].yes > max(1.0, figures[half].no))
+    raised = tuple(half for half in used if _raised(result, day, half))
     if not raised:
         return None
     away = [code for code in day.flag.at if code != weather.HOME]

@@ -1070,7 +1070,7 @@ def test_w_page_16_the_first_versions_delay_line():
     everyone = "Worked out mostly from all departures at Ben Gurion,"
     assert first("airport", 2, (40,)) == f"{everyone} {short} and so is Lufthansa's (40 flights that flew)."
     assert first("airport", 2, (1,)) == f"{everyone} {short} and so is Lufthansa's (1 flight that flew)."
-    assert first("airport", 2, (0,)) == f"{everyone} {short} and there's no record yet of any of Lufthansa's flights."
+    assert first("airport", 2, (0,)) == f"{everyone} {short} and there's no record yet of any of Lufthansa's flights flying."
     assert first("airport", 0, (40,)) == f"{everyone} {never}, and only 40 of Lufthansa's flights flew."
 
 

@@ -20,7 +20,7 @@ from test_forecast_free_rules import verdict
 from test_timeline_flights import CLEAN, LAST_FETCH, RESUMES, ey_ly, first, flight, lh, local, os_pair, then, utc
 from test_timeline_words import TO3459_OBS
 from test_timeline_words import israeli_machine  # noqa: F401  (a fixture: run as on the owner's Mac)
-from timeline import blend, build, chances, check, counting, display, flights, forecast, names, views, words
+from timeline import blend, build, chances, check, counting, display, flights, forecast, names, pooled, views, words
 from timeline.blend import Tally
 from timeline.chances import Three
 from timeline.flights import DayInfo
@@ -1498,7 +1498,8 @@ def test_a_page_with_no_counted_flight_at_the_airport_carries_no_chances():
 
 NEW = Recipe({half: Weights(airline=100, number=20) for half in ("delays", "cancellations")}, LIMITS, None)
 STORMY = Figures(level=1.0, yes=1.4, no=0.98, on=True)
-CANCEL_THREE, DELAY_THREE = Three(0.11, 0.22, 0.33), Three(0.44, 0.55, 0.66)  # each slot's figure tells which it is
+# each slot's figure tells which it is; the weather raised both, so the one without its number is the lower
+CANCEL_THREE, DELAY_THREE = Three(blend=0.11, model=0.33, plain=0.22), Three(blend=0.44, model=0.66, plain=0.55)
 BAD, FINE, NOT_KNOWN = Flag("yes", ("TLV",)), Flag("no", ()), Flag("unknown", ())
 BOTH = ("delays", "cancellations")
 # LOT's flights that the new version counts: 120 closed ones, none cancelled, and 125 arrivals that flew, 2 of them late
@@ -1507,14 +1508,16 @@ LOT_UPTO = "up to 15 November at 09:46"  # 48 hours before NOV_LAST
 CREDIT = '<a href="https://open-meteo.com/">Weather data by Open-Meteo.com.</a>'
 
 
-def decided(passed=(), failed=(), kept: bool = True, flags=None, airlines=None, **figures: Figures):
-    """For page_of: the night's result with these halves decided, every chance ahead CANCEL_THREE or DELAY_THREE, each
-    day's flag as `flags` gives it by flight_id ("unknown" for the rest), the counts `airlines` gives in place of its
-    rows', and both halves' figures STORMY unless `figures` says."""
+def decided(passed=(), failed=(), kept: bool = True, flags=None, airlines=None, cancel=None, delay=DELAY_THREE,
+            **figures: Figures):
+    """For page_of: the night's result with these halves decided, every chance ahead `cancel` (by checkpoint;
+    CANCEL_THREE at each unless given) or `delay`, each day's flag as `flags` gives it by flight_id ("unknown" for the
+    rest), the counts `airlines` gives in place of its rows', and both halves' figures STORMY unless `figures` says."""
     def change(result: forecast.Result) -> forecast.Result:
         days = {fid: dataclasses.replace(
-                    day, flag=(flags or {}).get(fid, NOT_KNOWN), cancel=dict.fromkeys(day.cancel, CANCEL_THREE),
-                    delay=chances.NO_CHANCE if day.delay == chances.NO_CHANCE else DELAY_THREE)
+                    day, flag=(flags or {}).get(fid, NOT_KNOWN),
+                    cancel={h: (cancel or {}).get(h, CANCEL_THREE) for h in day.cancel},
+                    delay=chances.NO_CHANCE if day.delay == chances.NO_CHANCE else delay)
                 for fid, day in result.days.items()}
         records = result.pooled_
         for half, counts in (airlines or {}).items():
@@ -1544,8 +1547,8 @@ DELAY_LO155 = ("Delay: Worked out from this flight's history (22 flights that fl
 
 
 @pytest.mark.parametrize("passed, cancel, delay, line", [
-    (("delays",), "11%", "55%", CANCEL_OF_OLD), (("cancellations",), "22%", "44%", CANCEL_OF_NEW),
-    (BOTH, "22%", "55%", CANCEL_OF_NEW)], ids=["the delay alone", "the cancellation alone", "both"])
+    (("delays",), "11%", "66%", CANCEL_OF_OLD), (("cancellations",), "33%", "44%", CANCEL_OF_NEW),
+    (BOTH, "33%", "66%", CANCEL_OF_NEW)], ids=["the delay alone", "the cancellation alone", "both"])
 def test_each_chance_follows_its_halfs_verdict_with_a_line_of_its_own(passed, cancel, delay, line):
     """W-page-14 to 16: the figure in each slot, then the two lines, the cancellation first, each written with a flight
     ahead and without. LOT's 127 flights that flew, both directions, are what the first version's delay line rests on:
@@ -1624,15 +1627,30 @@ def test_a_new_chance_leads_by_the_learned_weights():
     assert worked(lo155_decided(fs, "cancellations"))[1][0] == DELAY_LO155.replace("22 flights", "16 flights")
 
 
-def first_versions_delay(flew: int, airline_flew: int) -> str:
-    """The delay line of LO 157, `flew` flights of its own, while the delay still comes from the first version."""
+def first_versions_page(flew: int, theirs: Tally) -> str:
+    """The page of LO 157, `flew` flights of its own and `theirs` of LOT's, while its delay chance still comes from the
+    first version and its cancellation chance from the new one."""
     fs = [flight(f"lo{d:%m%d}", wall(d, 9, 0), outcome="landed", **LO | {"flight_no": "157"})
           for d in run_of(date(2026, 11, 1), flew)] + [
         flight("lo1118", wall(date(2026, 11, 18), 9, 0), outcome="open", **LO | {"flight_no": "157"})]
-    theirs = Tally(airline_flew, 0, airline_flew, 0, (), None)
-    page = page_of(*fs, updated=NOV_LAST, records=records_of(fs, NOV_LAST, LO=theirs), recipe=NEW,
+    return page_of(*fs, updated=NOV_LAST, records=records_of(fs, NOV_LAST, LO=theirs), recipe=NEW,
                    change=decided(("cancellations",), airlines={"delays": {("LO", "A"): Count(0, 1000)}}))
-    return worked(page)[1][0]
+
+
+def first_versions_delay(flew: int, airline_flew: int) -> str:
+    """Its delay line, LOT with so many flights that flew."""
+    return worked(first_versions_page(flew, Tally(airline_flew, 0, airline_flew, 0, (), None)))[1][0]
+
+
+def test_an_airline_whose_only_flights_were_cancelled_is_on_record():
+    """W-page-16's ending (the owner, 2026-12-24): none of LOT's flights flew, which is not that there is no record of
+    them: its own line under it counts the two."""
+    page = first_versions_page(5, Tally(2, 2, 0, 0, (date(2026, 11, 6), date(2026, 11, 9)), datetime(2026, 11, 9, 7)))
+    assert worked(page)[1][0] == (
+        "Delay: Worked out mostly from all arrivals at Ben Gurion, because LO 157's own history is still short (5 "
+        "flights that flew since 27 October) and there's no record yet of any of LOT's flights flying.")
+    assert ("LOT POLISH AIRLINES so far: 2 flights · 2 cancelled, all between 6 and 9 November · none delayed an hour or "
+            "more") in shown(div(page, '<div class="support">'))
 
 
 def test_who_leads_the_first_versions_delay():
@@ -1792,6 +1810,38 @@ def test_the_weather_line_only_where_it_raised_a_chance():
     assert of(passed=BOTH, fs=lo155_late(17)) == [home.replace(LATE_HIGHER, gone)]
     assert of(passed=BOTH, cancellations=STORMY._replace(yes=0.9)) == [home]
     assert of(passed=BOTH, delays=STORMY._replace(on=False)) == [home.replace(LATE_HIGHER, gone)]
+
+
+def storm(raw: float) -> Three:
+    """A chance on a day of bad weather, by the formula itself, its share `raw` before the weather: the limit of 95%
+    can leave it where it was."""
+    return Three(0.5, *(pooled.chance(raw, STORMY, "yes", weather) for weather in (True, False)))
+
+
+def test_a_chance_at_its_limit_is_not_said_to_be_raised():
+    """docs/forecast-model.md, decision 13: a page mentions bad weather only when it raised the chance. One at 95%
+    without the weather is there with it too. The day used its flag all the same: the mark and the credit stand."""
+    capped, raised = storm(0.97), storm(0.94)
+    assert capped == (0.5, 0.95, 0.95) and raised == (0.5, 0.95, 0.94)
+
+    def of(*passed: str, **chances_: object) -> str:
+        page = lo155_decided(None, *passed, flags={"lo1117": BAD}, **chances_)
+        assert marked(page) == {"2026-11-17-1945-WAW": "yes"}
+        lines_ = weather_lines(page)
+        assert page.count(CREDIT) == 1 + len(lines_) and len(lines_) < 2
+        return lines_[0].partition("time. ")[2].removesuffix(" Weather data by Open-Meteo.com.") if lines_ else ""
+    late, gone = LATE_HIGHER, "Its chance of being cancelled is higher because of that."
+    everywhere = {h: capped for h in (12, 6, 3)}  # the stretches still ahead of that day
+    assert of("delays", delay=capped) == of("cancellations", cancel=everywhere) == ""
+    assert of(*BOTH, delay=capped, cancel=everywhere) == ""
+    # at its limit in some of the day's stretches: the line would stand beside those pairs too
+    for h in everywhere:
+        assert of("cancellations", cancel={h: capped}) == ""
+        assert of(*BOTH, cancel={h: capped}) == late
+    # raised to the limit is raised
+    assert of("delays", delay=raised) == late and of("cancellations", cancel=dict.fromkeys(everywhere, raised)) == gone
+    # one raised and the other not: the line names the one
+    assert of(*BOTH, delay=capped) == gone and of(*BOTH, cancel=everywhere) == late
 
 
 def test_a_departures_weather_line_and_a_flight_to_ben_gurion_itself():
