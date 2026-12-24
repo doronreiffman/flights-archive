@@ -7,6 +7,7 @@ from __future__ import annotations
 import dataclasses
 import html
 import importlib.util
+import itertools
 import re
 from collections import Counter
 from datetime import datetime, timedelta, timezone
@@ -108,20 +109,28 @@ def test_the_73_states_are_the_page_tests_own(tool):
     assert len(tool.states()) == 73 and list(tool.states().values()) == unstamped
 
 
-def test_three_states_beside_them_have_what_no_other_has(tool):
-    """A weather kept by one half of two that passed, both ways round, and two versions level with each other."""
-    first_, second, level = tool.BESIDE.values()
+def test_the_states_beside_them_have_what_no_other_has(tool):
+    """A weather kept by one half of two that passed, both ways round; two versions level; and for each half a fail on
+    each part alone, the likeliest fails, and a pass whose weather changed nothing. No fail of the 73 passes a part."""
+    first_, second, level, *others = tool.BESIDE.values()
     assert slots(first_) == ("model", "plain") and slots(second) == ("plain", "model")
+    every = [v for verdicts in tool.states().values() for v in verdicts]
     assert not {("model", "plain"), ("plain", "model")} & {slots(verdicts) for verdicts in tool.states().values()}
-    assert [(v.ahead, v.passed, v.errors[0] == v.errors[1], v.weather[0] == v.weather[1]) for v in level] == [
-        ("level", False, True, True)]
-    assert all(v.ahead != "level" for verdicts in tool.states().values() for v in verdicts)
+
+    def parts(v) -> tuple:
+        return v.passed, v.total, v.error_lower, v.tenth_holds, v.ahead, v.luck, v.weather[0] == v.weather[1]
+    assert {parts(v)[:4] for v in every if not v.passed} == {(False, "neither", False, False)}
+    assert [parts(v) for v in level] == [(False, "neither", False, False, "level", True, True)]
+    alone = [(False, "neither", True, True, "model", True, False), (False, "fits", False, True, "blend", False, False),
+             (False, "fits", True, False, "model", False, False), (True, "fits", True, True, "model", False, True)]
+    assert [(v.half, parts(v)) for verdicts in others for v in verdicts] == [
+        (half, told) for half in HALVES for told in alone]
 
 
 def test_every_state_is_a_whole_folder_that_passes_the_upload_check(tool, made):
     states = tool.states() | tool.BESIDE
     folders = sorted(p.name for p in made.iterdir() if p.is_dir() and p.name != "fonts")
-    assert len(folders) == len(states) == 76
+    assert len(folders) == len(states) == 84
     for folder, verdicts in zip(folders, states.values(), strict=True):
         site = made / folder
         assert check.scan(site) == [] and check.missing_notices(site) == [], folder
@@ -251,6 +260,9 @@ FORMS = (
     # W-page-14 to 16
     "Cancellation:", "Delay:", "up to", "history", "flights", "{departures}",
     "Cancellation: Worked out from this flight's history ({cancelled}), {airline's} history, and how soon it leaves.",
+    "Worked out mostly from {p}, because {n} {have}.",
+    "Worked out mostly from all airlines at Ben Gurion, because {n} {have} and its airline only {a}.",
+    "Worked out from all airlines at Ben Gurion, because {n} and its airline have no flights so far.",
     "Delay: Worked out mostly from {airline's} history, because {number}'s own history is still short ({n flights} "
     "that flew since {since}). {a} of {airline's} flights flew, and {k} of them were delayed an hour or more.",
     "Delay: Worked out mostly from all {departures} at Ben Gurion, because {number}'s own history is still short "
@@ -270,45 +282,85 @@ FORMS = (
 # What can never print: an airline with one flight never leads (W-page-10). The index says so itself.
 NEVER = ("1 of {airline's} departures flew, and it was delayed an hour or more",
          "and it wasn't delayed an hour or more")
-# Not a form: names given as examples, the lines of today's site by their old slots, words the text says do not hold,
-# and another site's.
-NOT_A_FORM = ("LH 697", "Lufthansa's", "Lufthansa", "Worked out mostly from {p}, because {n} {have}.",
-              "Worked out mostly from all airlines at Ben Gurion, because {n} {have} and its airline only {a}.",
-              "Worked out from all airlines at Ben Gurion, because {n} and its airline have no flights so far.",
-              "Could be counted", "had no flights", "next to any location Open-Meteo data are displayed")
+# Not a form: names given as examples, words the text says do not hold, and another site's.
+NOT_A_FORM = ("LH 697", "Lufthansa's", "Lufthansa", "Could be counted", "had no flights",
+              "next to any location Open-Meteo data are displayed")
+# What the document says of its lines without writing it out: all flights named second, the ways a line ends, and the
+# values a slot takes in one line and not in another.
+ALSO = (
+    "({cancelled}), all airlines at Ben Gurion, and how soon it leaves.",
+    "all on 6 November. Also from all airlines at Ben Gurion, and how soon it leaves.",
+    "all between 30 October and 3 November. Also", "({cancelled}) and all airlines at Ben Gurion.",
+    "up to {upto}: {k} of its {n} flights were cancelled, {week}.$",
+    "{airline's} history, and all airlines at Ben Gurion.",
+    "a mix: this flight's history up to {upto} (none of its {n} flights was cancelled), {airline's} history, all",
+    "a mix: this flight's history up to {upto} (1 of its 4", "(its 1 flight was cancelled), {airline's} history, all",
+    "(its 1 flight was not cancelled), {airline's} history, all",
+    "history (none of its {n} flights was cancelled), {airline's} history, and",
+    "history (none of its {n} flights was cancelled) and {airline's} history.",
+    "history (3 of its 22 flights were cancelled), {airline's} history, and",
+    "history: {k} of its {n} flights were cancelled, {week}. Also",
+    "history: {k} of its {n} flights were cancelled, {week}. It hasn't",
+    "{number} has only 2 flights so far. {Airline} cancelled {k} of its {a} flights, {week}.",
+    "{number} has only 1 flight so far. {Airline} cancelled none of its {a} flights.",
+    "{number} has no flights so far. {Airline} cancelled {k} of its {a} flights.",
+    "{number} has only 2 flights so far and its airline", "{number} has no flights so far and its airline",
+    "{delayed}) and all departures at Ben Gurion.", "{delayed}) and all arrivals at Ben Gurion.",
+    "departures flew, and none of them was", "arrivals flew, and none of them was", "arrivals flew, and 1 of them was",
+    "flights flew, and none of them was", "flights flew, and 1 of them was", "a mix: this flight's history (8 flights",
+    "a mix: this flight's history (1 flight that flew, none",
+    "a mix: this flight's history (1 flight that flew, 1 delayed",
+    "(1 flight that flew)", "and only {a} of {airline's} flights flew.")
+# How many lines of that part are neither set apart nor blank. A form could be written into one without quotation marks,
+# which no test can tell from other words: a new line is to be read for one, and counted here.
+PROSE = 51
 NAMED = r"(?!its airline)[\w.&() -]+?(?:'s|')"
 SLOTS = {"number": r"[A-Z0-9]{2,3} \w+", "airline's": rf"(?:its airline's|{NAMED})", "Airline": r"[\w.&'() -]+?",
          "city": r"[\w .'-]+?", "since": r"\d+ \w+", "upto": r"(?:early on \d+ \w+|\d+ \w+ at \d\d:\d\d)",
+         "p": rf"(?:its airline's|{NAMED}) history", "have": r"has (?:no|only \d+) flights? so far",
          "departures": "(?:departures|arrivals)", "n flights": r"(?:1 flight|\d+ flights)",
-         "a flights": r"(?:1 flight|\d+ flights)", "k": r"[\d,]+", "n": r"[\d,]+", "a": r"[\d,]+",
+         "a flights": r"(?:1 flight|\d+ flights)", "k": r"[\d,]+",
+         "n": r"(?:[\d,]+|[A-Z0-9]{2,3} \w+)", "a": r"[\d,]+",
          "week": r"all (?:on|between) [\w ]+?",
          "delayed": r"\d+ flights? that flew, (?:none|\d+) delayed an hour or more",
          "cancelled": r"(?:none of its \d+ flights was|\d+ of its \d+ flights? (?:was|were)|its 1 flight was(?: not)?) "
                       "cancelled"}
+BOTH_WAYS = {"airline's": ("its airline's", NAMED), "departures": ("departures", "arrivals")}
 MONTH = r"\b(?:October|November|December)\b"
 
 
-def pattern(quoted: str, **slots_: str) -> str:
-    """The document's words as a pattern: its slots by SLOTS, or as given here, and any figure or month for its own."""
+def pattern(quoted: str, figure: str = r"\\d+", **slots_: str) -> str:
+    """The document's words as a pattern: its slots by SLOTS, or as given here, and any month for its own; for a figure
+    of its own any other, unless `figure` keeps it. A "$" at the end is the line's end."""
     out = []
-    for part in re.split(r"(\{[^}]*\})", quoted.replace("...", "")):
+    for part in re.split(r"(\{[^}]*\})", quoted.replace("...", "").removesuffix("$")):
         if part.startswith("{"):
             out.append((SLOTS | slots_)[part[1:-1]])
         else:
-            out.append(re.sub(r"\d+", r"\\d+", re.sub(MONTH, r"\\w+", re.escape(part))))
-    return "".join(out)
+            out.append(re.sub(r"\d+", figure, re.sub(MONTH, r"\\w+", re.escape(part))))
+    return "".join(out) + "$" * quoted.endswith("$")
 
 
-def approved() -> tuple[set[str], set[str]]:
-    """What the document quotes in its flight page's part and in its slots: the lines set apart, and all of it."""
+def approved() -> tuple[set[str], int]:
+    """What the document quotes in its flight page's part and in its slots, and how many other lines it has there."""
     document = (ROOT / "docs" / "forecast-model-words.md").read_text(encoding="utf-8")
-    apart, inside = set(), set()
+    quoted, prose = set(), 0
     for line in document[document.index("**Slots.**"):document.index("## W-how:")].splitlines():
         if line.startswith("> "):
-            apart.add(line[2:])
-        else:
-            inside |= set(re.findall(r'"([^"]*)"', line))
-    return apart, apart | inside
+            quoted.add(line[2:])
+        elif line:
+            quoted |= set(re.findall(r'"([^"]*)"', line))
+            prose += 1
+    return quoted, prose
+
+
+def asked() -> dict[tuple[str, str], str]:
+    """Every pattern a page must show: a form of the document, with a name for the airline and without one, of
+    departures and of arrivals, where it has the slot; and ALSO, by its own figures."""
+    out = {(form, value): pattern(form, **{slot: value}) for form in FORMS for slot, values in BOTH_WAYS.items()
+           if f"{{{slot}}}" in form for value in values}
+    out |= {(form, ""): pattern(form) for form in FORMS}
+    return out | {(form, "also"): pattern(form, r"\g<0>") for form in ALSO}
 
 
 @pytest.fixture(scope="module")
@@ -326,28 +378,27 @@ def told(tool, made) -> set[str]:
 
 def test_every_approved_form_is_on_a_page_and_in_the_index(shown, told):
     """A line or a form added to the document, or one of its words changed, fails here until it has a case."""
-    apart, quoted = approved()
-    assert len(set(FORMS)) == len(FORMS) and set(FORMS) | set(NEVER) | set(NOT_A_FORM) == quoted
+    quoted, prose = approved()
+    assert len(set(FORMS)) == len(FORMS) and set(FORMS) | set(NEVER) | set(NOT_A_FORM) == quoted and prose == PROSE
+    for what, wanted in asked().items():
+        assert any(re.search(wanted, text_) for text_ in shown), what
     for form in FORMS:
-        assert any(re.search(pattern(form), text_) for text_ in shown), form
         for sentence in re.split(r"(?<=\.) (?=[A-Z{])", form):
             assert any(re.search(pattern(sentence), text_) for text_ in told), sentence
     for form in NEVER:
         assert not any(re.search(pattern(form), text_) for text_ in shown), form
-    # each line with a name and without one, of departures and of arrivals; and the other one named second
-    for form in apart:
-        for slot, values in (("airline's", ("its airline's", NAMED)), ("departures", ("departures", "arrivals"))):
-            for value in values if f"{{{slot}}}" in form else ():
-                assert any(re.search(pattern(form, **{slot: value}), text_) for text_ in shown), (form, value)
-    every = "all airlines at Ben Gurion"
-    for ending in (f"), {every}, and how soon it leaves.", f". Also from {every}, and how soon it leaves.",
-                   f") and {every}.", f"'s history, and {every}.", "more) and all departures at Ben Gurion.",
-                   "more) and all arrivals at Ben Gurion.", ", all on 6 November.",
-                   "all between 30 October and 3 November.", "1 flight that flew, none delayed an hour or more",
-                   "1 flight that flew, 1 delayed an hour or more"):
-        assert any(re.search(pattern(ending), text_) for text_ in shown), ending
-    for direction in ("departures", "arrivals"):
-        assert any(re.search(rf"\d+ of {NAMED} {direction} flew, and none of them was delayed", t) for t in shown)
+
+
+def test_every_made_up_line_is_asked_for(tool):
+    """No case can go without a failure: each is the only one that has something `asked`."""
+    lines = {}
+    for (half, new, ahead), cases in tool.LINES.items():
+        for case in cases:
+            line = tool.basis(half, new, ahead, case, "LO 155", "LOT POLISH AIRLINES", "LOT", case.way or "D")
+            lines[f"{words.LEAD_WORDS[half]} {words.worked_line(line).text}"] = half, new, ahead, case
+    assert len(lines) == sum(map(len, tool.LINES.values()))
+    having = [[line for line in lines if re.search(wanted, line)] for wanted in asked().values()]
+    assert sorted(set(lines) - {line for only in having if len(only) == 1 for line in only}) == []
 
 
 def test_the_lines_are_the_same_on_any_model(tool, made, shown):
@@ -491,7 +542,7 @@ def read(index: str) -> list[tuple]:
 
 
 def one(tool, half: str = "delays"):
-    return tool.verdict(half, tool.PASS)
+    return tool.verdict(half, tool.MADE[half][tool.PASS])
 
 
 def test_the_index_gives_each_paragraph_once_under_its_place(tool):
@@ -515,11 +566,11 @@ def test_the_index_gives_each_paragraph_once_under_its_place(tool):
     assert read(tool.index(pages, today, "", every)) == [
         ("#", "How this works: at the top"), ("new", "Title", both),
         ("#", "How this works: One"),
-        ("new", "New here. … So there. …", first_), ("new", "On 3 May 2027.", both),
-        ("new", "… But not this.", second),
+        ("new", "New here. … So there. …", first_), ("new", "… But not this.", second),
+        ("new", "On 3 May 2027.", both),  # after both, as on each page
         ("old", "As ever. It reads under 1%.", first_), ("old", "So there. New here.", second),
         ("#", "How this works: Two"), ("new", "Two", f"A new heading. {second}"),
-        ("new", "1 flight.", second), ("new", "Of LOT's.", second), ("new", "2 flights.", second),
+        ("new", "1 flight.", second), ("new", "2 flights.", second), ("new", "Of LOT's.", second),
         ("new", "Of Arkia's own.", second),
         ("#", "The foot of every page"), ("new", "The foot.", "On every page. See it on a page")]
 
@@ -555,14 +606,76 @@ def test_the_test_goes_by_half_and_result_and_the_lines_by_chance_and_version(to
         "Under the last table": "How to read it"}
     results = [t.split(".")[0] for t in test["Delays, passed"]]
     assert results[2:5] == ["The total: passed", "The average error: passed", "The highest chances: passed"]
+    over_the_table = [next(n for n, t in enumerate(test["Delays, passed"]) if start in t) for start in (
+        "The highest chances", "The new version was ahead", "The weather stayed", "It didn't help",
+        "It made no difference", "Delays: the chances given")]
+    assert over_the_table == sorted(over_the_table)  # as on the page
     assert [t.split(".")[0] for t in test["Delays, not passed"]][1:4] == [
         "The total: not passed", "The average error: not passed", "The highest chances: not passed"]
-    # the first version's cancellation lines are today's own, so they are folded away
-    assert list(lines) == ["Cancellation, from the new version", "Delay, from the new version",
-                           "Delay, still from the first version"]
+    # the first version's cancellation lines are today's own, so they are folded away, and the index says so
+    assert list(lines) == ["Cancellation, from the new version", "Cancellation, still from the first version",
+                           "Delay, from the new version", "Delay, still from the first version"]
+    assert [group for group, own in lines.items() if not own] == ["Cancellation, still from the first version"]
+    note = "still from the first version Today's words with “Cancellation:” in front. They are folded away"
+    assert note in text((made / "index.html").read_text(encoding="utf-8"))
     assert all(t.startswith(group.split(",")[0]) for group, own in lines.items() for t in own)
     folded = [t for kind, t, *_ in index if kind == "old"]
     assert any(re.match("Cancellation: Worked out mostly from .* has no flights so far", t) for t in folded)
+
+
+def test_a_chances_openings_stand_before_its_steps_and_its_ends_after_them(made):
+    index = read((made / "index.html").read_text(encoding="utf-8"))
+    start = index.index(("#", "How this works: How a flight's chance is worked out")) + 1
+    own = [t for kind, t, *_ in index[start:] if kind == "new"][:30]
+    kinds = ["opens" if "The two chances are" in t or "Both chances come from the new" in t or "still comes from" in t
+             or "don't use the weather" in t else "ends" if "a bad storm counts" in t or "take this one's place" in t
+             else "steps" for t in own]
+    assert [kind for kind, _ in itertools.groupby(kinds)] == ["opens", "steps", "ends"]
+    assert (kinds.count("opens"), kinds.count("ends")) == (6, 4)
+
+
+def test_several_pages_in_one_order(tool):
+    """By hand. Each page's own order; what may come second first, and what ends a page last; one that a page has twice
+    by its second place; and of two pages that disagree, the first."""
+    assert tool.merged([["a", "b", "c", "z"], ["a", "b", "d", "z"], ["a", "x", "c", "y"]]) == list("abxcdzy")
+    assert tool.merged([["a", "b", "w", "e"], ["a", "c", "w", "d", "b", "w", "e"], ["a", "c", "w", "d", "f"]]) == list(
+        "acdbwef")
+    assert tool.merged([["a", "b", "c"], ["a", "c", "b"]]) == ["a", "b", "c"]
+    assert tool.merged([]) == []
+
+
+def verdicts_of(tool, half: str) -> list:
+    """Every way the half's three parts, its lead and its weather can come out."""
+    of = tool.MADE[half]
+    errors = [(made_.errors, False) for made_ in (of[tool.PASS], of[tool.FAIL])] + [
+        (made_.close, True) for made_ in (of[tool.PASS], of[tool.FAIL])] + [((0.05, 0.05), True)]
+    return [tool.verdict(half, of[total]._replace(tenth=of[tenth].tenth, errors=pair, close=pair), luck, kept)
+            for total, tenth, (pair, luck), kept in itertools.product(of, (tool.PASS, tool.FAIL), errors,
+                                                                      (True, False, None))]
+
+
+def test_a_note_holds_however_the_test_comes_out(tool):
+    """Each paragraph of "How this works" stands where its note says and nowhere else, in the script's own states and in
+    every way one half can come out, alone and beside the other. No paragraph turns up there that the states lack."""
+    model, every = tool.Model(*a_model()), tool.states() | tool.BESIDE
+    today = {tool.form(b.text) for b in tool.blocks(model.how(None))}
+
+    def on_the_page(verdicts) -> set[str]:
+        return {tool.form(b.text) for b in tool.blocks(model.how(tool.facts(model, verdicts)))} - today
+    states = {name: on_the_page(verdicts) for name, verdicts in every.items()}
+    notes = {told_: tool.when({name for name, own in states.items() if told_ in own}, every)
+             for told_ in set().union(*states.values())}
+    delays, cancellations = (verdicts_of(tool, half) for half in HALVES)
+    assert len(delays) == len(cancellations) == 90
+    wider = [(v,) for v in (*delays, *cancellations)] + [
+        (v, cancellations[7 * n % 90]) for n, v in enumerate(delays)]
+    wrong, rules = set(), dict(tool.RULES)
+    for verdicts, own in [*((every[name], own) for name, own in states.items()),
+                          *((verdicts, on_the_page(verdicts)) for verdicts in wider)]:
+        pair = [next((v for v in verdicts if v.half == half), None) for half in HALVES]
+        assert own <= set(notes), own - set(notes)
+        wrong |= {(note, told_) for told_, note in notes.items() if bool(rules[note](*pair)) != (told_ in own)}
+    assert wrong == set()
 
 
 def test_each_paragraph_says_when_it_stands(tool, made):
@@ -582,8 +695,12 @@ def test_each_paragraph_says_when_it_stands(tool, made):
             "Four signs being tested": "A new heading. In every state",
             "For now, both chances": "While both are undecided",
             "Delays: not decided yet.": "While the delays are undecided",
-            "The average error: passed.": "When either passed",
-            "The average error: not passed.": "When either did not pass",
+            "The total: passed. The new version's chances add up to 1,156 delayed": "When the delays' total fits",
+            "The average error: passed.": "When either average error passes",
+            "The average error: not passed.": "When either average error does not pass",
+            "… Of the 2,290 flights with the new version's": "When the cancellations' highest chances pass",
+            "The new version was ahead": "When the new version leads either test by what could be luck",
+            "The first version was ahead": "When the first version leads either test by what could be luck",
             "Delays: the new version did not pass": "When the delays did not pass",
             "Cancellations: the chances given": "Once the cancellations are decided",
             "The chance of a delay is worked out in steps.": "When the delays passed",
@@ -592,8 +709,9 @@ def test_each_paragraph_says_when_it_stands(tool, made):
             "One more thing comes from": "Unless both left the weather out",
             "One more thing came from": "When both left the weather out",
             "What bad weather means here.": "When a chance uses the weather",
-            "On average error, the two came out level.": "When the two versions are level",
-            "The weather stayed": "When a verdict kept the weather",
+            "On average error, the two came out level.": "When the two versions are level in either test",
+            "The weather stayed": "When either test kept the weather",
+            "The weather was left out.": "When the weather made either average error worse",
             "Where the one flight in ten ends": "When a count of the highest chances is not whole",
             "The chances on this site are estimates": "On every page",
             "Flight data: Israel Airports Authority, published on data.gov.il. Weather":
@@ -619,7 +737,7 @@ def test_the_index_opens_a_page_that_shows_the_paragraph(tool):
              page(tool, flight_, "second", '<div class="support"><p class="s-line">Not yet.</p></div>')]
     index = tool.index(pages, [], "", {"first": (), "second": ()})
     assert read(index)[:3] == [("#", "A flight page: the other lines under the chances"),
-                               ("new", "Only here.", "See LY 1"), ("new", "Not yet.", "See LY 1")]
+                               ("new", "Not yet.", "See LY 1"), ("new", "Only here.", "See LY 1")]
     assert 'href="second/A%20flight%20page.html#:~:text=Not%20yet."' in index
     assert index.count('href="first/A%20flight%20page.html"') == 2  # under the paragraph, and in the list of pages
     assert "Only%20here" not in index
@@ -701,7 +819,7 @@ def test_nothing_is_written_outside_the_folder(tool, made, tmp_path, monkeypatch
     files = [{p.relative_to(root): p.read_bytes() for p in root.rglob("*") if p.is_file()} for root in (made, out)]
     assert files[0] == files[1]
     # what it prints holds how much it made, and no figure of a page
-    assert capsys.readouterr().out == (f"76 states, 54 flight pages, every page through the upload check -> "
+    assert capsys.readouterr().out == (f"84 states, 54 flight pages, every page through the upload check -> "
                                        f"{out}/index.html\n")
 
 

@@ -95,17 +95,19 @@ MADE = {
         FAIL: Made("neither", (-44.6, 41.7), (Fraction(121, 3), Fraction(48)), (0.0099, 0.0093), (0.0094, 0.0093))}}
 
 
-def verdict(half: str, result: str, luck: bool = False, kept: bool = True, **changes) -> trial.Verdict:
-    """A verdict whose answers are the ones its figures give; `kept` is whether it kept the weather."""
-    made = MADE[half][result]
+def verdict(half: str, made: Made, luck: bool = False, kept: bool | None = True) -> trial.Verdict:
+    """A verdict whose answers are the ones its figures give, the pass by all three parts too; `kept` is whether it kept
+    the weather, None when the weather changes nothing and is left out for that."""
     new, first = errors = made.close if luck else made.errors
     lead, reach = round(first - new, 6), 0.002 if luck else round(abs(first - new) / 2, 6)
-    other = round(new + 0.0004, 6)  # the new version's average error by the other choice on the weather
-    return trial.Verdict(**OF_HALF[half] | dict(
-        version=TAG, half=half, start=RECIPE.start, weather=(new, other) if kept else (other, new), weather_kept=kept,
-        total=made.total, gaps=made.gaps, errors=errors, error_lower=new < first, tenth=made.tenth,
-        tenth_holds=made.tenth[0] >= made.tenth[1], passed=result != FAIL, ahead="model" if new < first else "blend",
-        lead=(lead, round(lead - reach, 6), round(lead + reach, 6)), luck=luck) | changes)
+    other = new if kept is None else round(new + 0.0004, 6)  # the average error by the other choice on the weather
+    lower, holds = new < first, made.tenth[0] >= made.tenth[1]
+    return trial.Verdict(**OF_HALF[half], version=TAG, half=half, start=RECIPE.start,
+                         weather=(new, other) if kept else (other, new), weather_kept=bool(kept), total=made.total,
+                         gaps=made.gaps, errors=errors, error_lower=lower, tenth=made.tenth, tenth_holds=holds,
+                         passed=made.total != "neither" and lower and holds,
+                         ahead="model" if lower else "blend" if new > first else "level",
+                         lead=(lead, round(lead - reach, 6), round(lead + reach, 6)), luck=luck)
 
 
 Verdicts = tuple[trial.Verdict, ...]
@@ -118,23 +120,35 @@ def states() -> dict[str, Verdicts]:
     use."""
     found: dict[str, Verdicts] = {"both undecided": ()}
     for half, other in (HALVES, HALVES[::-1]):
-        for result, luck, kept, beside in itertools.product(MADE[half], (False, True), (True, False),
-                                                            (None, PASS, FAIL)):
+        for (result, made), luck, kept, beside in itertools.product(MADE[half].items(), (False, True), (True, False),
+                                                                    (None, PASS, FAIL)):
             name = (f"{half} {result}{' (could be luck)' if luck else ''}, {'with' if kept else 'without'} the "
                     f"weather; {other} {beside or 'undecided'}")
-            found[name] = (verdict(half, result, luck, kept), *([verdict(other, beside, kept=kept)] if beside else []))
+            found[name] = (verdict(half, made, luck, kept),
+                           *([verdict(other, MADE[other][beside], kept=kept)] if beside else []))
     return found
 
 
-LEVEL = MADE[DELAYS][FAIL].errors[1]
-BESIDE: dict[str, Verdicts] = {  # what the 73 leave out: two passes of which one kept the weather; two versions level
+def alone(half: str, *parts: str) -> Made:
+    """A pass, but for these figures of a fail."""
+    return MADE[half][PASS]._replace(**{part: getattr(MADE[half][FAIL], part) for part in parts})
+
+
+# What the 73 leave out: two passes of which one kept the weather; two versions level; and for each half a fail on one
+# part alone, once with the new version ahead by what could be luck, and a pass whose weather changed nothing
+BESIDE: dict[str, Verdicts] = {
     "delays passed, with the weather; cancellations passed, without it": (
-        verdict(DELAYS, PASS), verdict(CANCELLATIONS, PASS, kept=False)),
+        verdict(DELAYS, MADE[DELAYS][PASS]), verdict(CANCELLATIONS, MADE[CANCELLATIONS][PASS], kept=False)),
     "delays passed, without the weather; cancellations passed, with it": (
-        verdict(DELAYS, PASS, kept=False), verdict(CANCELLATIONS, PASS)),
-    "delays failed, level with the first version, the weather making no difference; cancellations undecided": (
-        verdict(DELAYS, FAIL, luck=True, kept=False, errors=(LEVEL, LEVEL), weather=(LEVEL, LEVEL), ahead="level",
-                lead=(0.0, -0.002, 0.002)),)}
+        verdict(DELAYS, MADE[DELAYS][PASS], kept=False), verdict(CANCELLATIONS, MADE[CANCELLATIONS][PASS])),
+    "delays failed, level with the first version, the weather changing nothing; cancellations undecided": (
+        verdict(DELAYS, MADE[DELAYS][FAIL]._replace(close=(0.0617, 0.0617)), luck=True, kept=None),),
+    **{f"{half} {told}; {other} undecided": (verdict(half, made, luck, kept),)
+       for half, other in (HALVES, HALVES[::-1]) for told, made, luck, kept in (
+           ("failed on the total alone (could be luck), with the weather", alone(half, "total", "gaps"), True, True),
+           ("failed on the average error alone, with the weather", alone(half, "errors"), False, True),
+           ("failed on the highest chances alone, with the weather", alone(half, "tenth"), False, True),
+           ("passed, the weather changing nothing", MADE[half][PASS], False, None))}}
 
 SITUATIONS = STORM, CALM, NOT_KNOWN, LATE, NONE_AHEAD, PARTNER = (
     "a storm", "calm weather", "weather not known", "a day already DELAYED", "no flight ahead", "a partner's number")
@@ -644,8 +658,11 @@ def _either(rule: Callable[[trial.Verdict], bool]) -> Rule:
     return lambda d, c: any(v is not None and rule(v) for v in (d, c))
 
 
+KEPT, LEFT_OUT = " with the weather", " without the weather"
+
+
 def _of_one(half: str, other: str) -> list[tuple[str, Rule]]:
-    """What can be said of one half's verdict, beside the other's."""
+    """What can be said of one half's verdict, or of one part of it, beside the other's."""
     def rule(told: Rule) -> Rule:
         return told if half == DELAYS else lambda d, c: told(c, d)
     said_of_other = (("are undecided", lambda o: o is None), ("did not", _failed))
@@ -654,9 +671,12 @@ def _of_one(half: str, other: str) -> list[tuple[str, Rule]]:
         (f"Once the {half} are decided", lambda v, o: v is not None),
         (f"When only the {half} are decided", lambda v, o: v is not None and o is None),
         (f"When the {half} passed", lambda v, o: _passed(v)),
-        (f"When the {half} passed and their total fits", lambda v, o: _passed(v) and v.total == "fits"),
-        (f"When the {half} passed by the nearer total", lambda v, o: _passed(v) and v.total == "nearer"),
         (f"When the {half} did not pass", lambda v, o: _failed(v)),
+        (f"When the {half}' total fits", lambda v, o: v is not None and v.total == "fits"),
+        (f"When the {half}' total passes only by being nearer", lambda v, o: v is not None and v.total == "nearer"),
+        (f"When the {half}' total does not pass", lambda v, o: v is not None and v.total == "neither"),
+        (f"When the {half}' highest chances pass", lambda v, o: v is not None and v.tenth_holds),
+        (f"When the {half}' highest chances do not pass", lambda v, o: v is not None and not v.tenth_holds),
         (f"Unless the {half} passed", lambda v, o: not _passed(v)),
         (f"When only the {half} passed", lambda v, o: _passed(v) and not _passed(o)),
         (f"When both passed and only the {half} kept the weather",
@@ -667,7 +687,6 @@ def _of_one(half: str, other: str) -> list[tuple[str, Rule]]:
         (f"When the {half} did not pass and the {other} are undecided", lambda v, o: _failed(v) and o is None))]
 
 
-KEPT, LEFT_OUT = " with the weather", " without the weather"
 USES: list[tuple[str, Rule]] = [
     ("When both chances use the weather", lambda d, c: _uses(d) and _uses(c)),
     ("When only the chance of a delay uses the weather", lambda d, c: _uses(d) and not _uses(c)),
@@ -677,9 +696,7 @@ RULES: list[tuple[str, Rule]] = [
     ("While both are undecided", lambda d, c: d is None and c is None),
     ("Once either is decided", _either(lambda v: True)),
     ("Once both are decided", lambda d, c: None not in (d, c)),
-    ("When either passed", _either(_passed)),
     ("When both passed", lambda d, c: _passed(d) and _passed(c)),
-    ("When either did not pass", _either(_failed)),
     ("When both did not pass", lambda d, c: _failed(d) and _failed(c)),
     ("While neither has passed", lambda d, c: not _passed(d) and not _passed(c)),
     *USES,
@@ -688,13 +705,17 @@ RULES: list[tuple[str, Rule]] = [
     ("When either passed, and no chance uses the weather",
      lambda d, c: (_passed(d) or _passed(c)) and not _uses(d) and not _uses(c)),
     ("When both passed without the weather", lambda d, c: _passed(d) and _passed(c) and not _uses(d) and not _uses(c)),
-    ("When a verdict kept the weather", _either(lambda v: v.weather_kept)),
-    ("When a verdict left the weather out", _either(lambda v: not v.weather_kept and v.ahead != "level")),
     ("When both left the weather out", lambda d, c: None not in (d, c) and not d.weather_kept and not c.weather_kept),
     ("Unless both left the weather out", lambda d, c: None in (d, c) or d.weather_kept or c.weather_kept),
-    ("When one passed and its lead could be luck", _either(lambda v: v.passed and v.luck)),
-    ("When one did not pass and that could be luck", _either(lambda v: v.luck and v.ahead == "blend")),
-    ("When the two versions are level", _either(lambda v: v.ahead == "level")),
+    ("When either average error passes", _either(lambda v: v.error_lower)),
+    ("When either average error does not pass", _either(lambda v: not v.error_lower)),
+    ("When the new version leads either test by what could be luck", _either(lambda v: v.luck and v.ahead == "model")),
+    ("When the first version leads either test by what could be luck",
+     _either(lambda v: v.luck and v.ahead == "blend")),
+    ("When the two versions are level in either test", _either(lambda v: v.ahead == "level")),
+    ("When either test kept the weather", _either(lambda v: v.weather_kept)),
+    ("When the weather made either average error worse", _either(lambda v: v.weather[0] > v.weather[1])),
+    ("When the weather changed nothing in either test", _either(lambda v: v.weather[0] == v.weather[1])),
     ("When a count of the highest chances is not whole", _either(lambda v: any(x.denominator > 1 for x in v.tenth))),
     *_of_one(DELAYS, CANCELLATIONS), *_of_one(CANCELLATIONS, DELAYS)]
 
@@ -711,11 +732,44 @@ def when(on: set[str], every: Mapping[str, Verdicts], rules: Sequence[tuple[str,
 
 class Entry(NamedTuple):
     rank: tuple[int, ...]
-    at: tuple[int, int]  # its page's number and its own in the page: the order within a rank
     group: str
     block: Block
     page: Page  # one that has the block where it is read, and shows it when any does
     on: dict[str, str]  # all that have it: the state of each, by its path
+
+
+def merged(orders: Iterable[Sequence[str]]) -> list[str]:
+    """The paragraphs of several pages in one order, each page's own; one that a page has twice goes by the second, and
+    where two pages disagree the first one stands. Where that leaves a choice, what comes second on a page goes first
+    and what nothing follows goes last, so that the ways a part can open, or end, stand together; then the one found
+    first."""
+    after: dict[str, set[str]] = {}
+    second: set[str] = set()
+
+    def leads(one: str, other: str) -> bool:
+        seen, left = set(), [one]
+        while left:
+            told = left.pop()
+            if told not in seen:
+                seen.add(told)
+                left += after[told]
+        return other in seen
+
+    for order in orders:
+        own = list(dict.fromkeys(reversed(order)))[::-1]
+        second.update(own[1:2])
+        for told in own:
+            after.setdefault(told, set())
+        for one, other in itertools.pairwise(own):
+            if not leads(other, one):
+                after[one].add(other)
+    left, out = list(after), []
+    while left:
+        held = set().union(*(after[told] for told in left))
+        out.append(min((told for told in left if told not in held),
+                       key=lambda told: (not after[told], told not in second)))
+        left.remove(out[-1])
+    return out
 
 
 def _told(block: Block, read: set[str]) -> tuple[str, bool]:
@@ -787,35 +841,42 @@ def index(pages: Sequence[Page], today: Sequence[str], updated: str, every: Mapp
     over: the pages with no flight ahead show its form."""
     read = {key(piece) for page in today for block in blocks(page) for piece in block.pieces}
     places: dict[str, dict[str, Entry]] = {}
-    for number, page in enumerate(pages):
-        for n, (block, rank, group) in enumerate(ranked(page, every[page.state])):
+    orders: dict[str, dict[str, list[tuple[str, tuple[int, ...]]]]] = {}  # by place and page, its own order
+    for page in pages:
+        for block, rank, group in ranked(page, every[page.state]):
             if block.hidden and "worked" in block.within:
                 continue
-            where, told = places.setdefault(place(page.kind, block), {}), form(block.text)
+            here, told = place(page.kind, block), form(block.text)
+            where = places.setdefault(here, {})
             if "h2" in block.within and page.kind != FLIGHT and key(block.text) in read:  # the place's own name
                 continue
             had = where.get(told)
             if had is None or (had.block.hidden, had.rank) > (block.hidden, rank):
-                where[told] = Entry(rank, (number, n), group, block, page, {} if had is None else had.on)
+                where[told] = Entry(rank, group, block, page, {} if had is None else had.on)
             where[told].on[page.path] = page.state
+            if page.kind != FLIGHT and here not in (TOP, FOOT):  # a flight's days come in any order
+                orders.setdefault(here, {}).setdefault(page.path, []).append((told, rank))
     places |= {where: places.pop(where) for where in (TOP, FOOT) if where in places}  # the two shared by all, last
 
     sections, contents = [], []
     for n, (where, entries) in enumerate(places.items(), 1):
         new, old, group, count = [], [], "", 0
-        for entry in sorted(entries.values(), key=lambda entry: entry[:2]):
+        order = merged([told for told, rank in own if entries[told].rank == rank]
+                       for own in orders.get(where, {}).values()) or list(entries)
+        for entry in sorted((entries[told] for told in order), key=lambda entry: entry.rank):
             told, fresh = _told(entry.block, read)
             item = _entry(entry, told, _stands(entry, every, pages))
-            if not fresh:
-                old.append(item)
-                continue
-            if entry.group != group:
+            if entry.group != group and (fresh or entry.page.kind == FLIGHT):
                 group = entry.group
                 new.append(f"<h3>{html.escape(group)}</h3>")
-            new.append(item)
-            count += 1
+                if not fresh:
+                    lead = html.escape(group.partition(",")[0])
+                    new.append(f"<p class=\"note\">Today's words with “{lead}:” in front. They are folded away at the "
+                               "end of this part.</p>")
+            (new if fresh else old).append(item)
+            count += fresh
         contents.append(f'<a href="#part-{n}">{html.escape(where)}</a>: '
-                        f"{f'{count} to read' if new else 'nothing new'}")
+                        f"{f'{count} to read' if count else 'nothing new'}")
         sections += [f'<section id="part-{n}">', f"<h2>{html.escape(where)}</h2>", *new]
         if old:
             sections += ["<details>", f"<summary>Already read, or on the site today: {len(old)}</summary>", *old,
