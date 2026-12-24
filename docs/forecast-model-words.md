@@ -81,10 +81,10 @@ Never flown: "because there's no record yet of {number} flying." None delayed: "
 
 Never flown: "because there's no record yet of {number} flying, and only {a} of {airline's} {departures} flew." One flight of the airline: "(1 departure that flew)" or "(1 arrival that flew)".
 
-The number has flown, but none of the airline's {departures} has: it ends "({n flights} that flew since {since}) and there's no record yet of any of {airline's} {departures}."
+The number has flown, but none of the airline's {departures} has: it ends "({n flights} that flew since {since}) and there's no record yet of any of {airline's} {departures} flying."
 
 **W-page-12. None has flown.**
-> Delay: Worked out from all {departures} at Ben Gurion, because there's no record yet of {number} flying, or of any of {airline's} {departures}.
+> Delay: Worked out from all {departures} at Ben Gurion, because there's no record yet of {number} flying, or of any of {airline's} {departures} flying.
 
 **W-page-13. None leads (question 1).**
 > Delay: Worked out from a mix: this flight's history ({delayed}), {airline's} history, and all {departures} at Ben Gurion.
@@ -603,4 +603,4 @@ Some of them, filled in:
 
 **My answers, 2026-12-24:** as recommended to 1 to 6 and to 8, and the words in this document are approved as written. 7 waits for my own reading of data.gov.il's terms (the plan's Task 22).
 
-**The same day, once the pages were built and read through in every state:** I approved three endings for a number whose airline has no flights yet (W-page-6, 11 and 16) and eight small changes on "How this works", each written into its line above: W-how-3 ("The lines below"), W-how-8 ("The first version only counts"), W-how-21 ("The new version won't get a second try"), W-how-22 (the first version's highest chances, and where the one flight in ten ends), W-how-24 ("stayed in the new version") and W-how-25 (the words under two tables, and "once for each version").
+**The same day, once the pages were built and read through in every state:** I approved the endings for a number whose airline has no flights yet (W-page-6, 11 and 16; W-page-11, 12 and 16 say "flying", since a cancelled departure is on record) and eight small changes on "How this works", each written into its line above: W-how-3 ("The lines below"), W-how-8 ("The first version only counts"), W-how-21 ("The new version won't get a second try"), W-how-22 (the first version's highest chances, and where the one flight in ten ends), W-how-24 ("stayed in the new version") and W-how-25 (the words under two tables, and "once for each version").
