@@ -652,6 +652,7 @@ Every AWS command uses `--profile flights-sam --region il-central-1`, after `aws
 - **The weather service is down or refuses:** the night goes on without it, and the third such night in a row turns the check red with the site published. A second run that day says "unchanged" and turns it green again: green then does not mean the weather is back. Its module is free and may be repaired mid-test. A stored weather or chance file that cannot be read or written is another matter: it stops the night before the upload.
 - **The check goes red on decision night with the site published:** the email went out, but the note that it did could not be written. The next run sends that email once more and writes the note.
 - **Every night stops and the reason names a stored verdict:** the file cannot be read, says it is another version's or half's, or does not name the build it was taken on. Yesterday's site stays up. Nobody edits the file: the session finds out how it came to be there first.
+- **Every night stops and the reason says the build left out a stored verdict:** the stored file is good and the build is at fault, and it would stop every night until the code is mended. Go back to the last good commit, then repair forward.
 - **To stop everything:** `sh scripts/deploy_publish.sh DISABLED`. What is stored stays.
 
 ## Coverage: the design's sections
@@ -766,6 +767,13 @@ Every AWS command uses `--profile flights-sam --region il-central-1`, after `aws
 
 43. **The positions come from OurAirports**, whose page says "All data is released to the Public Domain" (read that day). The published model of that day has 110 airports, four more than the plan counted on 10 December. 109 have a row, each in the country the airport's list gives. UUB has none: it is Ramenskoye, another name of ZIA, used once, for one flight on 30 November. It stays out, so such a flight's weather reads unknown. The list's own code for Luanda, LAD, stands for the older of the city's two airports; the file says it has no scheduled flights now, and the newer one is about 36 km away. The list's code decides.
 44. **The table holds every large airport with scheduled flights**, my call: 1,147 of them, and the five others on the list. 25 airports joined the list after its first week, so a table of today's alone would leave each new route without its weather until the next version. No weather is asked for an airport with no flight ahead, so it costs nothing.
+
+**2026-12-24, after Task 21's fetch, and the two pieces built beside it.**
+
+45. **Task 24's script and the stage check of 42 were built while the past weather was fetched**, out of the plan's order: neither reads anything of Tasks 21 to 23.
+46. **The fetch took about two hours, not one:** the service answered in a little under two seconds a call. No night failed; one airport did not answer on one night. No lower limits for impossible values were added (24): 4,448 real replies hold none that needs them.
+47. **The night's stage check** compares what the built site shows (a start, a half passed) with the recipe and the verdicts, and also stops when the build did not follow a verdict stored before it, a pass or a fail: such a site would say "not decided yet" of a test that is over. By hand, `python -m timeline.check` refuses a site whose start is not the live recipe's; `publish.sh`'s own marker did not see it.
+48. **The made-up pages** (Task 24) show more than the plan's 73 states: a half that fails on one part alone, the likeliest fail, and 73 fixed cases for the flight page's lines, so that every approved form is read whatever the day's data holds. No folder they are in can be uploaded by `publish.sh`.
 
 ## Questions for the owner
 
