@@ -1,10 +1,15 @@
 """The weather service, Open-Meteo (docs/forecast-model.md, "Where it runs"): one forecast run asked for at each
-airport, several calls at once, inside fixed limits. The one module of src/publisher/ that calls out; the import guard
-in tests/test_publisher_handler.py names it.
+airport, one call at a time, inside fixed limits. The one module of src/publisher/ that calls out; the import guard in
+tests/test_publisher_handler.py names it.
+
+One at a time is the service's own limit for one address: its code runs 1 request at once and refuses an address that
+has more than 5 running or waiting (RateLimiter.swift, `concurrencyLimit` and `concurrencyLimitHard`, read 2026-12-25).
+Several at once would gain nothing, and 8 were refused on 2026-12-25 after 5 airports ("Too many concurrent requests").
 
 A refusal stops the calls for the night, and nothing is ever asked twice: the service said no, and that is not worked
 around. A fault of one call (no answer in time, a broken connection, a redirect, a server's error) loses that airport
-alone. After TOTAL_S nothing starts and nothing is waited for. Whatever happens, what had arrived is given back.
+alone. A call that outlasts its CALL_S holds back the ones after it, since the next would run beside it. After TOTAL_S
+nothing starts and nothing is waited for. Whatever happens, what had arrived is given back.
 
 Nothing here reads the weather in a reply: that is weather.hours_of's.
 """
@@ -15,14 +20,14 @@ import json
 import time
 import urllib.parse
 import urllib.request
-from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
+from concurrent.futures import ThreadPoolExecutor, wait
 from datetime import datetime
 from typing import Callable, NamedTuple, Sequence
 
 HOST = "single-runs-api.open-meteo.com"
 USER_AGENT = "flights-archive"  # it names no person, address or email
-TOTAL_S, CALL_S, WORKERS = 90, 10, 8  # seconds for the whole fetch, seconds for one call, calls at once
-REFUSED_S = 0.2  # seconds for the body of a refusal: it holds only the reason, and the other calls go on meanwhile
+TOTAL_S, CALL_S = 300, 10  # seconds for the whole fetch (about 80 airports, some 2 s each), seconds for one call
+REFUSED_S = 0.2  # seconds for the body of a refusal: it holds only the reason, which is not worth a wait
 MAX_BYTES = 1024 * 1024  # a reply is a few KB; one past this is not a forecast
 PIECE_BYTES = 64 * 1024
 SHOWN = 200  # the characters of the service's own words, or of an error's, that a reason holds
@@ -125,19 +130,16 @@ def _body(response: http.client.HTTPResponse, ends: float) -> bytes:
 
 
 def fetch(run: datetime, places: Sequence[tuple[str, tuple[float, float]]], get: Callable[[str, float], Reply] = get,
-          clock: Callable[[], float] = time.monotonic, workers: int = WORKERS) -> Fetched:
-    """The run's forecast at each place (a code and its position), called in the order given."""
+          clock: Callable[[], float] = time.monotonic) -> Fetched:
+    """The run's forecast at each place (a code and its position), called one by one in the order given."""
     start = clock()
-    refusals: list[str] = []  # filled by the pool's threads, the first one first
-
-    def left() -> float:
-        return TOTAL_S - (clock() - start)
+    refusals: list[str] = []  # the reason of the one refusal, once there is one
 
     def call(position: tuple[float, float]) -> tuple[str | None, str]:
-        """In a thread of the pool: a reply's text, or None and why there is none."""
+        """In the pool's thread: a reply's text, or None and why there is none."""
         if refusals:
             return None, NOT_ASKED
-        seconds = left()
+        seconds = TOTAL_S - (clock() - start)
         if seconds <= 0:
             return None, LATE
         try:
@@ -152,12 +154,11 @@ def fetch(run: datetime, places: Sequence[tuple[str, tuple[float, float]]], get:
             return None, f"HTTP {reply.status}"
         return reply.body.decode("utf-8", errors="replace"), ""
 
-    pool = ThreadPoolExecutor(max_workers=workers)
+    # One thread, so that no two calls ever run at the same moment; and a thread, so that a call that hangs can be left
+    pool = ThreadPoolExecutor(max_workers=1)
     try:
         calls = [(code, pool.submit(call, position)) for code, position in places]
-        waiting = {future for _, future in calls}
-        while waiting and (seconds := left()) > 0:
-            waiting = wait(waiting, timeout=seconds, return_when=FIRST_COMPLETED).not_done
+        wait([future for _, future in calls], timeout=TOTAL_S)
         replies, missing = {}, {}
         for code, future in calls:
             text, why = future.result() if future.done() else (None, LATE)

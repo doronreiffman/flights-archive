@@ -1,7 +1,7 @@
 """The one module that calls the weather service (src/publisher/open_meteo.py; docs/forecast-model.md, "Where it
-runs"): the address, what a refusal is and that it stops the calls, what loses one airport alone, the 90 seconds of
-the whole fetch, and get() against a server on 127.0.0.1. Nothing here calls the service: fetch() is given a made-up
-get, and get() itself is only ever run with its own reader replaced."""
+runs"): the address, one call at a time, what a refusal is and that it stops the calls, what loses one airport alone,
+the 300 seconds of the whole fetch, and get() against a server on 127.0.0.1. Nothing here calls the service: fetch() is
+given a made-up get, and get() itself is only ever run with its own reader replaced."""
 from __future__ import annotations
 
 import http.client
@@ -62,26 +62,28 @@ def test_the_address(israeli_machine):
 
 def test_the_airports_are_called_in_the_order_given():
     calls = []
-    found = fetch(RUN, PLACES, answering({}, calls), Clock(), workers=1)
+    found = fetch(RUN, PLACES, answering({}, calls), Clock())
     assert [code for code, _ in calls] == ["TLV", "ATH", "LHR"]  # Ben Gurion first: the caller puts it there
     assert found == Fetched({"TLV": BODY, "ATH": BODY, "LHR": BODY}, None, {})
 
 
-def test_eight_calls_at_once():
+def test_never_two_calls_at_once():
     places = [(f"A{i:02}", (float(i), 0.0)) for i in range(16)]
-    eight, counting, now, most = threading.Barrier(8), threading.Lock(), 0, 0
+    counting, two, inside, most = threading.Lock(), threading.Event(), 0, 0
 
     def get(url: str, timeout: float) -> Reply:
-        nonlocal now, most
+        nonlocal inside, most
         with counting:
-            now += 1
-            most = max(most, now)
-        eight.wait(HANG_S)  # broken, and the test with it, unless eight calls are under way together
+            inside += 1
+            most = max(most, inside)
+            if inside > 1:
+                two.set()
+        two.wait(0.02)  # time for another call to come in beside this one, if any would
         with counting:
-            now -= 1
+            inside -= 1
         return GOOD
     assert len(fetch(RUN, places, get).replies) == 16
-    assert most == 8
+    assert most == 1
 
 
 # --- a refusal -------------------------------------------------------------------------------------------------------
@@ -94,27 +96,11 @@ HTML = Reply(200, "text/html", b"<html>Security Violation</html>")
       for status in (400, 401, 403, 404, 429, 499)), HTML], ids=lambda reply: f"{reply.status} {reply.content_type}")
 def test_a_refusal_stops_the_calls(refused):
     calls = []
-    found = fetch(RUN, PLACES, answering({"ATH": refused}, calls), Clock(), workers=1)
+    found = fetch(RUN, PLACES, answering({"ATH": refused}, calls), Clock())
     assert [code for code, _ in calls] == ["TLV", "ATH"]  # the refused one asked once, the third never
     assert found.replies == {"TLV": BODY}
     assert found.refused.startswith(f"HTTP {refused.status}")
     assert found.missing == {"ATH": found.refused, "LHR": open_meteo.NOT_ASKED}
-
-
-def test_a_call_under_way_at_a_refusal_is_kept():
-    begun, refused = threading.Event(), threading.Event()
-
-    def refuse() -> Reply:
-        assert begun.wait(HANG_S)
-        refused.set()
-        return Reply(403, "text/html", b"")
-
-    def answer_after() -> Reply:
-        begun.set()
-        assert refused.wait(HANG_S)
-        return GOOD
-    found = fetch(RUN, PLACES[:2], answering({"TLV": answer_after, "ATH": refuse}, []), Clock(), workers=2)
-    assert found == Fetched({"TLV": BODY}, "HTTP 403", {"ATH": "HTTP 403"})
 
 
 @pytest.mark.parametrize("reply, why", [
@@ -155,7 +141,7 @@ def test_what_a_refusal_is_and_the_reason_it_gives(reply, why):
 ], ids=lambda value: value if isinstance(value, str) else "")
 def test_a_timeout_a_broken_connection_and_a_500_lose_one_airport(answer, why):
     calls = []
-    found = fetch(RUN, PLACES, answering({"ATH": answer}, calls), Clock(), workers=1)
+    found = fetch(RUN, PLACES, answering({"ATH": answer}, calls), Clock())
     assert [code for code, _ in calls] == ["TLV", "ATH", "LHR"]  # asked once each
     assert found == Fetched({"TLV": BODY, "LHR": BODY}, None, {"ATH": why})
 
@@ -181,48 +167,55 @@ def test_a_fault_of_the_code_is_no_lost_airport():
         fetch(RUN, PLACES, answering({"ATH": KeyError("x")}, []), Clock())
 
 
-# --- the 90 seconds --------------------------------------------------------------------------------------------------
+# --- the 300 seconds -------------------------------------------------------------------------------------------------
 
-def test_the_90_seconds():
+def test_90_airports_at_2_5_seconds_each_all_arrive():
+    places = [(f"A{i:02}", (float(i), 0.0)) for i in range(90)]
+    clock, calls = Clock(), []
+
+    def answer() -> Reply:
+        clock.now += 2.5
+        return GOOD
+    found = fetch(RUN, places, answering({code: answer for code, _ in places}, calls, places), clock)
+    assert found == Fetched({code: BODY for code, _ in places}, None, {})
+    assert calls == [(code, 10) for code, _ in places]  # the last one begun at 222.5 s, with its whole 10 s
+
+
+def test_the_300_seconds():
     clock, calls = Clock(), []
 
     def slow() -> Reply:
-        clock.now += 85
+        clock.now += 295
         return GOOD
 
     def no_answer() -> Reply:
         clock.now += 5
         raise TimeoutError("timed out")
-    found = fetch(RUN, PLACES, answering({"TLV": slow, "ATH": no_answer}, calls), clock, workers=1)
-    assert calls == [("TLV", 10), ("ATH", 5)]  # begun at 0 s and at 85 s; at 90 s nothing starts
-    assert found.replies == {"TLV": BODY} and found.refused is None
-    # ATH's call and the fetch end at the same second: either may be the first to say so
-    assert list(found.missing) == ["ATH", "LHR"] and found.missing["LHR"] == open_meteo.LATE
+    found = fetch(RUN, PLACES, answering({"TLV": slow, "ATH": no_answer}, calls), clock)
+    assert calls == [("TLV", 10), ("ATH", 5)]  # begun at 0 s and at 295 s; at 300 s nothing starts
+    assert found == Fetched({"TLV": BODY}, None, {"ATH": "TimeoutError: timed out", "LHR": open_meteo.LATE})
 
 
-def test_the_90_seconds_wait_for_no_call_that_hangs():
-    clock, begun, let_go, ended = Clock(), threading.Event(), threading.Event(), []
+def test_a_call_that_hangs_is_left_at_the_end_and_none_runs_beside_it(monkeypatch):
+    monkeypatch.setattr(open_meteo, "TOTAL_S", 1)  # on the real clock
+    calls, let_go, ended, threads = [], threading.Event(), [], []
 
     def hang() -> Reply:
-        begun.set()
+        threads.append(threading.current_thread())
         let_go.wait(HANG_S)
-        ended.append("TLV")
+        ended.append("ATH")
         return GOOD
-
-    def no_answer() -> Reply:
-        assert begun.wait(HANG_S)
-        clock.now += 90
-        raise TimeoutError("timed out")
     try:
-        found = fetch(RUN, PLACES, answering({"TLV": hang, "LHR": no_answer}, []), clock, workers=2)
+        found = fetch(RUN, PLACES, answering({"ATH": hang}, calls))
         assert ended == []
     finally:
         let_go.set()
-    assert found.replies == {"ATH": BODY}  # what had arrived is kept
-    assert list(found.missing) == ["TLV", "LHR"] and found.missing["TLV"] == open_meteo.LATE
+    assert found == Fetched({"TLV": BODY}, None, {"ATH": open_meteo.LATE, "LHR": open_meteo.LATE})
+    threads[0].join(HANG_S)
+    assert [code for code, _ in calls] == ["TLV", "ATH"]  # LHR neither beside the call that hung nor after it
 
 
-def test_the_90_seconds_end_when_nothing_answers(monkeypatch):
+def test_the_fetch_ends_when_nothing_answers(monkeypatch):
     monkeypatch.setattr(open_meteo, "TOTAL_S", 0.2)  # on the real clock: nothing ends to wake the fetch
     let_go, ended = threading.Event(), []
 

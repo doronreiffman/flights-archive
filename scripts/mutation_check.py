@@ -148,7 +148,8 @@ WORDS_NOTES = ("src/timeline/words.py", ["tests/test_publisher_notes.py"])  # th
 PUBLISHER_HANDLER = ("src/publisher/handler.py", ["tests/test_publisher_handler.py"])
 # The weather service's one module (src/publisher/open_meteo.py, docs/forecast-model.md, "Where it runs"): the first
 # refusal stops the calls within moments of its first lines, whatever its body holds, and nothing is asked twice; a
-# fault loses one airport alone, 90 seconds in all, no redirect followed, the airports called in the order given.
+# fault loses one airport alone, 300 seconds in all, no redirect followed, the airports called one at a time, in the
+# order given.
 OPEN_METEO = ("src/publisher/open_meteo.py", ["tests/test_publisher_open_meteo.py"])
 # The forecast model's trial (src/timeline/trial.py, docs/forecast-model.md, "The test" and "The public accuracy
 # record"): which flights are scored and from which stored chance file, when a half's test closes, the weather's own
@@ -1661,7 +1662,10 @@ COLLECTOR_MUTATIONS = {
     "forecast: calls go on after a refusal": (OPEN_METEO, "        if refusals:\n", "        if False:\n"),
     "forecast: a refusal asked again": (OPEN_METEO, "            reply = get(url(position, run), min(CALL_S, seconds))\n", "            reply = get(url(position, run), min(CALL_S, seconds))\n            if refusal(reply) is not None:\n                reply = get(url(position, run), min(CALL_S, seconds))\n"),
     "forecast: a 404 is not a refusal": (OPEN_METEO, "    if 400 <= reply.status <= 499:\n", "    if 400 <= reply.status <= 499 and reply.status != 404:\n"),
-    "forecast: no total limit": (OPEN_METEO, "        return TOTAL_S - (clock() - start)\n", "        return TOTAL_S\n"),
+    "forecast: no total limit": (OPEN_METEO, "        seconds = TOTAL_S - (clock() - start)\n", "        seconds = TOTAL_S\n"),
+    "forecast: a call that hangs waited for": (OPEN_METEO, "for _, future in calls], timeout=TOTAL_S)", "for _, future in calls])"),
+    "forecast: the whole fetch back to 90 seconds": (OPEN_METEO, "TOTAL_S, CALL_S = 300, 10 ", "TOTAL_S, CALL_S = 90, 10 "),
+    "forecast: several calls to the service at once": (OPEN_METEO, "ThreadPoolExecutor(max_workers=1)", "ThreadPoolExecutor(max_workers=8)"),
     "forecast: redirects followed": (OPEN_METEO, "_OPENER = urllib.request.OpenerDirector()\n", "_OPENER = urllib.request.build_opener()\n"),
     "forecast: Ben Gurion not first": (OPEN_METEO, "for code, position in places]", "for code, position in reversed(places)]"),
     "forecast: one lost airport ends the fetch": (OPEN_METEO, "            return None, f\"{type(err).__name__}: {str(err)[:SHOWN]}\"\n", "            refusals.append(f\"{type(err).__name__}: {str(err)[:SHOWN]}\")\n            return None, refusals[0]\n"),
