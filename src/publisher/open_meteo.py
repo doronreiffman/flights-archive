@@ -2,9 +2,10 @@
 airport, one call at a time, inside fixed limits. The one module of src/publisher/ that calls out; the import guard in
 tests/test_publisher_handler.py names it.
 
-One at a time is the service's own limit for one address: its code runs 1 request at once and refuses an address that
-has more than 5 running or waiting (RateLimiter.swift, `concurrencyLimit` and `concurrencyLimitHard`, read 2026-12-25).
-Several at once would gain nothing, and 8 were refused on 2026-12-25 after 5 airports ("Too many concurrent requests").
+One at a time is the service's own limit for one address, by its public code (RateLimiter.swift, `concurrencyLimit` and
+`concurrencyLimitHard`, read 2026-12-25): 1 request runs, and an address with more than 5 running or waiting is refused.
+So several at once would gain nothing. On 2026-12-25 this module asked for 8 at once: 5 arrived and 3 were refused ("Too
+many concurrent requests").
 
 A refusal stops the calls for the night, and nothing is ever asked twice: the service said no, and that is not worked
 around. A fault of one call (no answer in time, a broken connection, a redirect, a server's error) loses that airport

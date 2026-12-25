@@ -1664,6 +1664,7 @@ COLLECTOR_MUTATIONS = {
     "forecast: a 404 is not a refusal": (OPEN_METEO, "    if 400 <= reply.status <= 499:\n", "    if 400 <= reply.status <= 499 and reply.status != 404:\n"),
     "forecast: no total limit": (OPEN_METEO, "        seconds = TOTAL_S - (clock() - start)\n", "        seconds = TOTAL_S\n"),
     "forecast: a call that hangs waited for": (OPEN_METEO, "for _, future in calls], timeout=TOTAL_S)", "for _, future in calls])"),
+    "forecast: a call that hangs left for the next one": (OPEN_METEO, "            reply = get(url(position, run), min(CALL_S, seconds))\n", "            reply = ThreadPoolExecutor().submit(get, url(position, run), min(CALL_S, seconds)).result(CALL_S)\n"),
     "forecast: the whole fetch back to 90 seconds": (OPEN_METEO, "TOTAL_S, CALL_S = 300, 10 ", "TOTAL_S, CALL_S = 90, 10 "),
     "forecast: several calls to the service at once": (OPEN_METEO, "ThreadPoolExecutor(max_workers=1)", "ThreadPoolExecutor(max_workers=8)"),
     "forecast: redirects followed": (OPEN_METEO, "_OPENER = urllib.request.OpenerDirector()\n", "_OPENER = urllib.request.build_opener()\n"),

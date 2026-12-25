@@ -198,6 +198,7 @@ def test_the_300_seconds():
 
 def test_a_call_that_hangs_is_left_at_the_end_and_none_runs_beside_it(monkeypatch):
     monkeypatch.setattr(open_meteo, "TOTAL_S", 1)  # on the real clock
+    monkeypatch.setattr(open_meteo, "CALL_S", 0.1)  # long past when the fetch ends: LHR is not begun even then
     calls, let_go, ended, threads = [], threading.Event(), [], []
 
     def hang() -> Reply:
