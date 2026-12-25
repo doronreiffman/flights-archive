@@ -140,12 +140,12 @@ No implementer or reviewer runs these. Each is a stop.
 
 The riskiest unknown and the cheapest check. Nothing is committed. Work in a new folder under the home folder, outside the checkout (`TRY` below).
 
-- [ ] **Step 1: Room.** `df -h ~` shows 6 GB free or more; less, and the owner frees space first. Then `colima start`, and `docker version`: note the engine's version and that its architecture is arm64. `docker system df` shows what Colima already holds.
-- [ ] **Step 2: Build.** Write the three files of Task 3 (`Dockerfile`, `requirements.txt`, `.dockerignore`) into a scratch clone of the repository in `TRY`, and there run `docker build -f model-task-stack/Dockerfile -t flights-archive-model-task:try .`. Good: it ends with an image. Note the seconds, `docker image ls` (the design guessed under 0.5 GB) and the free space.
-- [ ] **Step 3: The drill inside it.** The new module does not exist yet, so `run()` is called directly: `docker run --rm --network none --entrypoint python flights-archive-model-task:try -c 'import datetime as d; from nightly.handler import *; from nightly.bucket import MemoryBucket as B; run(Config("a","m"), B(), B(), Runtime("try",0,lambda: 0.0), lambda: d.datetime.now(d.timezone.utc), ping, mode="drill")'`. Good: the last line is `nightly.handler.DrillError: alert drill: nothing was read or written`, exit 1.
-- [ ] **Step 4: One real build inside it,** with no network and the local archive read only: `docker run --name flights-try --network none -v "$PWD/data":/data:ro --entrypoint python flights-archive-model-task:try -m model.build --raw /data/raw --receipts /data/receipts --out /tmp/w/out --stage /tmp/w/stage --temp-dir /tmp/w/temp`, from the checkout's root. Good: on the archive synced to 10 December, 4,015 snapshots, 96,314 observations, 25,038 flights and 4,166 receipts, the counts this Mac gives.
-- [ ] **Step 5: The same rows.** `docker cp flights-try:/tmp/w/out TRY/container`; build the same archive on the Mac into `TRY/mac` with `python -m model.build` (its own `--stage` and `--temp-dir` in `TRY`); compare with `compare_tables(Path("TRY/container"), Path("TRY/mac"), names=("container", "mac"))` from `scripts/tagged_check.py`. Good: an empty list.
-- [ ] **Step 6: Put back.** `docker rm flights-try`, `docker rmi flights-archive-model-task:try`, `colima stop`, the folder `TRY` removed. Record the figures under "Deviations".
+- [x] **Step 1: Room.** `df -h ~` shows 6 GB free or more; less, and the owner frees space first. Then `colima start`, and `docker version`: note the engine's version and that its architecture is arm64. `docker system df` shows what Colima already holds.
+- [x] **Step 2: Build.** Write the three files of Task 3 (`Dockerfile`, `requirements.txt`, `.dockerignore`) into a scratch clone of the repository in `TRY`, and there run `docker build -f model-task-stack/Dockerfile -t flights-archive-model-task:try .`. Good: it ends with an image. Note the seconds, `docker image ls` (the design guessed under 0.5 GB) and the free space.
+- [x] **Step 3: The drill inside it.** The new module does not exist yet, so `run()` is called directly: `docker run --rm --network none --entrypoint python flights-archive-model-task:try -c 'import datetime as d; from nightly.handler import *; from nightly.bucket import MemoryBucket as B; run(Config("a","m"), B(), B(), Runtime("try",0,lambda: 0.0), lambda: d.datetime.now(d.timezone.utc), ping, mode="drill")'`. Good: the last line is `nightly.handler.DrillError: alert drill: nothing was read or written`, exit 1.
+- [x] **Step 4: One real build inside it,** with no network and the local archive read only: `docker run --name flights-try --network none -v "$PWD/data":/data:ro --entrypoint python flights-archive-model-task:try -m model.build --raw /data/raw --receipts /data/receipts --out /tmp/w/out --stage /tmp/w/stage --temp-dir /tmp/w/temp`, from the checkout's root. Good: on the archive synced to 10 December, 4,015 snapshots, 96,314 observations, 25,038 flights and 4,166 receipts, the counts this Mac gives.
+- [x] **Step 5: The same rows.** `docker cp flights-try:/tmp/w/out TRY/container`; build the same archive on the Mac into `TRY/mac` with `python -m model.build` (its own `--stage` and `--temp-dir` in `TRY`); compare with `compare_tables(Path("TRY/container"), Path("TRY/mac"), names=("container", "mac"))` from `scripts/tagged_check.py`. Good: an empty list.
+- [x] **Step 6: Put back.** `docker rm flights-try`, `docker rmi flights-archive-model-task:try`, `colima stop`, the folder `TRY` removed. Record the figures under "Deviations".
 
 **If it fails.** A build refused for lack of buildx: ask the owner for `brew install docker-buildx`. A build killed for memory (exit 137): ask for `colima stop` and `colima start --memory 3`. The Mac's free space under 4 GB at any point: stop. If none of these is enough, stop the plan: who builds the image is then the owner's to decide again.
 
@@ -400,7 +400,15 @@ After 30 clean nights of the task on the live bucket. It is no way back once its
 
 ## Deviations
 
-(During the build, each change reality forced on the plan, dated, with its reason. Task 1's figures go here first.)
+(During the build, each change reality forced on the plan, dated, with its reason.)
+
+**2026-12-25, Task 1: this Mac can build the image, and the image builds the model.** Nothing in the plan changes.
+
+- *The build.* Colima's engine is 29.2.1 on arm64. Docker's older builder made the image in 15 s, with its warning that it will go one day. The image is 347 MB unpacked, about 85 MB packed. The program's user is number 1000, and `/app` holds the eleven files of the two folders. Inside: Python 3.13.18, DuckDB 1.5.6, boto3 1.43.119.
+- *The drill* ended with exit 1 and its own words.
+- *The real build,* with no network, on the local archive to 10 December: 102 s in the container and 92 s on the Mac, the two running at once, so neither is a measure of speed. Both gave 4,015 snapshots, 96,314 observations, 25,038 flights and 4,166 receipts. `compare_tables` found no difference between them, and did find one flight taken out of a copy on purpose.
+- *Memory.* The container's own count, files in the disk cache included, peaked at 1.5 GB in a machine of 2 GiB, against the task's 4 GB. How Fargate counts is still to be seen (Task 10, Step 4).
+- *Room.* The Mac's free disk went from 8.8 to 8.4 GB. Colima also holds other projects' images and databases, and starts two of their programs whenever it starts: nothing there is cleared.
 
 ## Questions for the owner
 
