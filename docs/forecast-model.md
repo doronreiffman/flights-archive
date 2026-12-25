@@ -2,7 +2,7 @@
 
 Grade: it runs unattended every night and shows public figures, so it gets tested code, a mutation check (the code is broken on purpose and a test must fail) and a fresh review before it ships. It stays small and cheap: nothing beyond the decisions below is built.
 
-Cost: about 8 cents a month added at list price, about 30 cents a year on ("Cost"). No new stack, function, schedule or dependency.
+Cost: about 19 cents a month added at list price, about 40 cents a year on ("Cost"). No new stack, function, schedule or dependency.
 
 Status: a design, approved by me on 2026-12-23. Written that day by an agent (Fable 5.2) to my decisions of that day and reviewed the same day by a fresh one (Opus 5.6), then by a second outside reader whose findings another agent (Fable 5.2) checked. What held up is folded in, with my answers to the questions the reviews left. Both halves, their test, decision night and their pages are built; the weights were learned on 2026-12-24 ("What is learned, and when"). Until the start of the test no page changes. "(designer's call)" marks what the design chose by itself.
 
@@ -196,7 +196,7 @@ Before the tag, pages were built from made-up verdicts, for each half: a pass, a
 
 **Inside the nightly site publish, at 02:00 UTC** (designer's call). The site build already works out the blend there, and a function of its own would be one more stack to keep. A night gains three steps:
 
-1. Before the build: fetch the weather run, store the raw reply once, and read the stored weather and chance files. The whole fetch has 90 seconds and each call 10, several at once. What has not arrived by then reads unknown.
+1. Before the build: fetch the weather run, store the raw reply once, and read the stored weather and chance files. The whole fetch has 5 minutes and each call 10 seconds, one airport at a time: the service runs one request at once for an address, and refuses an address with more than five running or waiting (its public code, read 2026-12-25). What has not arrived by then reads unknown.
 2. In the build: work out every chance and, after a decision night, the table. The new files sit beside `blend.py` and are not part of the frozen record. They call the frozen modules as the blend does, and wrap or patch nothing.
 3. Before the upload: write the night's chance file.
 
@@ -204,11 +204,11 @@ Before the tag, pages were built from made-up verdicts, for each half: a pass, a
 
 **The same input still gives the same pages.** The input is now the data model and one folder with the weather, chance and verdict files. The proof script (`scripts/publish_check.py`) fetches that folder too. A hand upload uses the last published data model and its files.
 
-Against today's function (900 s, 3,008 MB), a night takes 27 to 43 s and 580 to 643 MB by AWS's count. The weather is estimated to add up to 60 s (79 calls a night, M), the rest a few seconds. The chance files are read one at a time and only the scored rows are kept. No new dependency: Python's own library does it all. A test holds the publisher's code to import no HTTP library (`tests/test_publisher_handler.py`). The weather fetch is the one exception, in a module of its own that the test names; the test goes on refusing any mention of data.gov.il or iaa.gov.il. The publisher's role gains read and write on two prefixes of its private bucket. The code writes each file once, and the role still cannot delete. No other stack changes.
+Against today's function (900 s, 3,008 MB), a night takes 27 to 43 s and 580 to 643 MB by AWS's count. The weather is estimated to add about 150 s (77 calls on 2026-12-25, one at a time, about 2 s each as on the Mac), the rest a few seconds. The chance files are read one at a time and only the scored rows are kept. No new dependency: Python's own library does it all. A test holds the publisher's code to import no HTTP library (`tests/test_publisher_handler.py`). The weather fetch is the one exception, in a module of its own that the test names; the test goes on refusing any mention of data.gov.il or iaa.gov.il. The publisher's role gains read and write on two prefixes of its private bucket. The code writes each file once, and the role still cannot delete. No other stack changes.
 
 When something fails:
 
-- **The weather cannot be fetched.** The night goes on. Flags read unknown, the page has no weather words, and the summary says so. A refusal is not retried or worked around, and no further call is made that night. A night has failed for weather when Ben Gurion's reply, or more than half of the others', did not arrive. The third in a row fails the night's check, after the site is published and the state written, so it cannot stay broken unseen. One known risk: the free service limits calls by address, and AWS functions share theirs with others.
+- **The weather cannot be fetched.** The night goes on. Flags read unknown, the page has no weather words, and the summary says so. A refusal is not retried or worked around, and no further call is made that night. A night has failed for weather when Ben Gurion's reply, or more than half of the others', did not arrive. The third in a row fails the night's check, after the site is published and the state written, so it cannot stay broken unseen. One known risk: the free service limits calls by address, and AWS functions share theirs with others. The first night in AWS, 2026-12-25, was refused for a reason of our own: the job asked for eight airports at once. Five arrived. It has asked for one at a time since the fix of that day.
 - **The model's code fails, or a stored file cannot be read or written.** The night fails before the first upload, with the alert, as every fault in that function does. Yesterday's site stays and says how old it is.
 - **The data model missed a night.** "Unchanged", as today, and no chance file. A flight is scored from the newest file there is. One missed night loses almost no scored flight, since two nights fall between a usual first listing and the 24-hour point; two in a row do.
 
@@ -216,9 +216,9 @@ When something fails:
 
 AWS's list prices for il-central-1 as [nightly-site.md](nightly-site.md), "Cost", recorded them on 2026-12-10; not read again, so UNVERIFIED. Run lengths are assumed.
 
-- Lambda, the function's run time: 60 s more a night at $0.0000411 a second is $0.074 a month; at about 230 s a year on, the scoring included, $0.284.
+- Lambda, the function's run time: about 150 s more a night at $0.0000411 a second is $0.185 a month; at about 320 s a year on, the scoring included, $0.395.
 - Storage (Amazon S3): 2 writes and 2 listings a night, and about 730 reads a night a year on: under $0.001 a month now, about $0.01 then. The files, gzipped, about 80 MB after a year: $0.002.
-- Open-Meteo: $0, free for a site with no ads or subscriptions, under 10,000 calls a day, 5,000 an hour and 600 a minute; the fetch of past nights is paced under them. Ads or a subscription would end that.
+- Open-Meteo: $0, free for a site with no ads or subscriptions, under 10,000 calls a day, 5,000 an hour and 600 a minute; both fetches ask for one airport at a time and stay under them. Ads or a subscription would end that.
 - healthchecks.io, email, schedule: nothing new.
 
 ## Changes to other documents

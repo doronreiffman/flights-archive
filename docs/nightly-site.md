@@ -69,7 +69,7 @@ Anti-goals. Each would make this a failure even if the site updates every night:
 ## Constraints
 
 - **The frozen record.** `src/model/`, `src/timeline/load.py`, `counting.py`, `rates.py` and `record.py` do not change, and no code wraps or patches them, even at run time. Other code reads their outputs ([flight-lookup.md](flight-lookup.md), "The record"; [nightly-model.md](nightly-model.md), "The frozen record").
-- **data.gov.il is the only source of flights.** The function reads the model bucket and nothing upstream of it. From the first deploy after 25 December 2026 it also asks Open-Meteo for the weather, once a night ([forecast-model.md](forecast-model.md), "Where it runs"). No script fetches data.gov.il's web pages: the owner reads the terms page in a browser.
+- **data.gov.il is the only source of flights.** The function reads the model bucket and nothing upstream of it. Since 25 December 2026 it also asks Open-Meteo for the weather, once a night ([forecast-model.md](forecast-model.md), "Where it runs"). No script fetches data.gov.il's web pages: the owner reads the terms page in a browser.
 - **A stack per live thing.** The collector, the model and the site hosting each have a stack, so a deploy of one cannot change another ([publishing.md](publishing.md), "Rejected"; [nightly-model.md](nightly-model.md), "Stack and permissions").
 - **The archive bucket is write-once.** This design does not touch it.
 - **No secrets in the repository**: no healthchecks.io address, no credentials, no email address.
@@ -142,7 +142,7 @@ Names in this section (`flights-archive-publish`, `src/publisher/`, `scripts/dep
 
 Any error is logged, sent to `/fail` with the reason, and raised. An error before step 9 leaves the public site exactly as it was.
 
-**With the forecast model** ([forecast-model.md](forecast-model.md), "Where it runs"), from the first deploy after 25 December 2026, a night does three things more. The numbers above stay as they are:
+**With the forecast model** ([forecast-model.md](forecast-model.md), "Where it runs"), since 25 December 2026, a night does three things more. The numbers above stay as they are:
 
 - Before step 5 it fetches the night's weather from Open-Meteo and stores it, once, unless it is stored already. It then reads the stored weather, chance and verdict files from its private bucket.
 - In step 5 the build works out every chance.
