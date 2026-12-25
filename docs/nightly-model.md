@@ -185,7 +185,7 @@ When it outgrows Lambda, roughly:
 - **The 10 GB disk.** Temp files grow by about 0.75 GB for each multiple of today's archive at a 1 GB limit. With the archive copy and the stage beside them the disk is full at about eleven times today's archive, late May 2027, whether or not the stage is kept. A higher DuckDB limit writes less to disk (3.3 GB at a 1 GB limit, 1.8 GB at 3 GB, on the 4-times archive at 8 threads), but needs more function memory than 3,008 MB.
 - **The copy.** 72,000 downloads a night at one year. Not measured.
 
-What comes after, in the order to try:
+What comes after, in the order to try (settled 2026-12-25: a test showed that 1 delays the full disk by about a month at best, and 3 is designed in [nightly-container.md](nightly-container.md)):
 
 1. More memory for the function and for DuckDB, if the account's quota allows more than 3,008 MB. A settings change.
 2. The narrower step [lighter-build.md](lighter-build.md) names: run the two costly statements only for flights with a new row or a changed chain. It edits frozen files, so it is its own design with its own proof.
