@@ -286,19 +286,19 @@ The riskiest unknown and the cheapest check. Nothing is committed. Work in a new
   8. The commit, the image's digest and the bucket, printed in one line for the record. Then `sam deploy` of `template.yaml`: `ArchiveBucketName`, `ModelBucketName`, `ImageUri=<repository>@<digest>`, `ScheduleState`, `--capabilities CAPABILITY_IAM --resolve-s3 --confirm-changeset --no-fail-on-empty-changeset`.
 
 **Tests** (fakes for `aws`, `sam` and `docker` that log every call; a committed copy of what the script reads)
-- [ ] `test_a_first_deploy_in_its_order`: the whole list of calls, exact. `test_an_image_already_there_is_not_built`: no `docker` call at all, not even `version`.
-- [ ] `test_both_words_are_always_given`: none, one, either misspelt, the two swapped, a third: refused, no call made.
-- [ ] `test_live_takes_the_live_bucket` and `test_trial_takes_the_trial_bucket`: the one `ModelBucketName` passed, and each with an output of another name refused.
-- [ ] `test_a_change_of_bucket_is_asked_twice`: `LIVE` on a stack that has the trial bucket, and `TRIAL` on one that has the live bucket: both names are printed; the word typed again goes on, Enter or any other word deploys nothing. The same word as deployed, and a first deploy, ask nothing more.
-- [ ] `test_docker_not_running_deploys_nothing`; `test_an_engine_of_another_processor_deploys_nothing`; `test_an_image_that_fails_its_check_is_not_pushed`; `test_a_declined_first_base_stack_deploys_nothing`.
-- [ ] `test_the_token_is_on_no_command_line_and_never_printed`; `test_docker_is_logged_out_after_a_failed_push`; `test_a_failed_token_logs_in_nowhere`.
-- [ ] `test_the_task_names_the_image_by_its_digest`; `test_a_digest_that_is_none_deploys_nothing` (empty after a push, or not 64 hex characters).
-- [ ] `test_the_parameter_is_written_only_when_typed`; `test_enter_keeps_the_address`; `test_enter_with_nothing_to_keep_deploys_nothing`; `test_a_wrong_address_deploys_nothing`; `test_the_address_is_never_printed`.
-- [ ] `test_a_commit_made_while_the_prompt_waits_deploys_nothing`; and `test_deploy_nightly.py`'s cases for another account, another samconfig, a changed, staged or new file, no git checkout, a start from another folder, and its four at a terminal, by the same names.
+- [x] `test_a_first_deploy_in_its_order`: the whole list of calls, exact. `test_an_image_already_there_is_not_built`: no `docker` call at all, not even `version`.
+- [x] `test_both_words_are_always_given`: none, one, either misspelt, the two swapped, a third: refused, no call made.
+- [x] `test_live_takes_the_live_bucket` and `test_trial_takes_the_trial_bucket`: the one `ModelBucketName` passed, and each with an output of another name refused.
+- [x] `test_a_change_of_bucket_is_asked_twice`: `LIVE` on a stack that has the trial bucket, and `TRIAL` on one that has the live bucket: both names are printed; the word typed again goes on, Enter or any other word deploys nothing. The same word as deployed, and a first deploy, ask nothing more.
+- [x] `test_docker_not_running_deploys_nothing`; `test_an_engine_of_another_processor_deploys_nothing`; `test_an_image_that_fails_its_check_is_not_pushed`; `test_a_declined_first_base_stack_deploys_nothing`.
+- [x] `test_the_token_is_on_no_command_line_and_never_printed`; `test_docker_is_logged_out_after_a_failed_push`; `test_a_failed_token_logs_in_nowhere`.
+- [x] `test_the_task_names_the_image_by_its_digest`; `test_a_digest_that_is_none_deploys_nothing` (empty after a push, or not 64 hex characters).
+- [x] `test_the_parameter_is_written_only_when_typed`; `test_enter_keeps_the_address`; `test_enter_with_nothing_to_keep_deploys_nothing`; `test_a_wrong_address_deploys_nothing`; `test_the_address_is_never_printed`.
+- [x] `test_a_commit_made_while_the_prompt_waits_deploys_nothing`; and `test_deploy_nightly.py`'s cases for another account, another samconfig, a changed, staged or new file, no git checkout, a start from another folder, and its four at a terminal, by the same names.
 
-- [ ] **Implement, then the cycle.**
-- [ ] **Mutation entries,** `DEPLOY_TASK = ("scripts/deploy_task.sh", ["tests/test_deploy_task.py"])`; `TASK_SAMCONFIG`'s test set gains `tests/test_deploy_task.py`. The entries of `DEPLOY_NIGHTLY` that have a counterpart here, renamed "deploy task: ...", and: "deploy task: the bucket's word not needed"; "deploy task: a change of bucket not asked"; "deploy task: LIVE given the trial bucket"; "deploy task: any live bucket accepted"; "deploy task: an image there built again"; "deploy task: Docker not asked first"; "deploy task: any processor accepted"; "deploy task: the image not checked before the push"; "deploy task: the image named by its tag"; "deploy task: any digest accepted"; "deploy task: the token as an argument"; "deploy task: no logout"; "deploy task: the parameter not encrypted"; "deploy task: an empty address written"; "deploy task: the commit not compared again"; "deploy task: the task's stack before the image"; "deploy task: a base stack without outputs accepted".
-- [ ] **Commit:** `q37: the task's deploy script: both words always given, the image built once a commit and named by its digest, no token printed`. Then the review.
+- [x] **Implement, then the cycle.**
+- [x] **Mutation entries,** `DEPLOY_TASK = ("scripts/deploy_task.sh", ["tests/test_deploy_task.py"])`; `TASK_SAMCONFIG`'s test set gains `tests/test_deploy_task.py`. The entries of `DEPLOY_NIGHTLY` that have a counterpart here, renamed "deploy task: ...", and: "deploy task: the bucket's word not needed"; "deploy task: a change of bucket not asked"; "deploy task: LIVE given the trial bucket"; "deploy task: any live bucket accepted"; "deploy task: an image there built again"; "deploy task: Docker not asked first"; "deploy task: any processor accepted"; "deploy task: the image not checked before the push"; "deploy task: the image named by its tag"; "deploy task: any digest accepted"; "deploy task: the token as an argument"; "deploy task: no logout"; "deploy task: the parameter not encrypted"; "deploy task: an empty address written"; "deploy task: the commit not compared again"; "deploy task: the task's stack before the image"; "deploy task: a base stack without outputs accepted".
+- [x] **Commit:** `q37: the task's deploy script: both words always given, the image built once a commit and named by its digest, no token printed`. Then the review.
 
 ### Task 6: One run by hand (Opus; wave 2, worktree)
 
@@ -310,9 +310,9 @@ The riskiest unknown and the cheapest check. Nothing is committed. Work in a new
 
 **Tests** (a fake `aws`): `test_a_plain_run` (every call, exact, no override); `test_the_drill` and `test_a_short_limit` (the override's JSON, exact); `test_an_accepted_call_that_started_nothing` (a failure's reason printed, exit 1, no wait); `test_another_account_starts_nothing`; `test_any_other_argument_starts_nothing` (`--limit` without a number, `0`, `9m`, both options); `test_no_stack_yet`; `test_a_wait_that_gives_up_is_asked_once_more`; `test_it_says_when_the_task_is_running` (before the wait for its end; a task that stopped before it ran goes on to the reason, not to an error); `test_the_bucket_is_named_first`.
 
-- [ ] **Implement, then the cycle.**
-- [ ] **Mutation entries,** `RUN_TASK = ("scripts/run_task.sh", ["tests/test_run_task.py"])`: "run task: identity not checked"; "run task: failures not read"; "run task: --drill builds"; "run task: the limit not passed"; "run task: a limit of 0 accepted"; "run task: any argument accepted"; "run task: no public address"; "run task: why it stopped not shown"; "run task: running not said"; "run task: the bucket not named".
-- [ ] **Commit:** `q37: a run by hand: the drill, a short limit, and what AWS says of the task once it has stopped`. Then the review.
+- [x] **Implement, then the cycle.**
+- [x] **Mutation entries,** `RUN_TASK = ("scripts/run_task.sh", ["tests/test_run_task.py"])`: "run task: identity not checked"; "run task: failures not read"; "run task: --drill builds"; "run task: the limit not passed"; "run task: a limit of 0 accepted"; "run task: any argument accepted"; "run task: no public address"; "run task: why it stopped not shown"; "run task: running not said"; "run task: the bucket not named".
+- [x] **Commit:** `q37: a run by hand: the drill, a short limit, and what AWS says of the task once it has stopped`. Then the review.
 
 ### Task 7: Whole-branch review (Fable, main session)
 
@@ -434,6 +434,22 @@ After 30 clean nights of the task on the live bucket. It is no way back once its
 
 - *Task 10, Step 3, right after the drill:* look for AWS's own line on the stopped task in the log group, and not only in Step 6. The rule, its target and its policy fit together on paper, but a fault there is silent. If the first start fails over the role ECS makes for itself in an account, `aws iam create-service-linked-role --aws-service-name ecs.amazonaws.com` makes it.
 - *Task 11, Step 1:* the change set may also list `ScheduleRole` as Modify, without replacement. It reads the task role's address, and CloudFormation cannot tell beforehand that the address stays the same. That line is harmless.
+
+**2026-12-27, Tasks 5 and 6: the two scripts.** Written and reviewed by fresh agents (Opus 5.6), with stand-ins for `aws`, `sam` and `docker`. What differs from the tasks' text:
+
+- *The deploy script looks at the checkout three times, not twice:* before anything, after each wait on a person, and once more before the task's own deploy, since the template is read only then.
+- *A stack in `REVIEW_IN_PROGRESS` counts as no stack.* That is what a no to a first change set leaves behind, and AWS says it holds nothing. So a declined first deploy can simply be run again. Every other stack without its outputs is still refused.
+- *A no to a later change of the image store does not stop the deploy,* because `sam` ends the same way for "no" and for "nothing to change". The script says so before the question.
+- *Ctrl-C at any moment* logs Docker out, turns echo back on and says what stands. While `sam deploy` runs it says that the stack may have changed.
+- *The run by hand:* a run not seen running is said to have stopped already or not to be shown yet; Ctrl-C during the start says that a task may have been started.
+- *Checked against AWS, read only:* its answer for a missing stack holds the words both scripts look for.
+
+The owner's checklist gains these lines:
+
+- *Task 10, Step 2:* paste the ping address only once the script asks for it, since echo is off only from then on. By the last question it is saved, and a no there leaves it saved and ends with exit 0.
+- *Task 10, Steps 3 and 6:* the drill may print that the task was not seen running, which is no fault: it is over within a second or two. The ECS console hides stopped tasks until its filter for the desired status is set to Stopped, and shows them for one hour.
+- *Task 10, Step 7:* AWS says a task's "created" time is when it became pending. If Fargate prepares the machine before that, "created to the first log line" is too short, so the time at which `run_task.sh` was started is noted too (UNVERIFIED).
+- *Task 12, Step 3:* five test files, not three, import from `tests/test_deploy_nightly.py`: `tests/test_image_check.py` and `tests/test_run_task.py` beside the three deploy tests.
 
 ## Questions for the owner
 
