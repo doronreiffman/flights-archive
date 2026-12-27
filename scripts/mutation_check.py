@@ -139,6 +139,13 @@ IMAGE_IMPORTS = ("src/nightly/measure.py", ["tests/test_model_task_image.py"])  
 IMAGE_CI = (".github/workflows/ci.yml", ["tests/test_model_task_image.py"])  # the job that builds and checks it
 IMAGE_BUMPS = (".github/dependabot.yml", ["tests/test_model_task_image.py"])  # the monthly pull request for its base
 IMAGE_CHECK = ("scripts/image_check.sh", ["tests/test_image_check.py"])  # what a built image must be to be pushed
+# The two stacks of the nightly build as a container task (docs/nightly-container.md, sections 1, 4 and 5): the image
+# store and the trial bucket, then the task with its schedule, network, roles and log; the folder's samconfig.toml; and
+# the line of CI that lints every template.
+TASK_BASE = ("model-task-stack/base.yaml", ["tests/test_model_task_stack.py"])
+TASK_STACK = ("model-task-stack/template.yaml", ["tests/test_model_task_stack.py"])
+TASK_SAMCONFIG = ("model-task-stack/samconfig.toml", ["tests/test_model_task_stack.py"])
+TASK_CI = (".github/workflows/ci.yml", ["tests/test_model_task_stack.py"])
 # The nightly site publish (src/publisher/, docs/nightly-site.md): the site bucket's S3 calls; the built folder's files,
 # typed as scripts/publish.sh types them, and the site code's fingerprint.
 PUBLISHER_BUCKET = ("src/publisher/bucket.py", ["tests/test_publisher_bucket.py"])
@@ -1305,6 +1312,35 @@ COLLECTOR_MUTATIONS = {
     "image check: root accepted": (IMAGE_CHECK, '[ "$user" -gt 0 ] 2>/dev/null ||', "true ||"),
     "image check: files not compared": (IMAGE_CHECK, '[ -z "$extra$missing" ] ||', "true ||"),
     "image check: any processor accepted": (IMAGE_CHECK, '[ "$machine" = arm64 ] ||', "true ||"),
+    "task base: tags can be moved": (TASK_BASE, "ImageTagMutability: IMMUTABLE", "ImageTagMutability: MUTABLE"),
+    "task base: one image kept": (TASK_BASE, '"countType": "imageCountMoreThan", "countNumber": 5}', '"countType": "imageCountMoreThan", "countNumber": 1}'),
+    "task base: the tagged rule without its pattern": (TASK_BASE, '"tagStatus": "tagged", "tagPatternList": ["*"],', '"tagStatus": "tagged",'),
+    "task base: parts of images never expire": (TASK_BASE, '            {"rulePriority": 1, "description": "parts without a tag go after a day",\n             "selection": {"tagStatus": "untagged",\n                           "countType": "sinceImagePushed", "countUnit": "days", "countNumber": 1},\n             "action": {"type": "expire"}},\n', ""),
+    "task base: the trial bucket public": (TASK_BASE, "        BlockPublicPolicy: true\n", "        BlockPublicPolicy: false\n"),
+    "task base: the trial bucket keeps everything": (TASK_BASE, "            ExpirationInDays: 7\n", ""),
+    "task stack: memory 8192": (TASK_STACK, 'Memory: "4096"', 'Memory: "8192"'),
+    "task stack: x86": (TASK_STACK, "CpuArchitecture: ARM64", "CpuArchitecture: X86_64"),
+    "task stack: 30 seconds after SIGTERM": (TASK_STACK, "StopTimeout: 120\n", "StopTimeout: 30\n"),
+    "task stack: a write on the archive": (TASK_STACK, "              - Sid: ReadTheArchive\n                Effect: Allow\n                Action: s3:GetObject\n", "              - Sid: ReadTheArchive\n                Effect: Allow\n                Action:\n                  - s3:GetObject\n                  - s3:PutObject\n"),
+    "task stack: delete on the pointer": (TASK_STACK, '                Action: s3:DeleteObject\n                Resource: !Sub "arn:aws:s3:::${ModelBucketName}/models/*"\n', '                Action: s3:DeleteObject\n                Resource:\n                  - !Sub "arn:aws:s3:::${ModelBucketName}/models/*"\n                  - !Sub "arn:aws:s3:::${ModelBucketName}/latest.json"\n'),
+    "task stack: every image store readable": (TASK_STACK, ":repository/flights-archive-model-task", ":repository/*"),
+    "task stack: every parameter readable": (TASK_STACK, 'Action: ssm:GetParameters\n                Resource: !Sub "arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/flights-archive-model-task/healthcheck-url"', 'Action: ssm:GetParameters\n                Resource: !Sub "arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/*"'),
+    "task stack: any task may be started": (TASK_STACK, ":task-definition/${AWS::StackName}:*", ":task-definition/*"),
+    "task stack: any role may be handed on": (TASK_STACK, "                Resource:\n                  - !GetAtt TaskRole.Arn\n                  - !GetAtt ExecutionRole.Arn\n", '                Resource: "*"\n'),
+    "task stack: runs at 01:30": (TASK_STACK, "ScheduleExpression: cron(40 1 * * ? *)", "ScheduleExpression: cron(30 1 * * ? *)"),
+    "task stack: no retry of the start": (TASK_STACK, "MaximumRetryAttempts: 2\n", "MaximumRetryAttempts: 0\n"),
+    "task stack: schedule on by default": (TASK_STACK, "    Default: DISABLED\n", "    Default: ENABLED\n"),
+    "task stack: the way out does not wait for the gateway": (TASK_STACK, "    DependsOn: GatewayAttachment\n", ""),
+    "task stack: an inbound rule": (TASK_STACK, "      SecurityGroupEgress:\n", "      SecurityGroupIngress:\n        - IpProtocol: tcp\n          FromPort: 443\n          ToPort: 443\n          CidrIp: 0.0.0.0/0\n      SecurityGroupEgress:\n"),
+    "task stack: every port out": (TASK_STACK, "          FromPort: 443\n          ToPort: 443\n", "          FromPort: 0\n          ToPort: 65535\n"),
+    "task stack: the ping address a plain setting": (TASK_STACK, "          Secrets:\n            - Name: HEALTHCHECK_URL\n              ValueFrom:", "            - Name: HEALTHCHECK_URL\n              Value:"),
+    "task stack: no region": (TASK_STACK, "            - Name: AWS_DEFAULT_REGION\n              Value: !Ref AWS::Region\n", ""),
+    "task stack: limit 1200": (TASK_STACK, 'Value: "1080"', 'Value: "1200"'),
+    "task stack: no public address": (TASK_STACK, "AssignPublicIp: ENABLED", "AssignPublicIp: DISABLED"),
+    "task stack: running tasks written too": (TASK_STACK, "          lastStatus:\n            - STOPPED\n", ""),
+    "task stack: any log group writable by events": (TASK_STACK, '"Resource": "${NightlyLogs.Arn}"', '"Resource": "*"'),
+    "task samconfig: another stack": (TASK_SAMCONFIG, 'stack_name = "flights-archive-model-task"', 'stack_name = "flights-archive-model"'),
+    "ci: a template not linted": (TASK_CI, " model-task-stack/base.yaml", ""),
     # the site bucket: each file with its content type and max-age=300; every page of the listing; the in-memory
     # bucket's hooks run outside its lock, so uploads at once reach them together
     "publisher: page sent without its content type": (PUBLISHER_BUCKET, "                               ContentType=content_type,\n", ""),

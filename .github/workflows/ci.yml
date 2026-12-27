@@ -18,7 +18,7 @@ jobs:
       - run: pip install -r requirements-dev.txt
       - run: pytest --cov=collector --cov=model --cov=nightly --cov=timeline --cov=publisher --cov=recorder --cov-fail-under=95
       - run: python scripts/mutation_check.py
-      - run: cfn-lint --regions il-central-1 -- template.yaml site-template.yaml model-stack/template.yaml publish-stack/template.yaml record-stack/template.yaml
+      - run: cfn-lint --regions il-central-1 -- template.yaml site-template.yaml model-stack/template.yaml publish-stack/template.yaml record-stack/template.yaml model-task-stack/base.yaml model-task-stack/template.yaml
 
   # The nightly model build's image (docs/nightly-container.md, section 2), on the processor it runs on: a recipe that
   # stopped building is found here, before deploy day. Nothing leaves this job.

@@ -1,0 +1,360 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >-
+  flights-archive nightly model build as a container task (docs/nightly-container.md): once a night ECS Fargate runs the
+  image that builds the model and writes it to the bucket it is told. Separate from the model bucket's stack so a change
+  here never puts a change set on that bucket; it imports nothing and exports nothing.
+
+Parameters:
+  ArchiveBucketName:
+    Type: String
+    Description: The collector's archive bucket, read only. Given here, not imported from the collector's stack, so the two stacks stay apart.
+  ModelBucketName:
+    Type: String
+    AllowedPattern: '^flights-archive-(model-modelbucket|model-task-base-trialbucket)-[a-z0-9]+$'
+    Description: Where the build is written, the trial bucket until the switch and the model stack's bucket after it. The task has no permission on the other one.
+  # Single-quoted: \. is not an escape a double-quoted YAML string allows.
+  ImageUri:
+    Type: String
+    AllowedPattern: '^[0-9]{12}\.dkr\.ecr\.il-central-1\.amazonaws\.com/flights-archive-model-task@sha256:[0-9a-f]{64}$'
+    Description: The image, named by its digest, so that a night runs the very bytes that were checked and deployed.
+  ScheduleState:
+    Type: String
+    Default: DISABLED
+    AllowedValues: [ENABLED, DISABLED]
+    Description: Start DISABLED to test the stack without the nightly run; redeploy with ENABLED to go live.
+
+Resources:
+  # A name that tasks are started under. It holds no machines.
+  Cluster:
+    Type: AWS::ECS::Cluster
+
+  # A small network of the stack's own, out only (section 1): two public subnets in two zones, so that the task is not
+  # tied to one. Name lookups work by default in a new network.
+  Vpc:
+    Type: AWS::EC2::VPC
+    Properties:
+      CidrBlock: 10.37.0.0/24
+
+  SubnetA:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref Vpc
+      CidrBlock: 10.37.0.0/28
+      AvailabilityZone: !Select [0, !GetAZs ""]
+
+  SubnetB:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref Vpc
+      CidrBlock: 10.37.0.16/28
+      AvailabilityZone: !Select [1, !GetAZs ""]
+
+  Gateway:
+    Type: AWS::EC2::InternetGateway
+
+  GatewayAttachment:
+    Type: AWS::EC2::VPCGatewayAttachment
+    Properties:
+      VpcId: !Ref Vpc
+      InternetGatewayId: !Ref Gateway
+
+  Routes:
+    Type: AWS::EC2::RouteTable
+    Properties:
+      VpcId: !Ref Vpc
+
+  # The route names the gateway and not its attachment, which AWS needs first: without the wait a first deploy can fail.
+  WayOut:
+    Type: AWS::EC2::Route
+    DependsOn: GatewayAttachment
+    Properties:
+      RouteTableId: !Ref Routes
+      DestinationCidrBlock: 0.0.0.0/0
+      GatewayId: !Ref Gateway
+
+  RoutesA:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties:
+      SubnetId: !Ref SubnetA
+      RouteTableId: !Ref Routes
+
+  RoutesB:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties:
+      SubnetId: !Ref SubnetB
+      RouteTableId: !Ref Routes
+
+  # Nothing comes in: a security group without an inbound rule lets nothing in, whatever address the task has. HTTPS is
+  # all the task speaks: the image store, S3, the log, the parameter and healthchecks.io.
+  Firewall:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: The nightly model build, HTTPS out and nothing in
+      VpcId: !Ref Vpc
+      SecurityGroupEgress:
+        - IpProtocol: tcp
+          FromPort: 443
+          ToPort: 443
+          CidrIp: 0.0.0.0/0
+
+  NightlyLogs:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub "/${AWS::StackName}/nightly"
+      RetentionInDays: 30
+
+  # What our code may call: the function's six statements (model-stack/template.yaml), on the bucket this stack is told.
+  # A test holds the two equal while both exist.
+  TaskRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: ecs-tasks.amazonaws.com
+            Action: sts:AssumeRole
+            Condition:
+              StringEquals:
+                aws:SourceAccount: !Ref AWS::AccountId
+      Policies:
+        - PolicyName: build-the-model
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: ReadTheArchive
+                Effect: Allow
+                Action: s3:GetObject
+                Resource:
+                  - !Sub "arn:aws:s3:::${ArchiveBucketName}/raw/*"
+                  - !Sub "arn:aws:s3:::${ArchiveBucketName}/receipts/*"
+              - Sid: ListTheArchiveUnderRawAndReceipts
+                Effect: Allow
+                Action: s3:ListBucket
+                Resource: !Sub "arn:aws:s3:::${ArchiveBucketName}"
+                Condition:
+                  StringLike:
+                    s3:prefix:
+                      - raw/*
+                      - receipts/*
+              - Sid: WriteBuildsAndThePointer
+                Effect: Allow
+                Action: s3:PutObject
+                Resource:
+                  - !Sub "arn:aws:s3:::${ModelBucketName}/models/*"
+                  - !Sub "arn:aws:s3:::${ModelBucketName}/latest.json"
+              # The 30-day clean-up. Never latest.json.
+              - Sid: DeleteOldBuilds
+                Effect: Allow
+                Action: s3:DeleteObject
+                Resource: !Sub "arn:aws:s3:::${ModelBucketName}/models/*"
+              - Sid: ReadThePointer
+                Effect: Allow
+                Action: s3:GetObject
+                Resource: !Sub "arn:aws:s3:::${ModelBucketName}/latest.json"
+              # Without ListBucket, S3 answers a missing latest.json with 403 instead of 404; it also finds the old
+              # builds to delete.
+              - Sid: ListTheModelBucket
+                Effect: Allow
+                Action: s3:ListBucket
+                Resource: !Sub "arn:aws:s3:::${ModelBucketName}"
+
+  # What AWS's agent may do before our code starts. Our code cannot use it. Its trust has no account condition: AWS
+  # recommends one for the task role and shows none for this one, where a condition that never matched would stop every
+  # start.
+  ExecutionRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: ecs-tasks.amazonaws.com
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: start-the-container
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              # The login is for the whole registry: ECR takes no narrower resource for it.
+              - Sid: LogInToTheImageStore
+                Effect: Allow
+                Action: ecr:GetAuthorizationToken
+                Resource: "*"
+              - Sid: FetchTheImage
+                Effect: Allow
+                Action:
+                  - ecr:BatchCheckLayerAvailability
+                  - ecr:GetDownloadUrlForLayer
+                  - ecr:BatchGetImage
+                Resource: !Sub "arn:aws:ecr:${AWS::Region}:${AWS::AccountId}:repository/flights-archive-model-task"
+              - Sid: WriteTheLog
+                Effect: Allow
+                Action:
+                  - logs:CreateLogStream
+                  - logs:PutLogEvents
+                Resource: !GetAtt NightlyLogs.Arn
+              # It is encrypted with the account's default key, which needs no permission of its own.
+              - Sid: ReadThePingAddress
+                Effect: Allow
+                Action: ssm:GetParameters
+                Resource: !Sub "arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/flights-archive-model-task/healthcheck-url"
+
+  # One night's recipe. Each deploy with a new image makes a new numbered revision, so a night leads to its deploy.
+  TaskDefinition:
+    Type: AWS::ECS::TaskDefinition
+    Properties:
+      Family: !Ref AWS::StackName
+      # Sizes from section 4. The disk is the 20 GiB every task gets.
+      Cpu: "2048"
+      Memory: "4096"
+      RuntimePlatform:
+        CpuArchitecture: ARM64
+        OperatingSystemFamily: LINUX
+      RequiresCompatibilities:
+        - FARGATE
+      NetworkMode: awsvpc
+      TaskRoleArn: !GetAtt TaskRole.Arn
+      ExecutionRoleArn: !GetAtt ExecutionRole.Arn
+      ContainerDefinitions:
+        - Name: nightly
+          Image: !Ref ImageUri
+          # How long ECS waits after SIGTERM before it kills. The most Fargate allows, and not its default 30 s: a stop
+          # during the copy is reported only once every queued download has ended, up to about 35 s.
+          StopTimeout: 120
+          Environment:
+            - Name: ARCHIVE_BUCKET
+              Value: !Ref ArchiveBucketName
+            - Name: MODEL_BUCKET
+              Value: !Ref ModelBucketName
+            - Name: AWS_DEFAULT_REGION
+              Value: !Ref AWS::Region
+            # Our program keeps this limit itself, since ECS has none (section 5, "Why 18 minutes").
+            - Name: LIMIT_SECONDS
+              Value: "1080"
+          # The deploy script writes the parameter: CloudFormation cannot create an encrypted one.
+          Secrets:
+            - Name: HEALTHCHECK_URL
+              ValueFrom: !Sub "arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/flights-archive-model-task/healthcheck-url"
+          LogConfiguration:
+            LogDriver: awslogs
+            Options:
+              awslogs-group: !Ref NightlyLogs
+              awslogs-region: !Ref AWS::Region
+              awslogs-stream-prefix: task
+
+  # It may start this family of task definitions on this cluster, and hand it the two roles above.
+  ScheduleRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: scheduler.amazonaws.com
+            Action: sts:AssumeRole
+            Condition:
+              StringEquals:
+                aws:SourceAccount: !Ref AWS::AccountId
+      Policies:
+        - PolicyName: start-the-task
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: StartTheTask
+                Effect: Allow
+                Action: ecs:RunTask
+                Resource: !Sub "arn:aws:ecs:${AWS::Region}:${AWS::AccountId}:task-definition/${AWS::StackName}:*"
+                Condition:
+                  ArnEquals:
+                    ecs:cluster: !GetAtt Cluster.Arn
+              - Sid: HandOnItsTwoRoles
+                Effect: Allow
+                Action: iam:PassRole
+                Resource:
+                  - !GetAtt TaskRole.Arn
+                  - !GetAtt ExecutionRole.Arn
+                Condition:
+                  StringEquals:
+                    iam:PassedToService: ecs-tasks.amazonaws.com
+
+  # 01:40 UTC, ten minutes after the 01:30 board is stored with its receipt.
+  NightlySchedule:
+    Type: AWS::Scheduler::Schedule
+    Properties:
+      ScheduleExpression: cron(40 1 * * ? *)
+      # Quoted: YAML reads a bare OFF as false.
+      FlexibleTimeWindow:
+        Mode: "OFF"
+      State: !Ref ScheduleState
+      Target:
+        Arn: !GetAtt Cluster.Arn
+        RoleArn: !GetAtt ScheduleRole.Arn
+        # Only a refused start is tried again. A build that failed is not: the next night is the retry (section 5).
+        RetryPolicy:
+          MaximumRetryAttempts: 2
+          MaximumEventAgeInSeconds: 300
+        EcsParameters:
+          TaskDefinitionArn: !Ref TaskDefinition
+          LaunchType: FARGATE
+          TaskCount: 1
+          NetworkConfiguration:
+            AwsvpcConfiguration:
+              Subnets:
+                - !Ref SubnetA
+                - !Ref SubnetB
+              SecurityGroups:
+                - !GetAtt Firewall.GroupId
+              # The cheapest way out to the image store and S3. Nothing can come in by it: see Firewall.
+              AssignPublicIp: ENABLED
+
+  # AWS shows why a task stopped for one hour only. This writes every stop, clean ones too, to the task's own log: the
+  # reason, the exit code and the start-up times.
+  StoppedTasks:
+    Type: AWS::Events::Rule
+    Properties:
+      EventPattern:
+        source:
+          - aws.ecs
+        detail-type:
+          - ECS Task State Change
+        detail:
+          clusterArn:
+            - !GetAtt Cluster.Arn
+          lastStatus:
+            - STOPPED
+      # No role: EventBridge refuses one for a log group, and writes by the policy below. The group's Arn attribute ends
+      # in ":*", which is for policies, so the target's address is written out.
+      Targets:
+        - Id: the-tasks-log
+          Arn: !Sub "arn:aws:logs:${AWS::Region}:${AWS::AccountId}:log-group:${NightlyLogs}"
+
+  # Text and not a mapping, as in AWS's own example of this resource.
+  StoppedTasksMayWrite:
+    Type: AWS::Logs::ResourcePolicy
+    Properties:
+      PolicyName: !Sub "${AWS::StackName}-stopped-tasks"
+      PolicyDocument: !Sub |
+        {"Version": "2012-10-17", "Statement": [
+          {"Effect": "Allow",
+           "Principal": {"Service": ["events.amazonaws.com", "delivery.logs.amazonaws.com"]},
+           "Action": ["logs:CreateLogStream", "logs:PutLogEvents"],
+           "Resource": "${NightlyLogs.Arn}"}
+        ]}
+
+Outputs:
+  ClusterName:
+    Value: !Ref Cluster
+  TaskDefinitionArn:
+    Value: !Ref TaskDefinition
+  SubnetIds:
+    Value: !Join [",", [!Ref SubnetA, !Ref SubnetB]]
+  SecurityGroupId:
+    Value: !GetAtt Firewall.GroupId
+  LogGroupName:
+    Value: !Ref NightlyLogs
+  ModelBucketName:
+    Value: !Ref ModelBucketName

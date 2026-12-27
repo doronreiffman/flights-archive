@@ -1,0 +1,59 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >-
+  flights-archive nightly model build as a container task (docs/nightly-container.md), the parts that must exist first:
+  the store its image is pushed to, and the bucket its trial nights write to. The task itself is template.yaml's stack,
+  which needs an image and so a store.
+
+Resources:
+  # Named, so that the task's stack can give its execution role this one store and no other.
+  Images:
+    Type: AWS::ECR::Repository
+    Properties:
+      RepositoryName: flights-archive-model-task
+      # A pushed tag, the commit it was built from, keeps its image for good.
+      ImageTagMutability: IMMUTABLE
+      # Two rules, since some builders push one image in several parts, which carry no tag and would count against the
+      # five. ECR refuses a tagged rule that has no list of tags: the pattern takes every tag.
+      LifecyclePolicy:
+        LifecyclePolicyText: |
+          {"rules": [
+            {"rulePriority": 1, "description": "parts without a tag go after a day",
+             "selection": {"tagStatus": "untagged",
+                           "countType": "sinceImagePushed", "countUnit": "days", "countNumber": 1},
+             "action": {"type": "expire"}},
+            {"rulePriority": 2, "description": "the newest five images are kept",
+             "selection": {"tagStatus": "tagged", "tagPatternList": ["*"],
+                           "countType": "imageCountMoreThan", "countNumber": 5},
+             "action": {"type": "expire"}}
+          ]}
+
+  # Used until the switch, so that the task has no permission on the live model bucket while it is on trial (section 6).
+  # It empties itself, and then leaves this template.
+  TrialBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      OwnershipControls:
+        Rules:
+          - ObjectOwnership: BucketOwnerEnforced
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+      LifecycleConfiguration:
+        Rules:
+          - Id: empty-the-trial-bucket
+            Status: Enabled
+            ExpirationInDays: 7
+            AbortIncompleteMultipartUpload:
+              DaysAfterInitiation: 1
+
+Outputs:
+  RepositoryUri:
+    Value: !GetAtt Images.RepositoryUri
+  TrialBucketName:
+    Value: !Ref TrialBucket
