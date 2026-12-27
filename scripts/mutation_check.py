@@ -144,8 +144,11 @@ IMAGE_CHECK = ("scripts/image_check.sh", ["tests/test_image_check.py"])  # what 
 # the line of CI that lints every template.
 TASK_BASE = ("model-task-stack/base.yaml", ["tests/test_model_task_stack.py"])
 TASK_STACK = ("model-task-stack/template.yaml", ["tests/test_model_task_stack.py"])
-TASK_SAMCONFIG = ("model-task-stack/samconfig.toml", ["tests/test_model_task_stack.py"])
+TASK_SAMCONFIG = ("model-task-stack/samconfig.toml", ["tests/test_model_task_stack.py", "tests/test_deploy_task.py"])
 TASK_CI = (".github/workflows/ci.yml", ["tests/test_model_task_stack.py"])
+# The task's deploy script (docs/nightly-container-plan.md, decisions 2 to 6): both words always given and a change of
+# bucket asked twice, the image built once a commit and named by its digest, no token or ping address shown.
+DEPLOY_TASK = ("scripts/deploy_task.sh", ["tests/test_deploy_task.py"])
 # The nightly site publish (src/publisher/, docs/nightly-site.md): the site bucket's S3 calls; the built folder's files,
 # typed as scripts/publish.sh types them, and the site code's fingerprint.
 PUBLISHER_BUCKET = ("src/publisher/bucket.py", ["tests/test_publisher_bucket.py"])
@@ -1341,6 +1344,66 @@ COLLECTOR_MUTATIONS = {
     "task stack: any log group writable by events": (TASK_STACK, '"Resource": "${NightlyLogs.Arn}"', '"Resource": "*"'),
     "task samconfig: another stack": (TASK_SAMCONFIG, 'stack_name = "flights-archive-model-task"', 'stack_name = "flights-archive-model"'),
     "ci: a template not linted": (TASK_CI, " model-task-stack/base.yaml", ""),
+    # the task's deploy script: what it shares with deploy_nightly.sh, then its own: the two words, the change of
+    # bucket asked twice, the image built once a commit and named by its digest, no token or address shown
+    "deploy task: identity not checked": (DEPLOY_TASK, 'if [ "$who" != "$EXPECTED" ]; then', "if false; then"),
+    "deploy task: the task's stack not named": (DEPLOY_TASK, 'template.yaml --stack-name "$STACK"', "template.yaml"),
+    "deploy task: the image store's stack not named": (DEPLOY_TASK, 'base.yaml --stack-name "$BASE_STACK"', "base.yaml"),
+    "deploy task: run where it was started": (DEPLOY_TASK, 'cd "$FOLDER"\n', ""),
+    "deploy task: any argument accepted": (DEPLOY_TASK, '  *) stop "give the schedule\'s state, DISABLED or ENABLED, then the bucket\'s word, TRIAL or LIVE, and nothing else" ;;', "  *) state=${1:-DISABLED} word=${2:-TRIAL} ;;"),
+    "deploy task: no argument taken as DISABLED TRIAL": (DEPLOY_TASK, "  2:DISABLED:TRIAL | 2:DISABLED:LIVE | 2:ENABLED:TRIAL | 2:ENABLED:LIVE) state=$1 word=$2 ;;", "  0:: | 2:DISABLED:TRIAL | 2:DISABLED:LIVE | 2:ENABLED:TRIAL | 2:ENABLED:LIVE) state=${1:-DISABLED} word=${2:-TRIAL} ;;"),
+    "deploy task: changes no commit holds accepted": (DEPLOY_TASK, 'if [ -n "$changes" ]; then', "if false; then"),
+    "deploy task: a tree git cannot read accepted": (DEPLOY_TASK, 'if ! changes=$(git -C "$ROOT" status --porcelain --untracked-files=normal); then', 'if ! changes=$(git -C "$ROOT" status --porcelain --untracked-files=normal 2>/dev/null || true); then'),
+    "deploy task: ignored files counted as changes": (DEPLOY_TASK, "--untracked-files=normal); then", "--untracked-files=normal --ignored); then"),
+    "deploy task: git's setting for new files followed": (DEPLOY_TASK, " status --porcelain --untracked-files=normal)", " status --porcelain)"),
+    "deploy task: the tree checked only after the identity check": (DEPLOY_TASK, "\nclean_tree\ncommit=$(", "\ncommit=$("),
+    "deploy task: the tree not checked again after the prompt": (DEPLOY_TASK, "clean_tree  # again: the tree may have changed while the prompts waited, or a commit been made, which leaves it clean\n", ""),
+    "deploy task: the starting folder's tree checked": (DEPLOY_TASK, 'git -C "$ROOT" status', "git status"),
+    "deploy task: the stack name check removed": (DEPLOY_TASK, 'if ! grep -qsxF "stack_name = \\"$STACK\\"" "$FOLDER/samconfig.toml"; then', "if false; then"),
+    "deploy task: any address accepted": (DEPLOY_TASK, "    https://hc-ping.com/?*) ;;", "    *) ;;"),
+    "deploy task: a bare address accepted": (DEPLOY_TASK, "    https://hc-ping.com/?*) ;;", "    https://hc-ping.com/*) ;;"),
+    "deploy task: the address printed": (DEPLOY_TASK, "    https://hc-ping.com/?*) ;;", '    https://hc-ping.com/?*) echo "ping address: $url" ;;'),
+    "deploy task: the address echoed at a terminal": (DEPLOY_TASK, "  stty -echo\n", "  :\n"),
+    "deploy task: echo left off after an interrupt": (DEPLOY_TASK, "  if [ -t 0 ]; then stty echo || :; fi\n", ""),
+    "deploy task: echo off through sam deploy's confirmation": (DEPLOY_TASK, "  stty echo\n", ""),
+    "deploy task: the end of input taken as Enter for the address": (DEPLOY_TASK, "read -r url || url=${url:-none}", "read -r url || true"),
+    "deploy task: the address's last line without a newline refused": (DEPLOY_TASK, "url=${url:-none}", "url=none"),
+    "deploy task: Enter for the address accepted with nothing to keep": (DEPLOY_TASK, 'if [ -n "$keep_url" ] && [ -z "$url" ]; then', 'if [ -z "$url" ]; then'),
+    "deploy task: the address typed over a kept one not checked": (DEPLOY_TASK, 'if [ -n "$keep_url" ] && [ -z "$url" ]; then', 'if [ -n "$keep_url" ]; then'),
+    "deploy task: Enter for the address refused": (DEPLOY_TASK, 'if [ -n "$keep_url" ] && [ -z "$url" ]; then', "if false; then"),
+    "deploy task: an empty address written": (DEPLOY_TASK, 'if [ -n "$url" ]; then\n', "if true; then\n"),
+    "deploy task: Enter offered for another parameter": (DEPLOY_TASK, 'Option=Equals,Values=$PARAMETER"', 'Option=BeginsWith,Values=${PARAMETER%/*}"'),
+    "deploy task: a failed question about the address ends the script": (DEPLOY_TASK, 'if saved=$(aws ssm describe-parameters --parameter-filters "Key=Name,Option=Equals,Values=$PARAMETER" \\\n  --profile "$PROFILE" --region "$REGION" --query \'Parameters[].Name\' --output text) &&\n  [ "$saved" = "$PARAMETER" ]; then\n  keep_url=\' (Enter keeps the current one)\'\nfi\n', 'saved=$(aws ssm describe-parameters --parameter-filters "Key=Name,Option=Equals,Values=$PARAMETER" \\\n  --profile "$PROFILE" --region "$REGION" --query \'Parameters[].Name\' --output text)\nif [ "$saved" = "$PARAMETER" ]; then\n  keep_url=\' (Enter keeps the current one)\'\nfi\n'),
+    "deploy task: Enter always offered for the address": (DEPLOY_TASK, '%s: \' "$keep_url"', "%s: ' ' (Enter keeps the current one)'"),
+    "deploy task: the address kept without a word": (DEPLOY_TASK, '  echo "keeping the current ping address" >&2\n', "  :\n"),
+    "deploy task: a call that failed taken as one to keep": (DEPLOY_TASK, '--output text) &&\n  [ "$saved" = "$PARAMETER" ]; then', '--output text)\n  [ "$saved" = "$PARAMETER" ]; then'),
+    "deploy task: no saved address taken as one to keep": (DEPLOY_TASK, ' &&\n  [ "$saved" = "$PARAMETER" ]; then', "; then"),
+    "deploy task: any answer taken as one to keep": (DEPLOY_TASK, '[ "$saved" = "$PARAMETER" ]', '[ -n "$saved" ]'),
+    "deploy task: no reason given for Enter refused at the ping address": (DEPLOY_TASK, '    "") stop "no ping address typed', '    "-") stop "no ping address typed'),
+    "deploy task: aws's error for a missing stack shown": (DEPLOY_TASK, '      *"Stack with id $1 does not exist"*) ;;', '      *"Stack with id $1 does not exist"*) printf \'%s\\n\' "$said" >&2 ;;'),
+    "deploy task: the value asked for, not the name": (DEPLOY_TASK, 'aws ssm describe-parameters --parameter-filters "Key=Name,Option=Equals,Values=$PARAMETER"', 'aws ssm get-parameters --with-decryption --names "$PARAMETER"'),
+    "deploy task: the bucket's word not needed": (DEPLOY_TASK, "  2:DISABLED:TRIAL | 2:DISABLED:LIVE | 2:ENABLED:TRIAL | 2:ENABLED:LIVE) state=$1 word=$2 ;;", "  1:DISABLED: | 1:ENABLED: | 2:DISABLED:TRIAL | 2:DISABLED:LIVE | 2:ENABLED:TRIAL | 2:ENABLED:LIVE) state=$1 word=${2:-TRIAL} ;;"),
+    "deploy task: a change of bucket not asked": (DEPLOY_TASK, 'if [ "$now" != "$bucket" ]; then', "if false; then"),
+    "deploy task: a failed read taken for no stack": (DEPLOY_TASK, '      *) printf \'%s\\n\' "$said" >&2; stop "the stack $1 could not be read" ;;', "      *) ;;"),
+    "deploy task: LIVE given the trial bucket": (DEPLOY_TASK, 'if [ "$word" = TRIAL ]; then\n  bucket=', "if true; then\n  bucket="),
+    "deploy task: any live bucket accepted": (DEPLOY_TASK, "    flights-archive-model-modelbucket-?*) ;;", "    *) ;;"),
+    "deploy task: any trial bucket accepted": (DEPLOY_TASK, "    flights-archive-model-task-base-trialbucket-?*) ;;", "    *) ;;"),
+    "deploy task: any image store accepted": (DEPLOY_TASK, 'if [ "$store" != "$REPOSITORY" ]; then', "if false; then"),
+    "deploy task: a base stack without outputs accepted": (DEPLOY_TASK, '      "" | None)\n', '      "-")\n'),
+    "deploy task: the first deploy forgotten in a refusal": (DEPLOY_TASK, 'stands="the task\'s stack was not deployed; the image store\'s stack stands"\n', ""),
+    "deploy task: an image there built again": (DEPLOY_TASK, 'if [ -n "$store" ]; then digest=$(digest_in_store) || exit 1; fi\n', ""),
+    "deploy task: Docker not asked first": (DEPLOY_TASK, '  machine=$(docker version --format \'{{.Server.Arch}}\') ||\n    stop "Docker does not answer: start Colima first (colima start)"\n', "  machine=arm64\n"),
+    "deploy task: any processor accepted": (DEPLOY_TASK, 'if [ "$machine" != arm64 ]; then', "if false; then"),
+    "deploy task: the image not checked before the push": (DEPLOY_TASK, '  sh "$ROOT/scripts/image_check.sh" "$image" || stop "the image failed its check and was not pushed"\n', ""),
+    "deploy task: the image named by its tag": (DEPLOY_TASK, '"ImageUri=$REPOSITORY@$digest"', '"ImageUri=$REPOSITORY:$commit"'),
+    "deploy task: any digest accepted": (DEPLOY_TASK, 'if ! expr "$digest" : \'sha256:[0-9a-f]\\{64\\}$\' >/dev/null; then', "if false; then"),
+    "deploy task: the token as an argument": (DEPLOY_TASK, 'printf \'%s\' "$token" | docker login --username AWS --password-stdin', 'docker login --username AWS --password "$token"'),
+    "deploy task: a failed token used": (DEPLOY_TASK, '    stop "AWS gave no login to the image store"\n', "    :\n"),
+    "deploy task: no logout": (DEPLOY_TASK, 'if [ -n "$registry" ] && ! docker logout "$registry" >&2; then', "if false; then"),
+    "deploy task: the parameter not encrypted": (DEPLOY_TASK, "--type SecureString", "--type String"),
+    "deploy task: the ping address as an argument": (DEPLOY_TASK, "--value file:///dev/stdin", '--value "$url"'),
+    "deploy task: the commit not compared again": (DEPLOY_TASK, 'if [ "$(git -C "$ROOT" rev-parse HEAD)" != "$commit" ]; then', "if false; then"),
+    "deploy task: the task's stack before the image": (DEPLOY_TASK, "  image=$REPOSITORY:$commit\n", '  image=$REPOSITORY:$commit\n  sam deploy --template-file template.yaml --stack-name "$STACK"\n'),
     # the site bucket: each file with its content type and max-age=300; every page of the listing; the in-memory
     # bucket's hooks run outside its lock, so uploads at once reach them together
     "publisher: page sent without its content type": (PUBLISHER_BUCKET, "                               ContentType=content_type,\n", ""),
