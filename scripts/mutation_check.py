@@ -1197,6 +1197,8 @@ COLLECTOR_MUTATIONS = {
     "task: S3 calls retried in standard mode": (NIGHTLY_TASK, '"mode": "legacy"', '"mode": "standard"'),
     "task: main sets no limit": (NIGHTLY_TASK, "with Stop(limit) as stop:", "with Stop(LIMIT_SECONDS) as stop:"),
     "task: main pings without the reason": (NIGHTLY_TASK, "pinger=Reporter(stop)", "pinger=handler.ping"),
+    "task: a reason given to a success": (NIGHTLY_TASK, 'url.endswith("/fail") and ', ""),
+    "task: the stop begins after the S3 client": (NIGHTLY_TASK, '        with Stop(limit) as stop:  # from here on, so that a stop during the lines before run() is not lost\n            task_id, memory_mb = this_task(env, fetch)\n            log.info("task %s, %d MB, limit %d s", task_id, memory_mb, limit)\n            cfg = Config.from_env(env)\n            archive, models = buckets(cfg)\n', '        task_id, memory_mb = this_task(env, fetch)\n        log.info("task %s, %d MB, limit %d s", task_id, memory_mb, limit)\n        cfg = Config.from_env(env)\n        archive, models = buckets(cfg)\n        with Stop(limit) as stop:\n'),
     # the nightly build's stack: sizes, no retries, the schedule, a private bucket, a read-only hold on the archive
     "model stack: function retries": (MODEL_STACK, "      EventInvokeConfig:\n        MaximumRetryAttempts: 0\n", "      EventInvokeConfig:\n        MaximumRetryAttempts: 2\n"),
     "model stack: schedule retries": (MODEL_STACK, "            RetryPolicy:\n              MaximumRetryAttempts: 0\n", "            RetryPolicy:\n              MaximumRetryAttempts: 2\n"),

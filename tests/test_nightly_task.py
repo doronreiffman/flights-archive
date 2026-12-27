@@ -150,6 +150,10 @@ def slow_build(after: Callable[[], None] = lambda: None) -> Callable[..., dict[s
     return build
 
 
+def broken_build(**kwargs):
+    raise ValueError("stop")
+
+
 def pinger(pings: list, during: dict[str, Callable[[], None]] | None = None) -> Callable[[str, str], None]:
     """Collects the pings; `during` holds what happens while the ping to an address is under way."""
     def ping(url, message):
@@ -265,13 +269,17 @@ def test_sigterm_is_a_failure_with_its_reason(tmp_path, archive, models):
     assert models.objects == {}
 
 
-@pytest.mark.parametrize("during, after", [({f"{HC}/fail": sigterm}, lambda: None), ({}, sigterm)],
-                         ids=["inside the failure ping", "as the stopped build ends"])
-def test_only_the_first_stop_counts(tmp_path, archive, models, during, after):
+@pytest.mark.parametrize("limit, during, build, error, words", [
+    (0.3, {f"{HC}/fail": sigterm}, slow_build(), Stopped, "stopped at the 0.005-minute limit"),
+    (0.3, {}, slow_build(sigterm), Stopped, "stopped at the 0.005-minute limit"),
+    (600, {f"{HC}/fail": sigterm}, broken_build, ValueError, "stop"),
+], ids=["inside the failure ping", "as the stopped build ends", "inside an ordinary failure's ping"])
+def test_only_the_first_stop_counts(tmp_path, archive, models, limit, during, build, error, words):
+    """And none counts once a failure is being reported: the night ends with that failure, in its own words."""
     pings = []
-    with pytest.raises(Stopped, match="0.005-minute limit"):
-        night(tmp_path, Stop(0.3), pinger(pings, during), archive, models, slow_build(after))
-    assert pings == [(f"{HC}/start", ""), (f"{HC}/fail", "Stopped: stopped at the 0.005-minute limit")]
+    with pytest.raises(error, match=f"^{words}$"):
+        night(tmp_path, Stop(limit), pinger(pings, during), archive, models, build)
+    assert pings == [(f"{HC}/start", ""), (f"{HC}/fail", f"{error.__name__}: {words}")]
 
 
 def test_a_stop_after_the_success_ping_changes_nothing(tmp_path, archive, models):
@@ -334,12 +342,9 @@ def test_a_stop_inside_an_s3_call_is_not_retried_away(server, made_up_aws, monke
 
 
 def test_an_ordinary_failure_keeps_its_own_words(tmp_path, archive, models):
-    def build(**kwargs):
-        raise ValueError("stop")
-
     pings = []
     with pytest.raises(ValueError):
-        night(tmp_path, Stop(600), pinger(pings), archive, models, build)
+        night(tmp_path, Stop(600), pinger(pings), archive, models, broken_build)
     assert pings == [(f"{HC}/start", ""), (f"{HC}/fail", "ValueError: stop")]
 
 
@@ -390,10 +395,14 @@ def moved(tmp_path: Path, **kw) -> Callable[..., dict]:
 
 
 def test_main_builds_and_returns_0(tmp_path, monkeypatch, capsys, archive, models):
+    def fetch(url, timeout):
+        time.sleep(0.2)  # the summary's figures are in tenths of a second, and this build can take less than one
+        return REPLY
+
     monkeypatch.setenv("HOME", str(tmp_path))  # DuckDB's extensions live under it: none of this machine's own
     handlers = list(logging.getLogger().handlers)
     code = main([], BUCKETS | {"ECS_CONTAINER_METADATA_URI_V4": METADATA}, run=moved(tmp_path),
-                buckets=lambda cfg: (archive, models), fetch=lambda url, timeout: REPLY)
+                buckets=lambda cfg: (archive, models), fetch=fetch)
     lines = capsys.readouterr().out.splitlines()
     assert code == 0
     assert lines[0] == f"task {TASK_ID}, 4096 MB, limit 1080 s"
@@ -436,6 +445,21 @@ def test_main_stops_a_build_at_its_limit_and_says_so(tmp_path, server, archive, 
     assert code == 1
     assert [(method, path) for method, path, _ in seen] == [("POST", "/abc/start"), ("POST", "/abc/fail")]
     assert "stopped at the 0.0166667-minute limit" in seen[1][2].decode()
+
+
+def test_a_stop_before_the_build_is_not_lost(tmp_path, server, archive, models):
+    """The stop is answered before anything is asked of ECS or S3: one that comes that early ends the night after its
+    start ping, and nothing is read."""
+    base, seen = server
+
+    def fetch(url, timeout):
+        sigterm()
+        return REPLY
+
+    env = BUCKETS | {"HEALTHCHECK_URL": f"{base}/abc", "ECS_CONTAINER_METADATA_URI_V4": METADATA}
+    code = main([], env, run=moved(tmp_path, build=fake_build([])), buckets=lambda cfg: (archive, models), fetch=fetch)
+    assert code == 1 and seen == [("POST", "/abc/start", b"")]
+    assert archive.ops == [] and models.ops == []
 
 
 def test_it_runs_as_a_program(tmp_path):
