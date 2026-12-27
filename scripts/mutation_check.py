@@ -130,6 +130,10 @@ DEPLOY_NIGHTLY = ("scripts/deploy_nightly.sh", ["tests/test_deploy_nightly.py"])
 # boards laid out from data/ with the digests compared, the model code's fingerprint, and the four checks
 # (docs/nightly-model.md, "The frozen record").
 NIGHTLY_CHECK = ("scripts/nightly_check.py", ["tests/test_nightly_check.py"])
+# One run of the container task by hand (scripts/run_task.sh): the identity, the options, the bucket named first, a call
+# AWS accepts without starting anything, the waits, and what AWS says of the stopped task (docs/nightly-container.md,
+# section 6).
+RUN_TASK = ("scripts/run_task.sh", ["tests/test_run_task.py"])
 # The container image of the nightly build (docs/nightly-container.md, section 2). No text broken here holds the base
 # image's patch number or its digest: Dependabot's monthly pull request changes both, and must not make an entry stale.
 IMAGE_RECIPE = ("model-task-stack/Dockerfile", ["tests/test_model_task_image.py"])
@@ -1291,6 +1295,23 @@ COLLECTOR_MUTATIONS = {
     "nightly check: identity not checked": (NIGHTLY_CHECK, "    if arn != IDENTITY:\n", "    if False:\n"),
     "nightly check: the Lambda's Python and processor read from this machine": (NIGHTLY_CHECK, """    print(f"lambda: Python {ran['python']}, {ran['machine']}; \"""", """    print(f"lambda: Python {platform.python_version()}, {platform.machine()}; \""""),
     "nightly check: this machine's Python and processor read from the manifest": (NIGHTLY_CHECK, """          f"mac: Python {platform.python_version()}, {platform.machine()}")""", """          f"mac: Python {ran['python']}, {ran['machine']}")"""),
+    # one run of the container task by hand
+    "run task: identity not checked": (RUN_TASK, '[ "$who" = "$EXPECTED" ] ||', "true ||"),
+    "run task: failures not read": (RUN_TASK, '[ "$task" != None ] ||', "true ||"),
+    "run task: --drill builds": (RUN_TASK, '"command":["--drill"]', '"command":[]'),
+    "run task: the limit not passed": (RUN_TASK, """[{"name":"LIMIT_SECONDS","value":"'"$2"'"}]""", "[]"),
+    "run task: a limit of 0 accepted": (RUN_TASK, '"" | 0* | *[!0123456789]*)', '"" | *[!0123456789]*)'),
+    "run task: any argument accepted": (RUN_TASK, '  *) stop "$usage" ;;\n', "  *) ;;\n"),
+    "run task: no public address": (RUN_TASK, "assignPublicIp=ENABLED", "assignPublicIp=DISABLED"),
+    "run task: why it stopped not shown": (RUN_TASK, "['task says',stoppedReason],", ""),
+    "run task: running not said": (RUN_TASK, '  echo "the task is running"\n', "  :\n"),
+    "run task: the bucket not named": (RUN_TASK, 'echo "the bucket this run writes to: $bucket"\n', ""),
+    "run task: a container that never ran taken for a run": (RUN_TASK, '  *"started at${TAB}None"*"exit code${TAB}None"*)\n', "  -)\n"),
+    "run task: a failed read taken for no stack": (RUN_TASK, '    *"Stack with id $STACK does not exist"*)', "    *)"),
+    "run task: a task AWS does not show yet not asked for again": (RUN_TASK, "if wait_until tasks-running || wait_until tasks-running; then", "if wait_until tasks-running; then"),
+    "run task: the end waited for once only": (RUN_TASK, "wait_until tasks-stopped || wait_until tasks-stopped ||", "wait_until tasks-stopped ||"),
+    "run task: Ctrl-C only moves on to the next wait": (RUN_TASK, "trap 'stop \"no longer waiting: the task was started and goes on\"' INT\n", ""),
+    "run task: another container's end shown": (RUN_TASK, "containers[?name=='nightly']", "containers[]"),
     # the nightly build's image: its recipe, its pins, what Docker sees, CI's job, Dependabot; and the check of a built one
     "image: no digest": (IMAGE_RECIPE, "-trixie@sha256:", "-trixie AS base-"),
     "image: Python 3.14": (IMAGE_RECIPE, "python:3.13.", "python:3.14."),
