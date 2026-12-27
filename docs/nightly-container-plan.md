@@ -251,23 +251,23 @@ The riskiest unknown and the cheapest check. Nothing is committed. Work in a new
 - `samconfig.toml`: `publish-stack/samconfig.toml`'s shape with this stack's name.
 
 **Tests**
-- [ ] `test_only_the_expected_resources` (both templates); `test_the_images_cannot_be_replaced_and_five_are_kept` (`tagStatus` `tagged` with `tagPatternList` `["*"]`; `untagged` with neither list); `test_the_trial_bucket_is_private_and_empties_itself`.
-- [ ] `test_the_sizes`: `2048`, `4096`, `ARM64`, `FARGATE`, no `EphemeralStorage`, `StopTimeout` 120.
-- [ ] `test_the_task_may_do_what_the_function_may`: the six statements equal the function's once both buckets are written alike, and none names another bucket or the live one by name.
-- [ ] `test_the_execution_role_is_held_to_one_of_each`: only the login is on `*`; the parameter it may read is the one the secret names.
-- [ ] `test_the_schedule_starts_this_task_on_this_cluster_alone`; `test_the_schedule_retries_the_start_only` (2 and 300); `test_runs_daily_at_01_40_utc`; `test_the_schedule_starts_switched_off`.
-- [ ] `test_the_way_out_waits_for_the_gateway`: `WayOut` depends on `GatewayAttachment`.
-- [ ] `test_nothing_can_reach_the_task`: no `SecurityGroupIngress` anywhere, one outbound rule, port 443.
-- [ ] `test_the_ping_address_is_in_no_setting`: `HEALTHCHECK_URL` only under `Secrets`; no parameter of the template takes it.
-- [ ] `test_the_environment`: exactly the four names; the region is the stack's.
-- [ ] `test_the_limit_is_the_modules`: the template's `LIMIT_SECONDS` equals `nightly.task.LIMIT_SECONDS`.
-- [ ] `test_the_two_later_jobs_start_after_the_hard_stop`: 01:40 plus the limit plus `HARD_STOP_AFTER` is at or before the starts read from the publish and record templates, 02:00 and 02:20; with the limit at 1200 it is not. The function's own two tests in `test_publish_stack.py` and `test_record_stack.py` stay until Task 12: until then both jobs must end in time.
-- [ ] `test_a_stopped_task_is_written_to_the_tasks_log`: the rule's pattern, its target without a role, and the policy's one resource, the same group.
-- [ ] `test_the_outputs`; `test_the_folders_samconfig_names_the_task_stack`; `test_ci_lints_every_template`: CI's cfn-lint line names each `*.yaml` template in the repository.
+- [x] `test_only_the_expected_resources` (both templates); `test_the_images_cannot_be_replaced_and_five_are_kept` (`tagStatus` `tagged` with `tagPatternList` `["*"]`; `untagged` with neither list); `test_the_trial_bucket_is_private_and_empties_itself`.
+- [x] `test_the_sizes`: `2048`, `4096`, `ARM64`, `FARGATE`, no `EphemeralStorage`, `StopTimeout` 120.
+- [x] `test_the_task_may_do_what_the_function_may`: the six statements equal the function's once both buckets are written alike, and none names another bucket or the live one by name.
+- [x] `test_the_execution_role_is_held_to_one_of_each`: only the login is on `*`; the parameter it may read is the one the secret names.
+- [x] `test_the_schedule_starts_this_task_on_this_cluster_alone`; `test_the_schedule_retries_the_start_only` (2 and 300); `test_runs_daily_at_01_40_utc`; `test_the_schedule_starts_switched_off`.
+- [x] `test_the_way_out_waits_for_the_gateway`: `WayOut` depends on `GatewayAttachment`.
+- [x] `test_nothing_can_reach_the_task`: no `SecurityGroupIngress` anywhere, one outbound rule, port 443.
+- [x] `test_the_ping_address_is_in_no_setting`: `HEALTHCHECK_URL` only under `Secrets`; no parameter of the template takes it.
+- [x] `test_the_environment`: exactly the four names; the region is the stack's.
+- [x] `test_the_limit_is_the_modules`: the template's `LIMIT_SECONDS` equals `nightly.task.LIMIT_SECONDS`.
+- [x] `test_the_two_later_jobs_start_after_the_hard_stop`: 01:40 plus the limit plus `HARD_STOP_AFTER` is at or before the starts read from the publish and record templates, 02:00 and 02:20; with the limit at 1200 it is not. The function's own two tests in `test_publish_stack.py` and `test_record_stack.py` stay until Task 12: until then both jobs must end in time.
+- [x] `test_a_stopped_task_is_written_to_the_tasks_log`: the rule's pattern, its target without a role, and the policy's one resource, the same group.
+- [x] `test_the_outputs`; `test_the_folders_samconfig_names_the_task_stack`; `test_ci_lints_every_template`: CI's cfn-lint line names each `*.yaml` template in the repository.
 
-- [ ] **Implement, then the cycle,** and `.venv/bin/cfn-lint --regions il-central-1 -- template.yaml site-template.yaml model-stack/template.yaml publish-stack/template.yaml record-stack/template.yaml model-task-stack/base.yaml model-task-stack/template.yaml`: no output.
-- [ ] **Mutation entries,** on `TASK_BASE`, `TASK_STACK` and `TASK_SAMCONFIG`, each caught by `tests/test_model_task_stack.py`: "task base: tags can be moved"; "task base: one image kept"; "task base: the tagged rule without its pattern"; "task base: parts of images never expire"; "task base: the trial bucket public"; "task base: the trial bucket keeps everything"; "task stack: memory 8192"; "task stack: x86"; "task stack: 30 seconds after SIGTERM"; "task stack: a write on the archive"; "task stack: delete on the pointer"; "task stack: every image store readable"; "task stack: every parameter readable"; "task stack: any task may be started"; "task stack: any role may be handed on"; "task stack: runs at 01:30"; "task stack: no retry of the start"; "task stack: schedule on by default"; "task stack: the way out does not wait for the gateway"; "task stack: an inbound rule"; "task stack: every port out"; "task stack: the ping address a plain setting"; "task stack: no region"; "task stack: limit 1200"; "task stack: no public address"; "task stack: running tasks written too"; "task stack: any log group writable by events"; "task samconfig: another stack".
-- [ ] **Commit:** `q37: two stacks for the task: the image store and the trial bucket, then the task, its schedule, network, roles and log`. Then the review, which reads the roles against the design's sections 1 and 5.
+- [x] **Implement, then the cycle,** and `.venv/bin/cfn-lint --regions il-central-1 -- template.yaml site-template.yaml model-stack/template.yaml publish-stack/template.yaml record-stack/template.yaml model-task-stack/base.yaml model-task-stack/template.yaml`: no output.
+- [x] **Mutation entries,** on `TASK_BASE`, `TASK_STACK` and `TASK_SAMCONFIG`, each caught by `tests/test_model_task_stack.py`: "task base: tags can be moved"; "task base: one image kept"; "task base: the tagged rule without its pattern"; "task base: parts of images never expire"; "task base: the trial bucket public"; "task base: the trial bucket keeps everything"; "task stack: memory 8192"; "task stack: x86"; "task stack: 30 seconds after SIGTERM"; "task stack: a write on the archive"; "task stack: delete on the pointer"; "task stack: every image store readable"; "task stack: every parameter readable"; "task stack: any task may be started"; "task stack: any role may be handed on"; "task stack: runs at 01:30"; "task stack: no retry of the start"; "task stack: schedule on by default"; "task stack: the way out does not wait for the gateway"; "task stack: an inbound rule"; "task stack: every port out"; "task stack: the ping address a plain setting"; "task stack: no region"; "task stack: limit 1200"; "task stack: no public address"; "task stack: running tasks written too"; "task stack: any log group writable by events"; "task samconfig: another stack".
+- [x] **Commit:** `q37: two stacks for the task: the image store and the trial bucket, then the task, its schedule, network, roles and log`. Then the review, which reads the roles against the design's sections 1 and 5.
 
 ### Task 5: The deploy script (Opus; wave 2)
 
@@ -429,6 +429,11 @@ After 30 clean nights of the task on the live bucket. It is no way back once its
 - *The image check, on a real image for the first time.* The build took 10 s with the base image already there; 347 MB unpacked. `scripts/image_check.sh` passed it, and refused the bare base image, whose program would run as root. The drill ended with exit 1 and its own words, under a random id and with memory given as 0, as it should outside ECS.
 - *One addition to Task 3:* the check refuses any user id that is not a number above 0, an empty answer among them, not `0` alone.
 - *A stop after the pointer has moved* (about 0.1 s of a night) is reported as a failure although `latest.json` already names the new, complete model. The unchanged `run()` does the same with any error there. The design's sentence "Nothing is uploaded after an error, and the pointer stays" does not hold in that moment: Task 8 says so in the documents.
+
+**2026-12-27, Task 4: the two stacks.** Written and reviewed by fresh agents (Opus 5.6). Nothing is deployed. Two steps of the owner's checklist gain a line.
+
+- *Task 10, Step 3, right after the drill:* look for AWS's own line on the stopped task in the log group, and not only in Step 6. The rule, its target and its policy fit together on paper, but a fault there is silent. If the first start fails over the role ECS makes for itself in an account, `aws iam create-service-linked-role --aws-service-name ecs.amazonaws.com` makes it.
+- *Task 11, Step 1:* the change set may also list `ScheduleRole` as Modify, without replacement. It reads the task role's address, and CloudFormation cannot tell beforehand that the address stays the same. That line is harmless.
 
 ## Questions for the owner
 
