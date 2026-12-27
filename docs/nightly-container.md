@@ -215,9 +215,11 @@ Built 2026-12-25 to 27 (the plan's Tasks 1 to 7; every change on the way is in t
 - **The task is told its region** (`AWS_DEFAULT_REGION`). Without it boto3 looks in us-east-1.
 - **ECS waits 120 seconds after SIGTERM, not 30.** A stop during the copy is reported only once the queued downloads have ended, up to about 35 seconds.
 - **The time-limit proof uses 90 seconds, not "a few",** so that it lands in the build and not in the copy.
+- **The old function leaves in two deploys, not one** (section 7): the bucket's keep rules first, then the removal.
+- **Going back takes both words:** the task's script is given `DISABLED LIVE`, from the commit it was deployed from (section 6, step 9).
 - **Two clean-up rules in the image store:** the newest five images, and parts without a tag after a day.
 - **A stop in the moment after the pointer has moved** (about 0.1 s of a night) is reported as a failure although `latest.json` already names the new, complete model. The unchanged `run()` does the same with any error there. So "Nothing is uploaded after an error, and the pointer stays" (section 5) does not hold in that moment.
-- **Settled from "Unverified" below:** the image's size (347 MB on the disk, about 85 MB packed). How an EventBridge rule writes to a log group (by a policy on the group, read in AWS's pages; the first task shows whether it works). That Dependabot moves a tag and its digest together (read in its code; the first pull request shows it). The rest waits for the first runs on AWS.
+- **Settled from "Unverified" below:** the image's size (347 MB on the disk, about 85 MB packed). How an EventBridge rule writes to a log group (by a policy on the group, read in AWS's pages; the first task shows whether it works). That Dependabot moves a tag and its digest together (read in its code; the first pull request shows it). Most of the rest waits for the first runs on AWS; the plan's table "Coverage" says what waits longer.
 
 ## Unverified
 

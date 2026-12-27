@@ -94,7 +94,7 @@ cfn-lint --regions il-central-1 -- template.yaml site-template.yaml model-stack/
 python scripts/mutation_check.py
 ```
 
-The mutation check breaks each rule in turn and expects a test to fail; it is 1,884 short pytest runs; at 1,135 and 1,155 it took about 26 to 33 minutes on my Mac (measured 2026-12-16). It edits source files in place while it runs, so run nothing else from the checkout meanwhile. The tests in `tests/test_timeline_search.py` and `tests/test_timeline_fromhere.py` run the search box's JavaScript and the page script every page loads (`fromhere.js`) under Node; each module is skipped as a whole where Node is missing. CI runs pytest, which includes both Node modules, and `scripts/mutation_check.py` on every push, which costs nothing on GitHub's free tier at this repo's push rate.
+The mutation check breaks each rule in turn and expects a test to fail; it is 1,884 short pytest runs; at 1,135 and 1,155 it took about 26 to 33 minutes on my Mac (measured 2026-12-16). It edits source files in place while it runs, so run nothing else from the checkout meanwhile. The tests in `tests/test_timeline_search.py` and `tests/test_timeline_fromhere.py` run the search box's JavaScript and the page script every page loads (`fromhere.js`) under Node; each module is skipped as a whole where Node is missing. CI runs pytest, which includes both Node modules, and `scripts/mutation_check.py` on every push, which costs nothing on GitHub's free tier at this repo's push rate. A second job builds the nightly task's image on an arm64 machine and checks it with `scripts/image_check.sh`; it pushes nothing.
 
 Two helpers run the same work in parts at once, four at a time; CI runs neither, and its two whole runs keep the last word. `python scripts/run_suite.py` runs each test file in a pytest process of its own (about a minute against three in one process on my Mac, 2026-12-24; `--cov` adds the coverage and CI's 95% limit). `python scripts/run_mutations.py src/model/rules.py` runs the mutation entries that break the files named, or those picked with `--names "words: "` (files go before `--names`), or all of them, in throwaway copies of the checkout with its uncommitted changes, so other work can go on meanwhile. A file or a name that matches no entry stops it. It first runs the same tests unbroken. The "runner: " entries, whose tests hold one-second limits, run alone after the others. An entry that ran past the check's time limit beside others, or gave no verdict, is run again alone; one that runs past the limit alone fails here, though the mutation check counts it as caught. Nothing else is run again, so a test with a short limit of its own can fail only because the machine was slow, and its entry then reads as caught: run it on a quiet machine. A run killed outright, or whose terminal is closed, leaves its copies: `git worktree list` shows them, `git worktree remove --force <path>` removes each, and the `run-mutations-*` folder they were in, among the system's temporary files, can then be deleted.
 
@@ -154,7 +154,7 @@ The same build packed as a container, to take the function's place before its 10
 
 - A commit's image is built once. Only then is Docker needed: `colima start` first, `colima stop` after, and about 6 GB of free disk. Docker's older builder does the work and warns that it will go one day; `brew install docker-buildx` is then the answer.
 - Paste the ping address only once the script asks for it: echo is off only from then on.
-- Ctrl-C at any moment logs Docker out and says what stands.
+- Ctrl-C at any moment logs Docker out and says what stands, or what may.
 - The image store keeps the newest five images. Five pushes without a confirmed deploy of the task could expire the one the live task uses, so do not leave deploys half done.
 
 **A run by hand:** `sh scripts/run_task.sh`, or with `--drill` (fails on purpose before anything is read, to prove the alert), or with `--limit 90` (stopped after that many seconds). It names the bucket the run will write first, then waits for the end and prints what AWS says of it, which AWS shows for one hour only. Ctrl-C ends the script, not the run.
@@ -165,11 +165,11 @@ The same build packed as a container, to take the function's place before its 10
 aws logs tail /flights-archive-model-task/nightly --since 15m --profile flights-sam --region il-central-1
 ```
 
-**The alert** is a healthchecks.io check of the task's own, as the function has: a start, then a success or a failure. A build that passes 18 minutes stops itself and says so in the failure; if it cannot, a hard stop ends it a minute later and the check goes red within the hour. After a failure that says the run was stopped, look at `latest.json` before anything else: a stop in the last moment of a night can come after the new model is already in place.
+**The alert** is a healthchecks.io check of the task's own, as the function has: a start, then a success or a failure. A build that passes 18 minutes stops itself and says so in the failure; if it cannot, a hard stop ends it a minute later and the check goes red within the hour. After a failure that says the run was stopped, look at the pointer before anything else (`aws s3 cp s3://<the task's bucket>/latest.json - --profile flights-sam --region il-central-1`): a stop in the last moment of a night can come after the new model is already in place.
 
-**Going back** after the switch: `sh scripts/deploy_nightly.sh ENABLED`, then `sh scripts/deploy_task.sh DISABLED LIVE` from the commit the task was deployed from, then the function's check on and the task's off in healthchecks.io.
+**Going back** after the switch, while the function exists and its disk still holds a night: `sh scripts/deploy_nightly.sh ENABLED`, then `sh scripts/deploy_task.sh DISABLED LIVE` from the commit the task was deployed from (`git switch --detach <commit>`, and `git switch main` after), then the function's check on and the task's off in healthchecks.io.
 
-**Cost:** about $0.47 a month, and $0.90 while both run side by side ([nightly-container.md](nightly-container.md), "Cost").
+**Cost:** about $0.47 a month, and $0.90 while both run side by side, both estimates until a task has run ([nightly-container.md](nightly-container.md), "Cost").
 
 ## Nightly site publish
 
