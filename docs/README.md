@@ -22,7 +22,7 @@ Written while building the project: each note says what was decided and why, the
 - [nightly-model.md](nightly-model.md): the design of the nightly model build (q2): a function that copies the archive, builds the model once a night and writes it to a bucket of its own; sizing, permissions, the alert and the cost.
 - [nightly-model-plan.md](nightly-model-plan.md): the plan that built it, task by task, with the deviations found along the way and the owner's deploy checklist.
 - [nightly-stage-plan.md](nightly-stage-plan.md): the plan for keeping each day's prepared data in S3 between nights (q35), on hold since 2026-12-23 until the design of the step after.
-- [nightly-container.md](nightly-container.md): the step after, approved 2026-12-25: the same build as a scheduled container task (ECS on Fargate), since the function's 10 GB disk fills in about May 2027.
+- [nightly-container.md](nightly-container.md): the step after, approved 2026-12-25: the same build as a scheduled container task (ECS on Fargate), since the function's 10 GB disk fills in about May 2027. Built 2026-12-27, not deployed yet.
 - [nightly-container-plan.md](nightly-container-plan.md): the plan that builds it, task by task, with the owner's deploy checklist; approved 2026-12-25.
 - [nightly-site.md](nightly-site.md): the design of the nightly site publish (q23): a function that reads the newest model build, builds the site, checks it and uploads it once a night; the checks, the missing-name fallback, the dated notes, the email, sizing, permissions, the alert and the cost.
 - [nightly-site-plan.md](nightly-site-plan.md): the plan that built it, task by task, with the deviations found along the way and the owner's deploy checklist.

@@ -2,7 +2,7 @@
 
 Grade: production for one person's portfolio project. That means cheap and boring: tested code, a mutation check (the code is broken on purpose and a test must fail), a fresh review before anything ships, and no part without a one-sentence reason.
 
-Status: approved by me on 2026-12-25, with the recommended answers to its four questions ([For the owner](#for-the-owner)). Written 2026-12-25 by an agent (Fable 5.2); its quotes, sums and claims about the code checked by another (Opus 5.6). It builds nothing: no AWS command and no Docker build was run for it. AWS's rules are quoted from AWS's own pages, read that day ([Sources](#sources)); what could not be sourced is under [Unverified](#unverified). I chose the container task on 2026-12-25, over more memory, narrower statements and AWS CodeBuild (my call), and this document does not reopen that. The build plan comes next.
+Status: approved by me on 2026-12-25, with the recommended answers to its four questions ([For the owner](#for-the-owner)). Written 2026-12-25 by an agent (Fable 5.2); its quotes, sums and claims about the code checked by another (Opus 5.6). No AWS command and no Docker build was run for the design itself. AWS's rules are quoted from AWS's own pages, read that day ([Sources](#sources)); what could not be sourced is under [Unverified](#unverified). I chose the container task on 2026-12-25, over more memory, narrower statements and AWS CodeBuild (my call), and this document does not reopen that. Built from [nightly-container-plan.md](nightly-container-plan.md) and reviewed on 2026-12-27, **not deployed yet**: what differs from the text below is under [As built](#as-built).
 
 Data: Israel Airports Authority, published on data.gov.il (dataset `flydata`). The counts here are of archived boards, not official figures.
 
@@ -206,6 +206,18 @@ AWS's and GitHub's pages, read 2026-12-25. Each quote was checked against the pa
 - The image store: https://docs.aws.amazon.com/AmazonECR/latest/userguide/image-tag-mutability.html: "the ImageTagAlreadyExistsException error is returned if you push an image with a tag that is already in the repository"; https://docs.aws.amazon.com/AmazonECR/latest/userguide/LifecyclePolicies.html: "images become expired within 24 hours after they meet the expiration criteria".
 - arm64 on Fargate: https://docs.aws.amazon.com/AmazonECS/latest/developerguide/ecs-arm64.html names one place without it, a zone of US East. Stopped tasks: https://docs.aws.amazon.com/AmazonECS/latest/developerguide/stopped-task-errors.html: "Stopped tasks only appear in the console for 1 hour." Task events: https://docs.aws.amazon.com/AmazonECS/latest/developerguide/ecs_cwe_events.html: "If the state of a task or service changes, an event is generated and is sent to Amazon EventBridge."
 - GitHub: https://docs.github.com/en/actions/reference/runners/github-hosted-runners: "Use of the standard GitHub-hosted runners is free and unlimited on public repositories", with `ubuntu-24.04-arm` in its table. Dependabot lists `docker` among the kinds of file it updates: https://docs.github.com/en/code-security/dependabot/ecosystems-supported-by-dependabot/supported-ecosystems-and-repositories.
+
+## As built
+
+Built 2026-12-25 to 27 (the plan's Tasks 1 to 7; every change on the way is in the plan's "Deviations"). Nothing is deployed. Where the text above says something else, this holds:
+
+- **Two stacks, not one.** The image store and the trial bucket are in `flights-archive-model-task-base`, everything else in `flights-archive-model-task`: a task definition needs an image, and an image needs a store.
+- **The task is told its region** (`AWS_DEFAULT_REGION`). Without it boto3 looks in us-east-1.
+- **ECS waits 120 seconds after SIGTERM, not 30.** A stop during the copy is reported only once the queued downloads have ended, up to about 35 seconds.
+- **The time-limit proof uses 90 seconds, not "a few",** so that it lands in the build and not in the copy.
+- **Two clean-up rules in the image store:** the newest five images, and parts without a tag after a day.
+- **A stop in the moment after the pointer has moved** (about 0.1 s of a night) is reported as a failure although `latest.json` already names the new, complete model. The unchanged `run()` does the same with any error there. So "Nothing is uploaded after an error, and the pointer stays" (section 5) does not hold in that moment.
+- **Settled from "Unverified" below:** the image's size (347 MB on the disk, about 85 MB packed). How an EventBridge rule writes to a log group (by a policy on the group, read in AWS's pages; the first task shows whether it works). That Dependabot moves a tag and its digest together (read in its code; the first pull request shows it). The rest waits for the first runs on AWS.
 
 ## Unverified
 
