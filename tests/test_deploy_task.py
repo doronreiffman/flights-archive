@@ -36,6 +36,7 @@ PROMPT = "healthchecks.io ping address for the model task check:"
 OFFERED = "healthchecks.io ping address for the model task check (Enter keeps the current one):"
 THE_TASK_ONLY = "the task's stack was not deployed; the image store's stack stands"
 COLIMA = "start Colima first (colima start)"
+GOES_ON = "a no leaves it as it is and this deploy goes on"
 AWS_ERROR = "An error occurred"
 
 # The calls, whole.
@@ -121,10 +122,11 @@ SAM = f"""
   "sam deploy --template-file base.yaml "*) {BASE_DEPLOYED} ;;
   "sam deploy "*) ;;
 """
-DOCKER = """
+PUSHED = 'mkdir -p "$account/images"; echo "$DIGEST" > "$account/images/${2##*:}"'
+DOCKER = f"""
   "docker version "*) echo arm64 ;;
   "docker login "*) cat > "$account/login"; echo "Login Succeeded" ;;
-  "docker push "*) mkdir -p "$account/images"; echo "$DIGEST" > "$account/images/${2##*:}" ;;
+  "docker push "*) {PUSHED} ;;
   "docker build "* | "docker logout "*) ;;
 """
 # At a terminal, the fake `sam` also notes whether the terminal echoes what is typed.
@@ -247,6 +249,7 @@ def test_a_first_deploy_in_its_order(tmp_path, state):
     assert [folder for name, folder in run.folders if name == "sam"] == [root / "model-task-stack"] * 2
     assert run.folders[run.calls.index(made(run.commit)[0])] == ("docker", root)
     assert PROMPT in run.err
+    assert GOES_ON not in run.err  # a first deploy that is declined stops
     assert f"commit {run.commit}, image {DIGEST}, bucket {TRIAL_BUCKET}" in run.out.splitlines()
     assert AWS_ERROR not in run.said  # AWS says of both new stacks that they do not exist, as it always will here
 
@@ -400,6 +403,28 @@ def test_a_declined_first_base_stack_deploys_nothing(tmp_path):
     assert run.calls == [*FIRST_LOOK, *BASE_AGAIN[:2]]
 
 
+@pytest.mark.parametrize("asked", ["RepositoryUri", "TrialBucketName"])
+def test_a_failed_read_after_the_first_deploy_says_what_stands(tmp_path, asked):
+    """The image store's stack stands by then, whichever of its two outputs could not be read."""
+    answer = ('if [ ! -d "$account/stacks/$BASE" ]; then echo "Stack with id $BASE does not exist" >&2; exit 254; fi; '
+              f'case "$*" in *{asked}*) echo "Rate exceeded" >&2; exit 254 ;; esac; '
+              f"printf 'CREATE_COMPLETE\\t{REPOSITORY}\\n'")
+    run = run_deploy(tmp_path, "DISABLED", "TRIAL",
+                     instead={f"aws cloudformation describe-stacks --stack-name {BASE} ": answer})
+    assert run.refused(THE_TASK_ONLY) and f"the stack {BASE} could not be read" in run.err
+    assert run.calls[-1] == output(BASE, asked)
+
+
+def test_a_no_to_a_later_change_of_the_store_goes_on(tmp_path):
+    """sam ends with exit 0 at a no, as it does with nothing to change, so the script cannot tell the two apart. The
+    owner is told before the question."""
+    run = run_later(tmp_path, "ENABLED", "TRIAL", instead={
+        "sam deploy --template-file base.yaml": 'echo "Deploy this changeset? [y/N]: " >&2'})
+    assert run.code == 0, run.err
+    assert run.calls == [*later_look(run.commit), *BASE_AGAIN, deploy("ENABLED", TRIAL_BUCKET)]
+    assert run.err.index(GOES_ON) < run.err.index("Ctrl-C stops it") < run.err.index("Deploy this changeset?")
+
+
 DECLINED = {"StackStatus": "REVIEW_IN_PROGRESS"}  # a stack whose first change set was answered no: it holds nothing
 
 
@@ -418,18 +443,33 @@ def test_a_declined_first_deploy_does_not_block_the_next(tmp_path, stack):
                                                               deploy("DISABLED", TRIAL_BUCKET)]
 
 
+def changes(root):
+    """What may happen to the checkout while the script waits, as shell for a fake to run."""
+    return {"a changed file": f"echo changed >> {shlex.quote(str(root / 'README.md'))}",
+            "a new commit": shlex.join([*GIT, "-C", str(root), "commit", "-q", "--allow-empty", "-m", "another"])}
+
+
 @pytest.mark.parametrize("change", ["a changed file", "a new commit"])
 def test_a_change_made_while_the_first_deploy_waits_builds_nothing(tmp_path, change):
     """The image store's deploy waits on a person too, and what is pushed keeps the commit's name for good."""
     script = checkout(tmp_path / "repo")
-    root = script.parent.parent
-    meanwhile = {"a changed file": f"echo changed >> {shlex.quote(str(root / 'README.md'))}",
-                 "a new commit": shlex.join([*GIT, "-C", str(root), "commit", "-q", "--allow-empty", "-m", "another"])}
     run = run_deploy(tmp_path, "DISABLED", "TRIAL", script=script, instead={
-        "sam deploy --template-file base.yaml": f"{BASE_DEPLOYED}; {meanwhile[change]}"})
+        "sam deploy --template-file base.yaml": f"{BASE_DEPLOYED}; {changes(script.parent.parent)[change]}"})
     assert run.refused(THE_TASK_ONLY)
     assert ("git status --porcelain" if change == "a changed file" else f"no longer at commit {run.commit}") in run.err
     assert run.calls == [*FIRST_LOOK, *BASE_AGAIN]
+
+
+@pytest.mark.parametrize("change", ["a changed file", "a new commit"])
+def test_a_change_made_during_the_push_does_not_reach_the_task(tmp_path, change):
+    """Its template is read only at the last deploy, after a build and a push that take their time."""
+    script = checkout(tmp_path / "repo")
+    run = run_deploy(tmp_path, "DISABLED", "TRIAL", script=script, instead={
+        "docker push": f"{PUSHED}; {changes(script.parent.parent)[change]}"})
+    assert run.refused(THE_TASK_ONLY)
+    assert ("git status --porcelain" if change == "a changed file" else f"no longer at commit {run.commit}") in run.err
+    assert run.calls == [*FIRST_LOOK, *BASE_AGAIN, *made(run.commit), SAVE, LOGOUT]
+    assert f"commit {run.commit}, image" not in run.out  # the line for the record
 
 
 @pytest.mark.parametrize("failing, ending", [
@@ -470,6 +510,16 @@ def test_docker_is_logged_out_after_a_failed_push(tmp_path, instead):
     run = run_deploy(tmp_path, "DISABLED", "TRIAL", instead=instead)
     assert run.code == 1
     assert run.calls[-1] == LOGOUT and run.calls.count(LOGOUT) == 1
+
+
+def test_nothing_interrupts_the_logout(tmp_path):
+    """A second Ctrl-C while the script leaves: the logout still ends, or the login would stay in Docker's settings."""
+    run = run_deploy(tmp_path, "DISABLED", "TRIAL", instead={
+        "docker push": "exit 1",
+        "docker logout": 'for key in HUP INT QUIT TERM; do kill -$key $PPID $$; done; echo done > "$account/logout"'})
+    assert run.refused(THE_TASK_ONLY)
+    assert (run.account / "logout").exists()
+    assert "Docker may still hold the login" not in run.err
 
 
 def test_a_failed_token_logs_in_nowhere(tmp_path):
@@ -661,10 +711,11 @@ def test_it_runs_from_anywhere(tmp_path):
 # At a terminal. The tests above give what is typed on a pipe, where nothing is ever echoed; these run the script with
 # a pseudo-terminal as its standard input.
 
-def run_at_a_terminal(tmp_path, meanwhile=None, interrupt=False, prompt=PROMPT, typed=ADDRESS + "\n", **given):
-    """The script at a pseudo-terminal: `typed` sent once `prompt` shows, or an interrupt sent there instead;
-    `meanwhile` is called with the copy's root while the prompt waits, before anything is typed. Returns the run, what
-    the terminal echoed, and whether it echoes again at the end."""
+def run_at_a_terminal(tmp_path, meanwhile=None, interrupt=None, at=None, prompt=PROMPT, typed=ADDRESS + "\n", **given):
+    """The script at a pseudo-terminal: `typed` is sent once `prompt` shows; `meanwhile` is called with the copy's root
+    before that, while the prompt waits. The signal `interrupt` is sent after it, once `at` shows if that is given: to
+    the script and to whatever it runs, as a key at a terminal does. Returns the run, what the terminal echoed, and
+    whether it echoes again at the end."""
     script = checkout(tmp_path / "repo")
     root = script.parent.parent
     commit = git(root, "rev-parse", "HEAD").strip()
@@ -674,15 +725,15 @@ def run_at_a_terminal(tmp_path, meanwhile=None, interrupt=False, prompt=PROMPT, 
     try:
         assert echo_on(script_end)  # a new terminal echoes: without the script's stty, the address would show
         with subprocess.Popen(["sh", str(script), "DISABLED", "TRIAL"], stdin=script_end, stdout=subprocess.PIPE,
-                              stderr=subprocess.PIPE, env=env, cwd=root) as process:
+                              stderr=subprocess.PIPE, env=env, cwd=root, process_group=0) as process:
             try:
                 before = wait_for(process.stderr, prompt)
                 if meanwhile:
                     meanwhile(root)
+                os.write(terminal, typed.encode())
                 if interrupt:
-                    process.send_signal(signal.SIGINT)
-                else:
-                    os.write(terminal, typed.encode())
+                    before += wait_for(process.stderr, at) if at else b""
+                    os.killpg(process.pid, interrupt)
                 process.wait(timeout=30)
                 echoed = drained(terminal)
                 restored = echo_on(script_end)
@@ -706,11 +757,41 @@ def test_at_a_terminal_the_address_is_not_echoed_and_echo_comes_back(tmp_path):
     assert (run.account / "echo.log").read_text().split() == ["on", "on"]
 
 
-def test_an_interrupt_at_the_prompt_turns_echo_back_on_and_deploys_nothing(tmp_path):
-    run, _, restored = run_at_a_terminal(tmp_path, interrupt=True)
-    assert run.code != 0
+KEYS = pytest.mark.parametrize("key", [signal.SIGINT, signal.SIGQUIT], ids=["Ctrl-C", "Ctrl-backslash"])
+# A command that asks and waits, and that ends as sam and docker do when Ctrl-C reaches them too.
+WAITS = "trap 'exit 1' INT QUIT; echo 'waiting here' >&2; read -r answer"
+
+
+@KEYS
+def test_an_interrupt_at_the_prompt_turns_echo_back_on_and_deploys_nothing(tmp_path, key):
+    run, _, restored = run_at_a_terminal(tmp_path, typed="", interrupt=key)
+    assert run.refused() and "interrupted; " in run.err
     assert restored
     assert run.calls == FIRST_LOOK
+
+
+@KEYS
+def test_an_interrupt_during_the_push_says_what_stands(tmp_path, key):
+    run, _, restored = run_at_a_terminal(tmp_path, interrupt=key, at="waiting here", instead={"docker push": WAITS})
+    assert run.refused(THE_TASK_ONLY) and "interrupted; " in run.err
+    assert restored
+    assert run.calls == [*FIRST_LOOK, *BASE_AGAIN, *made(run.commit)[:-1], LOGOUT]
+
+
+@pytest.mark.parametrize("template, known", [("base.yaml", "the task's stack was not deployed"),
+                                             ("template.yaml", "the image store's stack stands")])
+def test_an_interrupt_at_a_change_set_claims_no_more_than_is_known(tmp_path, template, known):
+    """After a yes, CloudFormation goes on with a change set whatever becomes of the script."""
+    run, _, restored = run_at_a_terminal(tmp_path, interrupt=signal.SIGINT, at="waiting here",
+                                         instead={f"sam deploy --template-file {template}": WAITS})
+    last = run.err.rstrip().splitlines()[-1]
+    assert run.code == 1 and last.startswith("interrupted; ")
+    assert known in last and "may have changed" in last and "CloudFormation console" in last
+    assert "nothing deployed" not in run.err and "failed" not in run.err
+    assert restored
+    ran = [call for call in run.calls if call != LOGOUT]
+    assert ran[-1][:4] == ["sam", "deploy", "--template-file", template]
+    assert (run.calls[-1] == LOGOUT) == (template == "template.yaml")
 
 
 def test_a_change_made_while_the_prompt_waits_deploys_nothing(tmp_path):

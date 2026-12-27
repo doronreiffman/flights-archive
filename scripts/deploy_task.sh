@@ -11,7 +11,7 @@
 #
 # In this order: it checks, reads and asks; deploys the image store's stack; builds, checks and pushes the commit's
 # image, once a commit; saves the ping address; deploys the task's stack. Up to the first deploy a refusal ends
-# "nothing deployed"; after it, it says what stands.
+# "nothing deployed"; after it, it says what stands. So does Ctrl-C, which stops it at any moment.
 #
 # model-task-stack/samconfig.toml names the task's stack alone, so both sam deploys name theirs: base.yaml under the
 # other name would replace the task by the image store.
@@ -46,16 +46,22 @@ if ! grep -qsxF "stack_name = \"$STACK\"" "$FOLDER/samconfig.toml"; then
 fi
 
 # The one way out, whatever ends the script: echo back on, and Docker logged out of the image store, since it keeps the
-# login, good for 12 hours, in its settings. The terminal may be gone by then, which must not skip the logout.
+# login, good for 12 hours, in its settings. The terminal may be gone by then, which must not skip the logout, and a
+# second Ctrl-C must not break it off.
 registry=
 leave() {
+  trap '' HUP INT QUIT TERM
   if [ -t 0 ]; then stty echo || :; fi
   if [ -n "$registry" ] && ! docker logout "$registry" >&2; then
     echo "Docker may still hold the login to the image store: docker logout $registry ends it" >&2
   fi
 }
 trap leave EXIT
-trap 'exit 1' HUP INT TERM  # dash skips the EXIT trap when a signal ends it; bash, macOS's sh, runs it
+# A signal without a trap of its own could end the script past the way out: dash at any, bash, macOS's sh, at Ctrl-\.
+# `doubt` is set only while sam deploy runs. CloudFormation goes on with a change set that got its yes, so an interrupt
+# there says no more than is known.
+doubt=
+trap 'stands=${doubt:-$stands}; stop interrupted' HUP INT QUIT TERM
 
 # A changed, staged or new file in this repository stops the deploy, whatever git's status.showUntrackedFiles says.
 # What git ignores does not. Checked before any AWS call, and again after each wait on a person.
@@ -185,12 +191,18 @@ fi
 still_the_commit  # the prompts waited
 
 # The image store and the trial bucket. With nothing to change it asks nothing. An answer of no ends sam with exit 0,
-# so only the stack itself tells a first deploy that was declined.
+# so only the stack itself tells a first deploy that was declined, and nothing tells a later one: the owner is told
+# before the question.
 cd "$FOLDER"
+if [ -n "$store" ]; then
+  echo "if sam asks about the image store: a no leaves it as it is and this deploy goes on; Ctrl-C stops it" >&2
+fi
+doubt="the task's stack was not deployed; the image store's stack may have changed: see the CloudFormation console"
 sam deploy --template-file base.yaml --stack-name "$BASE_STACK" --profile "$PROFILE" --region "$REGION" \
   --confirm-changeset --no-fail-on-empty-changeset ||
   stop "sam deploy of $BASE_STACK failed, and its lines above say why"
 stands="the task's stack was not deployed; the image store's stack stands"
+doubt=
 store=$(output_of "$BASE_STACK" RepositoryUri) || exit 1
 if [ -z "$store" ]; then
   stands='nothing deployed'
@@ -231,7 +243,9 @@ if [ -n "$url" ]; then
   echo "the ping address is saved" >&2
 fi
 
+still_the_commit  # the build and the push took their time, and template.yaml is read only now
 echo "commit $commit, image $digest, bucket $bucket"  # for the record
+doubt="the image store's stack stands; the task's stack may have changed: see the CloudFormation console"
 sam deploy --template-file template.yaml --stack-name "$STACK" --profile "$PROFILE" --region "$REGION" \
   --capabilities CAPABILITY_IAM --resolve-s3 --confirm-changeset --no-fail-on-empty-changeset --parameter-overrides \
   "ArchiveBucketName=$ARCHIVE_BUCKET" "ModelBucketName=$bucket" "ImageUri=$REPOSITORY@$digest" "ScheduleState=$state" ||
