@@ -113,6 +113,8 @@ NIGHTLY_MEASURE = ("src/nightly/measure.py", ["tests/test_nightly_measure.py"])
 NIGHTLY_OUTPUT = ("src/nightly/output.py", ["tests/test_nightly_output.py"])
 # The nightly run (src/nightly/handler.py): the steps in their order, the build's folders and limits, the pings.
 NIGHTLY_HANDLER = ("src/nightly/handler.py", ["tests/test_nightly_handler.py"])
+# The nightly build as a program of its own (src/nightly/task.py): its limit, the hard stop, the reason in the ping.
+NIGHTLY_TASK = ("src/nightly/task.py", ["tests/test_nightly_task.py"])
 # The nightly build's stack (model-stack/): its template, the DuckDB layer's pin and the folder's own samconfig.toml;
 # and the collector's requirements, which must never gain DuckDB (docs/nightly-model.md, section 7). The check edits
 # src/requirements.txt only while its entry runs, and restores it. The deploy script's tests read the folder's
@@ -1168,6 +1170,33 @@ COLLECTOR_MUTATIONS = {
     "nightly: drill after the listing": (NIGHTLY_HANDLER, "        raise DrillError(", "        list_archive(archive)\n        raise DrillError("),
     "nightly: ping error raised": (NIGHTLY_HANDLER, "    except Exception as err:  # noqa: BLE001 - monitoring must not fail the build\n", "    except ValueError as err:  # noqa: BLE001 - monitoring must not fail the build\n"),
     "nightly: imports collector": (NIGHTLY_HANDLER, "from __future__ import annotations\n", "from __future__ import annotations\nimport collector.core\n"),
+    # the nightly build as a program of its own: the limit and its reason, ECS's address, the log, the exit code
+    "task: the reason left out of the failure": (NIGHTLY_TASK, '            message = f"{self.stop.reason}: {message}"\n', "            pass\n"),
+    "task: Stopped not an Exception": (NIGHTLY_TASK, "class Stopped(Exception):", "class Stopped(BaseException):"),
+    "task: SIGTERM not answered": (NIGHTLY_TASK, "self._answer) for number in self._reasons}", "self._answer) for number in (signal.SIGALRM,)}"),
+    "task: no limit set": (NIGHTLY_TASK, "        signal.setitimer(signal.ITIMER_REAL, self.limit)\n", ""),
+    "task: a second stop raises too": (NIGHTLY_TASK, "        if self.reason is not None:\n            return\n", ""),
+    "task: a stop raises after the end": (NIGHTLY_TASK, "        self.stop.armed = False\n", ""),
+    "task: a stop during the start ping forgotten": (NIGHTLY_TASK, "            if self.stop.reason is not None:\n                raise Stopped(self.stop.reason)\n", ""),
+    "task: a reason given to an ordinary failure": (NIGHTLY_TASK, "self.stop.reason is not None and self.stop.reason not in message", "str(self.stop.reason) not in message"),
+    "task: the metadata's error stops the night": (NIGHTLY_TASK, "    except Exception as err:  # noqa: BLE001 - the address, the network or the reply\n", "    except KeyError as err:  # noqa: BLE001 - the address, the network or the reply\n"),
+    "task: the metadata's path left out": (NIGHTLY_TASK, 'fetch(f"{address}/task", METADATA_SECONDS)', "fetch(address, METADATA_SECONDS)"),
+    "task: the id is the cluster's": (NIGHTLY_TASK, '.rsplit("/", 1)[-1]', '.split("/")[1]'),
+    "task: a limit of 0 accepted": (NIGHTLY_TASK, "int(text) < 1", "int(text) < 0"),
+    "task: the limit not read from the environment": (NIGHTLY_TASK, '    text = env.get("LIMIT_SECONDS")\n', "    text = None\n"),
+    "task: the hard stop at the limit itself": (NIGHTLY_TASK, "self.limit + self.hard_after", "self.limit"),
+    "task: the hard stop does not end the program": (NIGHTLY_TASK, "exit=True", "exit=False"),
+    "task: the hard stop left armed": (NIGHTLY_TASK, "        faulthandler.cancel_dump_traceback_later()\n", ""),
+    "task: the signals not put back": (NIGHTLY_TASK, "        for number, before in self._before.items():\n            signal.signal(number, before)\n", ""),
+    "task: exit 0 after a failure": (NIGHTLY_TASK, "        return 1\n", "        return 0\n"),
+    "task: --drill builds": (NIGHTLY_TASK, 'mode="drill" if args.drill else "build"', 'mode="build"'),
+    "task: the log not on standard output": (NIGHTLY_TASK, "logging.StreamHandler(sys.stdout)", "logging.StreamHandler()"),
+    "task: no traceback": (NIGHTLY_TASK, 'log.exception("the night failed")', 'log.error("the night failed")'),
+    "task: seconds left never fall": (NIGHTLY_TASK, "limit - (time.monotonic() - began)", "limit"),
+    "task: the two buckets swapped": (NIGHTLY_TASK, "    return S3Bucket(client, cfg.archive_bucket), S3Bucket(client, cfg.model_bucket)\n", "    return S3Bucket(client, cfg.model_bucket), S3Bucket(client, cfg.archive_bucket)\n"),
+    "task: S3 calls retried in standard mode": (NIGHTLY_TASK, '"mode": "legacy"', '"mode": "standard"'),
+    "task: main sets no limit": (NIGHTLY_TASK, "with Stop(limit) as stop:", "with Stop(LIMIT_SECONDS) as stop:"),
+    "task: main pings without the reason": (NIGHTLY_TASK, "pinger=Reporter(stop)", "pinger=handler.ping"),
     # the nightly build's stack: sizes, no retries, the schedule, a private bucket, a read-only hold on the archive
     "model stack: function retries": (MODEL_STACK, "      EventInvokeConfig:\n        MaximumRetryAttempts: 0\n", "      EventInvokeConfig:\n        MaximumRetryAttempts: 2\n"),
     "model stack: schedule retries": (MODEL_STACK, "            RetryPolicy:\n              MaximumRetryAttempts: 0\n", "            RetryPolicy:\n              MaximumRetryAttempts: 2\n"),
