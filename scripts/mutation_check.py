@@ -1271,7 +1271,7 @@ COLLECTOR_MUTATIONS = {
     "image: Dependabot every day": (IMAGE_BUMPS, "interval: monthly", "interval: daily"),
     "image check: any exit of the drill accepted": (IMAGE_CHECK, '[ "$code" -eq 1 ] ||', "true ||"),
     "image check: the drill's line not needed": (IMAGE_CHECK, '  *"$LINE"*) ;;\n', "  *) ;;\n"),
-    "image check: root accepted": (IMAGE_CHECK, '[ "$user" != 0 ] ||', "true ||"),
+    "image check: root accepted": (IMAGE_CHECK, '[ "$user" -gt 0 ] 2>/dev/null ||', "true ||"),
     "image check: files not compared": (IMAGE_CHECK, '[ -z "$extra$missing" ] ||', "true ||"),
     "image check: any processor accepted": (IMAGE_CHECK, '[ "$machine" = arm64 ] ||', "true ||"),
     # the site bucket: each file with its content type and max-age=300; every page of the listing; the in-memory

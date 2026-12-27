@@ -24,7 +24,8 @@ machine=$(docker image inspect --format '{{.Architecture}}' "$image") || wrong "
 [ "$machine" = arm64 ] || wrong "built for $machine, not arm64"
 
 user=$(docker run --rm --network none --entrypoint id "$image" -u) || wrong "its user's id cannot be read"
-[ "$user" != 0 ] || wrong "its program runs as root (user id 0)"
+# 0 is root. An answer that is no number fails the comparison too, whose own complaint is not shown.
+[ "$user" -gt 0 ] 2>/dev/null || wrong "its user id is \"$user\", not a number above 0"
 
 # Compiled files are left out: Python writes them where it can, and git holds none.
 held=$(docker run --rm --network none --entrypoint find "$image" /app ! -type d ! -name '*.pyc') ||

@@ -43,7 +43,7 @@ def image(root, app):
 
 
 def run_check(tmp_path, *arguments, machine="arm64", user="1000", drill=f"nightly.handler.DrillError: {LINE}",
-              drill_exit=1, change=lambda app: None):
+              drill_exit=1, drill_stream=1, change=lambda app: None):
     """The script on a good image, but for what the keywords change; returns what it did and docker's calls."""
     root, app, bin_dir, log = (tmp_path / name for name in ("repo", "app", "bin", "calls.log"))
     checkout(root)
@@ -58,10 +58,10 @@ case "$*" in
   "image inspect "*) echo '{machine}' ;;
   *"--entrypoint id "*) echo '{user}' ;;
   *"--entrypoint find "*)
-    while [ "$1" != /app ]; do shift; done
+    while [ "$#" -gt 0 ] && [ "$1" != /app ]; do shift; done
     shift
     find '{app}' "$@" | sed 's|^{app}/|/app/|' ;;
-  *) echo '{drill}'; exit {drill_exit} ;;
+  *) echo '{drill}' >&{drill_stream}; exit {drill_exit} ;;
 esac
 """)
     fake.chmod(0o755)
@@ -77,21 +77,26 @@ def test_a_good_image_passes(tmp_path):
     done, calls = run_check(tmp_path, IMAGE)
     assert (done.returncode, done.stderr) == (0, "")
     assert calls[0] == ["image", "inspect", "--format", "{{.Architecture}}", IMAGE]
+    assert calls[1] == [*RUN, "--entrypoint", "id", IMAGE, "-u"]
     assert [call[:4] for call in calls[1:]] == [RUN] * 3
     assert calls[-1] == DRILL
 
 
 @pytest.mark.parametrize("wrong, said", [
     ({"machine": "amd64"}, "built for amd64, not arm64"),
-    ({"user": "0"}, "runs as root"),
+    ({"user": "0"}, 'its user id is "0", not a number above 0'),
+    ({"user": "uid=0(root) gid=0(root)"}, 'its user id is "uid=0(root) gid=0(root)", not a number above 0'),
+    ({"user": ""}, 'its user id is "", not a number above 0'),
     ({"change": lambda app: (app / "nightly" / "untracked.py").write_text("")},
      "too many: /app/nightly/untracked.py\nmissing: none"),
+    ({"change": lambda app: (app / "nightly" / "notes.txt").write_text("")},
+     "too many: /app/nightly/notes.txt\nmissing: none"),
     ({"change": lambda app: (app / "model" / "build.py").unlink()}, "too many: none\nmissing: /app/model/build.py"),
     ({"drill_exit": 0}, "the drill ended with exit 0, not 1"),
-    ({"drill": "No module named nightly.task"},
+    ({"drill": "No module named nightly.task", "drill_stream": 2},  # as Python says it, on standard error
      f'the drill did not say "{LINE}" (exit 1):\nNo module named nightly.task'),
-], ids=["another processor", "root", "a file too many", "a file missing", "a drill that exits 0",
-        "a drill without its line"])
+], ids=["another processor", "root", "a user id that is no number", "no user id", "a file too many",
+        "a file too many, not Python's", "a file missing", "a drill that exits 0", "a drill without its line"])
 def test_a_wrong_image_is_named_and_refused(tmp_path, wrong, said):
     done, _ = run_check(tmp_path, IMAGE, **wrong)
     assert (done.returncode, done.stdout) == (1, "")
