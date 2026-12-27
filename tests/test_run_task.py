@@ -248,7 +248,8 @@ def test_it_says_when_the_task_is_running(tmp_path, answers, seen):
     assert (done.returncode, done.stderr) == (0, "")
     waits = happened.index(RUNNING), happened.index(STOPPED)
     assert happened[slice(*waits)] == [RUNNING] * len(answers) + [
-        "the task is running" if seen else "the task was not seen running: it may have stopped already"]
+        "the task is running" if seen else "the task was not seen running: it has stopped already, or AWS does not show"
+        " it yet; the ECS console shows which"]
     assert happened[-1] == "exit code\t0"
 
 
@@ -284,13 +285,21 @@ def test_a_task_that_ran_is_a_run_whatever_its_end(tmp_path, changes):
     assert happened[-2:] == [f"container\t{ours.get('reason')}", f"exit code\t{ours.get('exitCode')}"]
 
 
-def test_ctrl_c_ends_the_script_and_says_that_the_task_goes_on(tmp_path):
-    """The real `aws` answers Ctrl-C with an exit code, which alone would only move the script on to its next wait."""
+@pytest.mark.parametrize("call, said_of_it", [
+    (start(), "Ctrl-C during the start: a task may have been started; the ECS console shows it\n"),
+    (RUNNING, "the task was started; Ctrl-C does not stop it\n"),
+    (STOPPED, "the task was started; Ctrl-C does not stop it\n"),
+    (DESCRIBED, "the task was started; Ctrl-C does not stop it\n")],
+    ids=["the start", "the wait for running", "the wait for the end", "the description"])
+def test_ctrl_c_ends_the_script_and_says_whether_a_task_was_started(tmp_path, call, said_of_it):
+    """From the start on. AWS may have taken the call that Ctrl-C cuts off, so there the script cannot know; after it,
+    the real `aws` ends with an exit code, which alone would only move the script on to its next call."""
+    kind = call[3] if call[2] == "wait" else call[2]
     script = subprocess.Popen(["/bin/sh", str(SCRIPT)], start_new_session=True, **prepare(tmp_path, {
-        "tasks-stopped": [(0, "until Ctrl-C"), (0, "")]}))
+        kind: [(0, "until Ctrl-C"), (0, "")]}))
     try:
         deadline = time.monotonic() + 30
-        while STOPPED not in transcript(tmp_path) and script.poll() is None and time.monotonic() < deadline:
+        while call not in transcript(tmp_path) and script.poll() is None and time.monotonic() < deadline:
             time.sleep(0.05)
         os.killpg(script.pid, signal.SIGINT)
         _, said = script.communicate(timeout=30)
@@ -298,8 +307,8 @@ def test_ctrl_c_ends_the_script_and_says_that_the_task_goes_on(tmp_path):
         if script.poll() is None:
             os.killpg(script.pid, signal.SIGKILL)
             script.wait()
-    assert (script.returncode, said) == (1, "no longer waiting: the task was started and goes on\n")
-    assert transcript(tmp_path)[-1] == STOPPED
+    assert (script.returncode, said) == (1, said_of_it)
+    assert transcript(tmp_path)[-1] == call
 
 
 def test_what_it_names_is_in_the_template():

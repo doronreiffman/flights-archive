@@ -68,6 +68,8 @@ group=$(output SecurityGroupId)
 log=$(output LogGroupName)
 echo "the bucket this run writes to: $bucket"
 
+# Ctrl-C can cut off a call that AWS has already taken, and without a trap it would end this script in silence.
+trap 'stop "Ctrl-C during the start: a task may have been started; the ECS console shows it"' INT
 # AWS can take the call and still start nothing: the reason is then in its answer, not in an error.
 answer=$(aws ecs run-task --cluster "$cluster" --task-definition "$definition" --launch-type FARGATE --count 1 \
   --network-configuration "awsvpcConfiguration={subnets=[$subnets],securityGroups=[$group],assignPublicIp=ENABLED}" \
@@ -76,8 +78,7 @@ answer=$(aws ecs run-task --cluster "$cluster" --task-definition "$definition" -
   stop "the call failed: no task was started, unless the connection broke after AWS took it: the ECS console shows it"
 task=${answer%%"$TAB"*}
 [ "$task" != None ] || stop "AWS took the call and started nothing: ${answer#*"$TAB"}; no task was started"
-# aws answers Ctrl-C with an exit code, which alone would only move this script on to its next wait.
-trap 'stop "no longer waiting: the task was started and goes on"' INT
+trap 'stop "the task was started; Ctrl-C does not stop it"' INT
 id=${task##*/}
 echo "task $id was started; this shows its log:"
 echo "  aws logs tail $log --log-stream-name-prefix task/nightly/$id --since 1d --profile $PROFILE --region $REGION"
@@ -90,7 +91,7 @@ wait_until() {  # why it gave up is kept, not shown: only the last wait's matter
 if wait_until tasks-running || wait_until tasks-running; then
   echo "the task is running"
 else
-  echo "the task was not seen running: it may have stopped already"
+  echo "the task was not seen running: it has stopped already, or AWS does not show it yet; the ECS console shows which"
 fi
 # aws gives up after 10 minutes, and the longest run is 19 (the 18-minute limit and the hard stop): so asked twice too.
 wait_until tasks-stopped || wait_until tasks-stopped || stop "$problem

@@ -1310,7 +1310,8 @@ COLLECTOR_MUTATIONS = {
     "run task: a failed read taken for no stack": (RUN_TASK, '    *"Stack with id $STACK does not exist"*)', "    *)"),
     "run task: a task AWS does not show yet not asked for again": (RUN_TASK, "if wait_until tasks-running || wait_until tasks-running; then", "if wait_until tasks-running; then"),
     "run task: the end waited for once only": (RUN_TASK, "wait_until tasks-stopped || wait_until tasks-stopped ||", "wait_until tasks-stopped ||"),
-    "run task: Ctrl-C only moves on to the next wait": (RUN_TASK, "trap 'stop \"no longer waiting: the task was started and goes on\"' INT\n", ""),
+    "run task: Ctrl-C during the start ends in silence": (RUN_TASK, "trap 'stop \"Ctrl-C during the start: a task may have been started; the ECS console shows it\"' INT\n", ""),
+    "run task: Ctrl-C after the start leaves it open whether a task was started": (RUN_TASK, "trap 'stop \"the task was started; Ctrl-C does not stop it\"' INT\n", ""),
     "run task: another container's end shown": (RUN_TASK, "containers[?name=='nightly']", "containers[]"),
     # the nightly build's image: its recipe, its pins, what Docker sees, CI's job, Dependabot; and the check of a built one
     "image: no digest": (IMAGE_RECIPE, "-trixie@sha256:", "-trixie AS base-"),
