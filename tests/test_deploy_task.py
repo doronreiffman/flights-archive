@@ -4,6 +4,7 @@ account in a folder: the stacks and their outputs, the images by tag, the saved 
 what its own calls made. The script's PATH is one folder that holds the fakes and the few ordinary tools it needs:
 whatever breaks, it cannot find the real three."""
 import os
+import shlex
 import shutil
 import signal
 import subprocess
@@ -16,7 +17,8 @@ from test_deploy_nightly import GIT, clean_env, drained, echo_on, wait_for
 ROOT = Path(__file__).parent.parent
 SCRIPT = ROOT / "scripts" / "deploy_task.sh"
 SAMCONFIG = (ROOT / "model-task-stack" / "samconfig.toml").read_text()
-TOOLS = ["cat", "cp", "dirname", "expr", "git", "grep", "mkdir", "sh", "stty", "tr"]  # the script's and the fakes'
+TOOLS = ["cat", "cp", "dirname", "expr", "git", "grep", "mkdir", "rm", "sh", "stty",
+         "tr"]  # the script's and the fakes'
 OURS = "arn:aws:iam::137953273942:user/doron-admin"
 MODEL, BASE, TASK = "flights-archive-model", "flights-archive-model-task-base", "flights-archive-model-task"
 LIVE_BUCKET = "flights-archive-model-modelbucket-abc123"
@@ -53,7 +55,8 @@ DEPLOY_BASE = ["sam", "deploy", "--template-file", "base.yaml", "--stack-name", 
 
 def output(stack, key):
     return ["aws", "cloudformation", "describe-stacks", "--stack-name", stack, *OURSELVES,
-            "--query", f"Stacks[0].Outputs[?OutputKey=='{key}'].OutputValue", "--output", "text"]
+            "--query", f"Stacks[0].[StackStatus, Outputs[?OutputKey=='{key}'].OutputValue | [0]]",
+            "--output", "text"]
 
 
 def images(commit):
@@ -98,8 +101,10 @@ $4 does not exist" >&2
       exit 254
     fi
     for argument in "$@"; do case "$argument" in "Stacks[0]"*) key=${argument#*"OutputKey=='"} ;; esac; done
-    key=${key%%"'"*}
-    if [ -f "$account/stacks/$4/$key" ]; then cat "$account/stacks/$4/$key"; fi ;;
+    key=${key%%"'"*} status=CREATE_COMPLETE value=None
+    if [ -f "$account/stacks/$4/StackStatus" ]; then status=$(cat "$account/stacks/$4/StackStatus"); fi
+    if [ -f "$account/stacks/$4/$key" ]; then value=$(cat "$account/stacks/$4/$key"); fi
+    printf '%s\t%s\n' "$status" "$value" ;;
   "aws ecr list-images "*)
     for argument in "$@"; do case "$argument" in "imageIds"*) tag=${argument#*"imageTag=='"} ;; esac; done
     tag=${tag%%"'"*}
@@ -110,8 +115,10 @@ $4 does not exist" >&2
     for argument in "$@"; do case "$argument" in file://*) cat "${argument#file://}" > "$account/address" ;; esac; done
     echo '{"Version": 1, "Tier": "Standard"}' ;;
 """
-SAM = """
-  "sam deploy --template-file base.yaml "*) mkdir -p "$account/stacks"; cp -R "$account/base" "$account/stacks/$BASE" ;;
+BASE_DEPLOYED = ('rm -rf "$account/stacks/$BASE"; mkdir -p "$account/stacks"; '
+                 'cp -R "$account/base" "$account/stacks/$BASE"')
+SAM = f"""
+  "sam deploy --template-file base.yaml "*) {BASE_DEPLOYED} ;;
   "sam deploy "*) ;;
 """
 DOCKER = """
@@ -295,9 +302,8 @@ def test_trial_takes_the_trial_bucket(tmp_path):
                          ids=["the live bucket", "the archive", "another account's store", "another store"])
 def test_the_base_stacks_outputs_are_checked(tmp_path, wrong):
     """What the image store's stack gives once it is deployed. It stands by then, and the refusal says so."""
-    run = run_deploy(tmp_path, "DISABLED", "TRIAL", instead={"sam deploy --template-file base.yaml": "".join(
-        ['mkdir -p "$account/stacks"; cp -R "$account/base" "$account/stacks/$BASE"',
-         *(f'; echo {value} > "$account/stacks/$BASE/{key}"' for key, value in wrong.items())])})
+    run = run_deploy(tmp_path, "DISABLED", "TRIAL", instead={"sam deploy --template-file base.yaml": "; ".join(
+        [BASE_DEPLOYED, *(f'echo {value} > "$account/stacks/$BASE/{key}"' for key, value in wrong.items())])})
     assert run.refused(THE_TASK_ONLY) and next(iter(wrong.values())) in run.err
     assert run.calls[-1] == output(BASE, next(iter(wrong)))
 
@@ -353,13 +359,16 @@ def test_a_failed_read_of_the_stack_deploys_nothing(tmp_path, stack, failure):
     assert FAILURES[failure].split('"')[1] in run.err  # AWS's own words
 
 
-@pytest.mark.parametrize("answer", ["echo None", ":"], ids=["no outputs at all", "not this output"])
+@pytest.mark.parametrize("answer", [r"printf 'ROLLBACK_COMPLETE\tNone\n'", r"printf 'CREATE_COMPLETE\tNone\n'",
+                                    "echo None", ":"],
+                         ids=["a failed first deploy", "not this output", "no status", "nothing"])
 @pytest.mark.parametrize("stack", [BASE, TASK])
 def test_a_stack_without_its_output_deploys_nothing(tmp_path, stack, answer):
-    """A first deploy that failed or was declined leaves such a stack: not one to go on from, and not no stack."""
+    """A first deploy that failed leaves such a stack, which AWS will not update: not one to go on from, and not no
+    stack either. An answer without a status is no better."""
     run = run_later(tmp_path, "ENABLED", "TRIAL",
                     instead={f"aws cloudformation describe-stacks --stack-name {stack} ": answer})
-    assert run.refused() and f"the stack {stack} is there but has no output" in run.err
+    assert run.refused() and f"the stack {stack} is there" in run.err and "but has no output" in run.err
     assert "sam" not in dict(run.folders)
 
 
@@ -384,11 +393,43 @@ def test_an_image_that_fails_its_check_is_not_pushed(tmp_path):
 
 
 def test_a_declined_first_base_stack_deploys_nothing(tmp_path):
-    """sam deploy ends with exit 0 when its question is answered no; the stack it leaves has no outputs."""
-    run = run_deploy(tmp_path, "DISABLED", "TRIAL", instead={
-        "sam deploy --template-file base.yaml": 'mkdir -p "$account/stacks/$BASE"'})
-    assert run.refused() and f"the stack {BASE} is there but has no output" in run.err
+    """sam deploy ends with exit 0 when its question is answered no; the stack it leaves is only its name."""
+    run = run_deploy(tmp_path, "DISABLED", "TRIAL", instead={"sam deploy --template-file base.yaml":
+        'mkdir -p "$account/stacks/$BASE"; echo REVIEW_IN_PROGRESS > "$account/stacks/$BASE/StackStatus"'})
+    assert run.refused() and "was declined; run this again to start over" in run.err
     assert run.calls == [*FIRST_LOOK, *BASE_AGAIN[:2]]
+
+
+DECLINED = {"StackStatus": "REVIEW_IN_PROGRESS"}  # a stack whose first change set was answered no: it holds nothing
+
+
+@pytest.mark.parametrize("stack", [BASE, TASK])
+def test_a_declined_first_deploy_does_not_block_the_next(tmp_path, stack):
+    """The image store's stack, or the task's once the image was pushed: a declined one counts as not there."""
+    if stack == BASE:
+        run = run_deploy(tmp_path, "DISABLED", "TRIAL", stacks={**FIRST, BASE: DECLINED})
+        look, image = FIRST_LOOK, [*made(run.commit), SAVE]
+    else:
+        run = run_later(tmp_path, "DISABLED", "TRIAL", stacks={**later(), TASK: DECLINED})
+        look, image = [IDENTITY, output(BASE, "RepositoryUri"), images(run.commit), output(TASK, "ModelBucketName"),
+                       SAVED_ONE], []
+    assert run.code == 0, run.err
+    assert [call for call in run.calls if call != LOGOUT] == [*look, *BASE_AGAIN, *image,
+                                                              deploy("DISABLED", TRIAL_BUCKET)]
+
+
+@pytest.mark.parametrize("change", ["a changed file", "a new commit"])
+def test_a_change_made_while_the_first_deploy_waits_builds_nothing(tmp_path, change):
+    """The image store's deploy waits on a person too, and what is pushed keeps the commit's name for good."""
+    script = checkout(tmp_path / "repo")
+    root = script.parent.parent
+    meanwhile = {"a changed file": f"echo changed >> {shlex.quote(str(root / 'README.md'))}",
+                 "a new commit": shlex.join([*GIT, "-C", str(root), "commit", "-q", "--allow-empty", "-m", "another"])}
+    run = run_deploy(tmp_path, "DISABLED", "TRIAL", script=script, instead={
+        "sam deploy --template-file base.yaml": f"{BASE_DEPLOYED}; {meanwhile[change]}"})
+    assert run.refused(THE_TASK_ONLY)
+    assert ("git status --porcelain" if change == "a changed file" else f"no longer at commit {run.commit}") in run.err
+    assert run.calls == [*FIRST_LOOK, *BASE_AGAIN]
 
 
 @pytest.mark.parametrize("failing, ending", [

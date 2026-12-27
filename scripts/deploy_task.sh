@@ -58,8 +58,7 @@ trap leave EXIT
 trap 'exit 1' HUP INT TERM  # dash skips the EXIT trap when a signal ends it; bash, macOS's sh, runs it
 
 # A changed, staged or new file in this repository stops the deploy, whatever git's status.showUntrackedFiles says.
-# What git ignores does not. Checked before any AWS call, and again once the prompts below, which wait on a person, are
-# answered.
+# What git ignores does not. Checked before any AWS call, and again after each wait on a person.
 clean_tree() {
   if ! changes=$(git -C "$ROOT" status --porcelain --untracked-files=normal); then
     stop "$ROOT is not a git checkout that git can read"
@@ -70,25 +69,34 @@ clean_tree() {
 }
 clean_tree
 commit=$(git -C "$ROOT" rev-parse HEAD) || stop "$ROOT has no commit that git can read"
+# Again after a wait on a person: the tree may have changed, or a commit been made, which leaves it clean.
+still_the_commit() {
+  clean_tree
+  if [ "$(git -C "$ROOT" rev-parse HEAD)" != "$commit" ]; then
+    stop "the checkout is no longer at commit $commit, where this deploy began"
+  fi
+}
 who=$(aws sts get-caller-identity --profile "$PROFILE" --query Arn --output text) ||
   stop "AWS did not say who profile $PROFILE is"
 if [ "$who" != "$EXPECTED" ]; then
   stop "profile $PROFILE is $who, not $EXPECTED (account 137953273942)"
 fi
 
-# Stack $1's output $2; nothing when there is no such stack. Only AWS's own words count for that, and they are not
-# shown, since a first deploy always meets them. Any other failed read ends the script: taken for "no stack", it would
-# skip the question that keeps a live task off the trial bucket. A stack without the output is one whose first deploy
-# failed or was declined, so nothing of it is deployed, whenever this is asked.
+# Stack $1's output $2; nothing when there is no such stack. Two answers count for that. One is AWS's own words, which
+# are not shown, since a first deploy always meets them. The other is the status REVIEW_IN_PROGRESS: the stack's first
+# change set was answered no, and it holds nothing. Any other failed read ends the script: taken for "no stack", it
+# would skip the question that keeps a live task off the trial bucket. So does a stack in any other status without the
+# output, as a first deploy that failed leaves it: AWS will only delete that one, not update it.
 output_of() {
   if said=$(aws cloudformation describe-stacks --stack-name "$1" --profile "$PROFILE" --region "$REGION" \
-    --query "Stacks[0].Outputs[?OutputKey=='$2'].OutputValue" --output text 2>&1); then
-    case "$said" in
-      "" | None)
-        stands='nothing deployed'
-        stop "the stack $1 is there but has no output $2, as after a first deploy that failed or was declined" ;;
+    --query "Stacks[0].[StackStatus, Outputs[?OutputKey=='$2'].OutputValue | [0]]" --output text 2>&1); then
+    case "$said" in  # the status, a tab, the output or None
+      REVIEW_IN_PROGRESS[[:space:]]*) ;;
+      *[[:space:]]None | None | "")
+        stop "the stack $1 is there (${said%%[[:space:]]*}) but has no output $2," \
+          "as after a first deploy that failed" ;;
+      *) printf '%s\n' "${said##*[[:space:]]}" ;;
     esac
-    printf '%s\n' "$said"
   else
     case "$said" in
       *"Stack with id $1 does not exist"*) ;;
@@ -174,19 +182,20 @@ else
   esac
 fi
 
-clean_tree  # again: the tree may have changed while the prompts waited, or a commit been made, which leaves it clean
-if [ "$(git -C "$ROOT" rev-parse HEAD)" != "$commit" ]; then
-  stop "the checkout is no longer at commit $commit, where this deploy began"
-fi
+still_the_commit  # the prompts waited
 
 # The image store and the trial bucket. With nothing to change it asks nothing. An answer of no ends sam with exit 0,
-# so only the outputs tell a first deploy that was declined.
+# so only the stack itself tells a first deploy that was declined.
 cd "$FOLDER"
 sam deploy --template-file base.yaml --stack-name "$BASE_STACK" --profile "$PROFILE" --region "$REGION" \
   --confirm-changeset --no-fail-on-empty-changeset ||
   stop "sam deploy of $BASE_STACK failed, and its lines above say why"
 stands="the task's stack was not deployed; the image store's stack stands"
 store=$(output_of "$BASE_STACK" RepositoryUri) || exit 1
+if [ -z "$store" ]; then
+  stands='nothing deployed'
+  stop "the image store's stack was declined; run this again to start over"
+fi
 if [ "$store" != "$REPOSITORY" ]; then stop "stack output RepositoryUri is '$store', not $REPOSITORY"; fi
 if [ "$word" = TRIAL ]; then
   bucket=$(output_of "$BASE_STACK" TrialBucketName) || exit 1
@@ -198,6 +207,7 @@ fi
 
 # The image is checked before the push, since a pushed tag cannot be replaced. The login's token goes from AWS to Docker
 # through a pipe: never an argument, never printed. The digest is the store's own answer, not Docker's.
+still_the_commit  # sam deploy may have waited; what is pushed keeps the commit's name for good
 if [ -z "$digest" ]; then
   image=$REPOSITORY:$commit
   (cd "$ROOT" && docker build -f model-task-stack/Dockerfile -t "$image" .) || stop "docker build failed"
