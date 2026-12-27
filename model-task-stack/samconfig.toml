@@ -1,6 +1,7 @@
 version = 0.1
 
 [default.global.parameters]
+# template.yaml's stack; base.yaml is always deployed with --stack-name, or it would take this one's place
 stack_name = "flights-archive-model-task"
 region = "il-central-1"
 profile = "flights-sam"

@@ -326,8 +326,8 @@ Resources:
             - !GetAtt Cluster.Arn
           lastStatus:
             - STOPPED
-      # No role: EventBridge refuses one for a log group, and writes by the policy below. The group's Arn attribute ends
-      # in ":*", which is for policies, so the target's address is written out.
+      # No role: AWS says not to give one for a log group, and EventBridge writes by the policy below. The group's Arn
+      # attribute ends in ":*", which is for policies, so the target's address is written out.
       Targets:
         - Id: the-tasks-log
           Arn: !Sub "arn:aws:logs:${AWS::Region}:${AWS::AccountId}:log-group:${NightlyLogs}"

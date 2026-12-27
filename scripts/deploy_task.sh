@@ -4,14 +4,14 @@
 #   sh scripts/deploy_task.sh ENABLED LIVE     # the schedule on, the model written to the bucket the site reads
 # Both words are always given: with a default, a deploy that left one out could switch a live schedule off, or send the
 # live job back to the trial bucket. The wrong one of two right words is caught too: a deploy that would change the
-# bucket asks for the word again.
+# bucket, or give a first task the live one, asks for the word again.
 # This writes to AWS: run it only on the owner's go, in a terminal window of its own, since it needs a real terminal
 # to turn echo off and to ask for confirmation. It deploys only from a clean tree: no changed, staged or new file
 # (what git ignores does not count). sam deploy asks for confirmation before it applies each of the two change sets.
 #
 # In this order: it checks, reads and asks; deploys the image store's stack; builds, checks and pushes the commit's
-# image, once a commit; saves the ping address; deploys the task's stack. Up to the first deploy a refusal ends
-# "nothing deployed"; after it, it says what stands. So does Ctrl-C, which stops it at any moment.
+# image, once a commit; saves the ping address; deploys the task's stack. Before the first deploy a refusal ends
+# "nothing deployed"; from there on it says what stands, or what may. So does Ctrl-C, which stops it at any moment.
 #
 # model-task-stack/samconfig.toml names the task's stack alone, so both sam deploys name theirs: base.yaml under the
 # other name would replace the task by the image store.
@@ -58,8 +58,8 @@ leave() {
 }
 trap leave EXIT
 # A signal without a trap of its own could end the script past the way out: dash at any, bash, macOS's sh, at Ctrl-\.
-# `doubt` is set only while sam deploy runs. CloudFormation goes on with a change set that got its yes, so an interrupt
-# there says no more than is known.
+# `doubt` is set only while sam deploy runs, for an interrupt or a failure there: CloudFormation goes on with a change
+# set that got its yes, and a first deploy that rolls back leaves a stack behind. It says no more than is known.
 doubt=
 trap 'stands=${doubt:-$stands}; stop interrupted' HUP INT QUIT TERM
 
@@ -140,21 +140,24 @@ if [ "$word" = LIVE ]; then
   esac
 fi
 
-# Where the deployed task writes now, if there is one. A change of bucket is what the site notices, so the word is asked
-# for again. Input that ends without it is a no.
+# Where the deployed task writes now, if there is one. A change of bucket is what the site notices, and a task never
+# deployed is not proven for the live one, so the word is asked for again. Input that ends without it is a no. A first
+# TRIAL leaves both names empty here, and asks nothing.
 now=$(output_of "$STACK" ModelBucketName) || exit 1
-if [ -n "$now" ]; then
-  if [ "$word" = TRIAL ]; then bucket=$(output_of "$BASE_STACK" TrialBucketName) || exit 1; fi
-  if [ "$now" != "$bucket" ]; then
-    case "$word" in
-      LIVE) meaning="the site will read this task's model" ;;
-      *) meaning="the site will no longer read this task's model" ;;
-    esac
+if [ -n "$now" ] && [ "$word" = TRIAL ]; then bucket=$(output_of "$BASE_STACK" TrialBucketName) || exit 1; fi
+if [ "$now" != "$bucket" ]; then
+  case "$word" in
+    LIVE) meaning="the site will read this task's model" ;;
+    *) meaning="the site will no longer read this task's model" ;;
+  esac
+  if [ -n "$now" ]; then
     printf 'this deploy moves the task from %s to %s: %s\n' "$now" "$bucket" "$meaning" >&2
-    printf 'type %s again to go on: ' "$word" >&2
-    read -r again || :
-    if [ "$again" != "$word" ]; then stop "$word was not typed again"; fi
+  else
+    printf 'this first deploy gives the task the live bucket, %s, and %s\n' "$bucket" "$meaning" >&2
   fi
+  printf 'type %s again to go on: ' "$word" >&2
+  read -r again || :
+  if [ "$again" != "$word" ]; then stop "$word was not typed again"; fi
 fi
 
 # Enter at the prompt keeps the saved address. It is a secret, so AWS is asked only whether there is one, in a call that
@@ -200,7 +203,7 @@ fi
 doubt="the task's stack was not deployed; the image store's stack may have changed: see the CloudFormation console"
 sam deploy --template-file base.yaml --stack-name "$BASE_STACK" --profile "$PROFILE" --region "$REGION" \
   --confirm-changeset --no-fail-on-empty-changeset ||
-  stop "sam deploy of $BASE_STACK failed, and its lines above say why"
+  { stands=$doubt; stop "sam deploy of $BASE_STACK failed, and its lines above say why"; }
 stands="the task's stack was not deployed; the image store's stack stands"
 doubt=
 store=$(output_of "$BASE_STACK" RepositoryUri) || exit 1
@@ -249,4 +252,4 @@ doubt="the image store's stack stands; the task's stack may have changed: see th
 sam deploy --template-file template.yaml --stack-name "$STACK" --profile "$PROFILE" --region "$REGION" \
   --capabilities CAPABILITY_IAM --resolve-s3 --confirm-changeset --no-fail-on-empty-changeset --parameter-overrides \
   "ArchiveBucketName=$ARCHIVE_BUCKET" "ModelBucketName=$bucket" "ImageUri=$REPOSITORY@$digest" "ScheduleState=$state" ||
-  stop "sam deploy of $STACK failed, and its lines above say why"
+  { stands=$doubt; stop "sam deploy of $STACK failed, and its lines above say why"; }

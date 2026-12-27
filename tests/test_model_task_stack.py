@@ -348,7 +348,7 @@ def test_the_two_later_jobs_start_after_the_hard_stop(schedule, container):
 
 def test_a_stopped_task_is_written_to_the_tasks_log(resources):
     """AWS shows why a task stopped for one hour only; the rule keeps it 30 days beside the task's own lines.
-    EventBridge writes to a log group by that group's policy and refuses a target that names a role."""
+    EventBridge writes to a log group by that group's policy, and AWS says not to give such a target a role."""
     rule = resources["StoppedTasks"]["Properties"]
     assert set(rule) == {"EventPattern", "Targets"}
     assert rule["EventPattern"] == {

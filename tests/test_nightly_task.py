@@ -71,6 +71,12 @@ def hard_stop(monkeypatch) -> Recorder:
         signal.signal(number, handler)
 
 
+@pytest.fixture(autouse=True)
+def own_home(monkeypatch, tmp_path):
+    """DuckDB's extensions live under HOME: a run() that really looks for them finds none of this machine's own."""
+    monkeypatch.setenv("HOME", str(tmp_path))
+
+
 @pytest.fixture
 def archive(tmp_path) -> MemoryBucket:
     return archive_bucket(*small_archive(tmp_path / "source"))
@@ -207,8 +213,12 @@ def _no_answer(url, timeout):
     (lambda url, timeout: json.loads("<html>"), False, 0),
     (lambda url, timeout: {"Limits": REPLY["Limits"]}, False, 4096),
     (lambda url, timeout: REPLY | {"TaskARN": 7}, False, 4096),
+    (lambda url, timeout: REPLY | {"TaskARN": ""}, False, 4096),
+    (lambda url, timeout: REPLY | {"TaskARN": REPLY["TaskARN"].removesuffix(TASK_ID)}, False, 4096),
+    (lambda url, timeout: REPLY | {"TaskARN": REPLY["TaskARN"] + "-old"}, False, 4096),
     (lambda url, timeout: {"TaskARN": REPLY["TaskARN"]}, True, 0),
-], ids=["no answer", "not JSON", "no TaskARN", "a TaskARN that is not text", "no Limits"])
+], ids=["no answer", "not JSON", "no TaskARN", "a TaskARN that is not text", "an empty TaskARN",
+        "a TaskARN that ends in /", "a TaskARN whose end is not hexadecimal", "no Limits"])
 def test_a_metadata_address_that_fails_never_stops_the_night(caplog, fetch, has_id, memory):
     task_id, memory_mb = this_task({"ECS_CONTAINER_METADATA_URI_V4": METADATA}, fetch)
     assert len(task_id) == 32 and int(task_id, 16) and (task_id == TASK_ID) == has_id
@@ -394,12 +404,11 @@ def moved(tmp_path: Path, **kw) -> Callable[..., dict]:
     return run_there
 
 
-def test_main_builds_and_returns_0(tmp_path, monkeypatch, capsys, archive, models):
+def test_main_builds_and_returns_0(tmp_path, capsys, archive, models):
     def fetch(url, timeout):
         time.sleep(0.2)  # the summary's figures are in tenths of a second, and this build can take less than one
         return REPLY
 
-    monkeypatch.setenv("HOME", str(tmp_path))  # DuckDB's extensions live under it: none of this machine's own
     handlers = list(logging.getLogger().handlers)
     code = main([], BUCKETS | {"ECS_CONTAINER_METADATA_URI_V4": METADATA}, run=moved(tmp_path),
                 buckets=lambda cfg: (archive, models), fetch=fetch)

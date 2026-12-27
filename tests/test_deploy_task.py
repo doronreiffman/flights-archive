@@ -35,6 +35,10 @@ PARAMETER = "/flights-archive-model-task/healthcheck-url"
 PROMPT = "healthchecks.io ping address for the model task check:"
 OFFERED = "healthchecks.io ping address for the model task check (Enter keeps the current one):"
 THE_TASK_ONLY = "the task's stack was not deployed; the image store's stack stands"
+# What an interrupt at a sam deploy says, and a sam deploy that fails: CloudFormation may go on without either.
+SEE_AWS = "may have changed: see the CloudFormation console"
+STORE_IN_DOUBT = f"the task's stack was not deployed; the image store's stack {SEE_AWS}"
+TASK_IN_DOUBT = f"the image store's stack stands; the task's stack {SEE_AWS}"
 COLIMA = "start Colima first (colima start)"
 GOES_ON = "a no leaves it as it is and this deploy goes on"
 AWS_ERROR = "An error occurred"
@@ -220,6 +224,7 @@ def later(bucket=TRIAL_BUCKET):
 
 
 FIRST = {MODEL: {"ModelBucketName": LIVE_BUCKET}}  # before the first deploy only the live model's stack stands
+DECLINED = {"StackStatus": "REVIEW_IN_PROGRESS"}  # a stack whose first change set was answered no: it holds nothing
 
 
 def run_deploy(tmp_path, *words, typed=ADDRESS + "\n", stacks=FIRST, image=None, saved=False, instead={}, arn=OURS,
@@ -335,9 +340,30 @@ def test_a_change_of_bucket_not_confirmed_deploys_nothing(tmp_path, word, now, t
     assert run.calls[-1][:3] == ["aws", "cloudformation", "describe-stacks"]  # nothing after the question
 
 
+@pytest.mark.parametrize("stacks", [FIRST, {**FIRST, TASK: DECLINED}],
+                         ids=["no stack yet", "a declined first deploy"])
+@pytest.mark.parametrize("typed", ["LIVE\n", "\n", "TRIAL\n", "yes\n", ""],
+                         ids=["LIVE", "Enter", "the other", "yes", "no line at all"])
+def test_a_first_live_deploy_is_asked_twice(tmp_path, typed, stacks):
+    """No task is proven before its first deploy, and one wrong word would give it the bucket the site reads."""
+    run = run_deploy(tmp_path, "DISABLED", "LIVE", stacks=stacks, typed=typed + ADDRESS + "\n" if typed else "")
+    assert (f"this first deploy gives the task the live bucket, {LIVE_BUCKET}, and the site will read this task's "
+            "model\ntype LIVE again to go on: ") in run.err
+    assert "moves the task from" not in run.err  # there is no bucket it comes from
+    look = [IDENTITY, output(BASE, "RepositoryUri"), ENGINE, output(MODEL, "ModelBucketName"),
+            output(TASK, "ModelBucketName")]
+    if typed == "LIVE\n":
+        assert run.code == 0, run.err
+        assert run.calls == [*look, SAVED_ONE, *BASE_AGAIN[:2], *made(run.commit), SAVE,
+                             deploy("DISABLED", LIVE_BUCKET), LOGOUT]
+    else:
+        assert run.refused() and "LIVE was not typed again" in run.err
+        assert run.calls == look  # nothing after the question
+
+
 @pytest.mark.parametrize("word, stacks", [("LIVE", later(LIVE_BUCKET)), ("TRIAL", later(TRIAL_BUCKET)),
-                                          ("LIVE", FIRST), ("TRIAL", FIRST)],
-                         ids=["LIVE as deployed", "TRIAL as deployed", "a first LIVE", "a first TRIAL"])
+                                          ("TRIAL", FIRST)],
+                         ids=["LIVE as deployed", "TRIAL as deployed", "a first TRIAL"])
 def test_no_change_of_bucket_asks_nothing_more(tmp_path, word, stacks):
     run = run_deploy(tmp_path, "ENABLED", word, stacks=stacks)
     assert run.code == 0, run.err
@@ -425,9 +451,6 @@ def test_a_no_to_a_later_change_of_the_store_goes_on(tmp_path):
     assert run.err.index(GOES_ON) < run.err.index("Ctrl-C stops it") < run.err.index("Deploy this changeset?")
 
 
-DECLINED = {"StackStatus": "REVIEW_IN_PROGRESS"}  # a stack whose first change set was answered no: it holds nothing
-
-
 @pytest.mark.parametrize("stack", [BASE, TASK])
 def test_a_declined_first_deploy_does_not_block_the_next(tmp_path, stack):
     """The image store's stack, or the task's once the image was pushed: a declined one counts as not there."""
@@ -473,11 +496,12 @@ def test_a_change_made_during_the_push_does_not_reach_the_task(tmp_path, change)
 
 
 @pytest.mark.parametrize("failing, ending", [
-    ("aws sts get-caller-identity", "nothing deployed"), ("sam deploy --template-file base.yaml", "nothing deployed"),
+    ("aws sts get-caller-identity", "nothing deployed"), ("sam deploy --template-file base.yaml", STORE_IN_DOUBT),
     ("docker build", THE_TASK_ONLY), ("aws ecr get-login-password", THE_TASK_ONLY), ("docker login", THE_TASK_ONLY),
     ("docker push", THE_TASK_ONLY), ("aws ssm put-parameter", THE_TASK_ONLY),
-    ("sam deploy --template-file template.yaml", THE_TASK_ONLY)])
+    ("sam deploy --template-file template.yaml", TASK_IN_DOUBT)])
 def test_a_command_that_fails_ends_it_and_says_what_stands(tmp_path, failing, ending):
+    """A sam deploy can fail while its change set goes on, or leave a stack behind: no more is claimed than is known."""
     run = run_deploy(tmp_path, "DISABLED", "TRIAL", instead={failing: "exit 1"})
     assert run.refused(ending)
     assert [call for call in run.calls if call != LOGOUT][-1][:len(failing.split())] == failing.split()
@@ -778,15 +802,12 @@ def test_an_interrupt_during_the_push_says_what_stands(tmp_path, key):
     assert run.calls == [*FIRST_LOOK, *BASE_AGAIN, *made(run.commit)[:-1], LOGOUT]
 
 
-@pytest.mark.parametrize("template, known", [("base.yaml", "the task's stack was not deployed"),
-                                             ("template.yaml", "the image store's stack stands")])
-def test_an_interrupt_at_a_change_set_claims_no_more_than_is_known(tmp_path, template, known):
+@pytest.mark.parametrize("template, ending", [("base.yaml", STORE_IN_DOUBT), ("template.yaml", TASK_IN_DOUBT)])
+def test_an_interrupt_at_a_change_set_claims_no_more_than_is_known(tmp_path, template, ending):
     """After a yes, CloudFormation goes on with a change set whatever becomes of the script."""
     run, _, restored = run_at_a_terminal(tmp_path, interrupt=signal.SIGINT, at="waiting here",
                                          instead={f"sam deploy --template-file {template}": WAITS})
-    last = run.err.rstrip().splitlines()[-1]
-    assert run.code == 1 and last.startswith("interrupted; ")
-    assert known in last and "may have changed" in last and "CloudFormation console" in last
+    assert run.code == 1 and run.err.rstrip().splitlines()[-1] == f"interrupted; {ending}"
     assert "nothing deployed" not in run.err and "failed" not in run.err
     assert restored
     ran = [call for call in run.calls if call != LOGOUT]

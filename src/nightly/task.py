@@ -17,6 +17,7 @@ import faulthandler
 import json
 import logging
 import os
+import re
 import signal
 import sys
 import time
@@ -134,8 +135,11 @@ def this_task(env: dict[str, str], fetch: Callable[[str, float], dict]) -> tuple
         log.warning("the task's metadata could not be read: %s: %s", type(err).__name__, err)
         return task_id, memory_mb
     try:
-        task_id = reply["TaskARN"].rsplit("/", 1)[-1]
-    except Exception as err:  # noqa: BLE001 - missing, or not text
+        last = reply["TaskARN"].rsplit("/", 1)[-1]
+        if not re.fullmatch("[0-9a-fA-F]+", last):  # a build's id ends in the first characters of this one
+            raise ValueError(f"TaskARN ends in {last!r}, which is not hexadecimal")
+        task_id = last
+    except Exception as err:  # noqa: BLE001 - missing, not text, or no id at its end
         log.warning("no task id in the task's metadata, a random one is used: %s: %s", type(err).__name__, err)
     try:
         memory_mb = int(reply["Limits"]["Memory"])
