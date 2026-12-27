@@ -1,0 +1,12 @@
+# Once a month, a pull request for a newer base image of the nightly model build (docs/nightly-container.md, question
+# 4): the image never changes by itself, so without this nothing would prompt the security updates. Patch releases and
+# rebuilt images only, since the Mac, CI and the functions run Python 3.13 too.
+version: 2
+updates:
+  - package-ecosystem: docker
+    directory: /model-task-stack
+    schedule:
+      interval: monthly
+    ignore:
+      - dependency-name: python
+        update-types: ["version-update:semver-minor", "version-update:semver-major"]
