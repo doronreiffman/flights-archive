@@ -19,3 +19,12 @@ jobs:
       - run: pytest --cov=collector --cov=model --cov=nightly --cov=timeline --cov=publisher --cov=recorder --cov-fail-under=95
       - run: python scripts/mutation_check.py
       - run: cfn-lint --regions il-central-1 -- template.yaml site-template.yaml model-stack/template.yaml publish-stack/template.yaml record-stack/template.yaml
+
+  # The nightly model build's image (docs/nightly-container.md, section 2), on the processor it runs on: a recipe that
+  # stopped building is found here, before deploy day. Nothing leaves this job.
+  image:
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -f model-task-stack/Dockerfile -t flights-archive-model-task .
+      - run: sh scripts/image_check.sh flights-archive-model-task

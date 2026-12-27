@@ -128,6 +128,15 @@ DEPLOY_NIGHTLY = ("scripts/deploy_nightly.sh", ["tests/test_deploy_nightly.py"])
 # boards laid out from data/ with the digests compared, the model code's fingerprint, and the four checks
 # (docs/nightly-model.md, "The frozen record").
 NIGHTLY_CHECK = ("scripts/nightly_check.py", ["tests/test_nightly_check.py"])
+# The container image of the nightly build (docs/nightly-container.md, section 2). No text broken here holds the base
+# image's patch number or its digest: Dependabot's monthly pull request changes both, and must not make an entry stale.
+IMAGE_RECIPE = ("model-task-stack/Dockerfile", ["tests/test_model_task_image.py"])
+IMAGE_PINS = ("model-task-stack/requirements.txt", ["tests/test_model_task_image.py"])  # DuckDB and boto3, as the Mac's
+IMAGE_CONTEXT = (".dockerignore", ["tests/test_model_task_image.py"])  # what Docker may see of the checkout
+IMAGE_IMPORTS = ("src/nightly/measure.py", ["tests/test_model_task_image.py"])  # no import the image does not hold
+IMAGE_CI = (".github/workflows/ci.yml", ["tests/test_model_task_image.py"])  # the job that builds and checks it
+IMAGE_BUMPS = (".github/dependabot.yml", ["tests/test_model_task_image.py"])  # the monthly pull request for its base
+IMAGE_CHECK = ("scripts/image_check.sh", ["tests/test_image_check.py"])  # what a built image must be to be pushed
 # The nightly site publish (src/publisher/, docs/nightly-site.md): the site bucket's S3 calls; the built folder's files,
 # typed as scripts/publish.sh types them, and the site code's fingerprint.
 PUBLISHER_BUCKET = ("src/publisher/bucket.py", ["tests/test_publisher_bucket.py"])
@@ -1244,6 +1253,27 @@ COLLECTOR_MUTATIONS = {
     "nightly check: identity not checked": (NIGHTLY_CHECK, "    if arn != IDENTITY:\n", "    if False:\n"),
     "nightly check: the Lambda's Python and processor read from this machine": (NIGHTLY_CHECK, """    print(f"lambda: Python {ran['python']}, {ran['machine']}; \"""", """    print(f"lambda: Python {platform.python_version()}, {platform.machine()}; \""""),
     "nightly check: this machine's Python and processor read from the manifest": (NIGHTLY_CHECK, """          f"mac: Python {platform.python_version()}, {platform.machine()}")""", """          f"mac: Python {ran['python']}, {ran['machine']}")"""),
+    # the nightly build's image: its recipe, its pins, what Docker sees, CI's job, Dependabot; and the check of a built one
+    "image: no digest": (IMAGE_RECIPE, "-trixie@sha256:", "-trixie AS base-"),
+    "image: Python 3.14": (IMAGE_RECIPE, "python:3.13.", "python:3.14."),
+    "image: runs as root": (IMAGE_RECIPE, "USER nightly\n", ""),
+    "image: a shell in front of the program": (IMAGE_RECIPE, 'ENTRYPOINT ["python", "-m", "nightly.task"]', "ENTRYPOINT python -m nightly.task"),
+    "image: the whole of src/ goes in": (IMAGE_RECIPE, "COPY src/model /app/model\nCOPY src/nightly /app/nightly\n", "COPY src /app\n"),
+    "image: a line BuildKit alone reads": (IMAGE_RECIPE, "RUN pip install", "RUN --mount=type=cache,target=/root/.cache pip install"),
+    "image: another DuckDB": (IMAGE_PINS, "duckdb==1.5.6", "duckdb==1.5.5"),
+    "image: another boto3": (IMAGE_PINS, "boto3==1.43.119", "boto3==1.43.118"),
+    "image: the whole checkout sent to Docker": (IMAGE_CONTEXT, "\n*\n", "\n"),
+    "image: compiled files let in": (IMAGE_CONTEXT, "**/__pycache__\n**/*.pyc\n", ""),
+    "image: the build imports what it does not hold": (IMAGE_IMPORTS, "from model.stage import MARKER\n", "from model.stage import MARKER\nimport timeline.words\n"),
+    "image: CI's job not on arm64": (IMAGE_CI, "    runs-on: ubuntu-24.04-arm\n", "    runs-on: ubuntu-24.04\n"),
+    "image: CI does not check the image": (IMAGE_CI, "      - run: sh scripts/image_check.sh flights-archive-model-task\n", ""),
+    "image: Dependabot moves to 3.14": (IMAGE_BUMPS, '"version-update:semver-minor", ', ""),
+    "image: Dependabot every day": (IMAGE_BUMPS, "interval: monthly", "interval: daily"),
+    "image check: any exit of the drill accepted": (IMAGE_CHECK, '[ "$code" -eq 1 ] ||', "true ||"),
+    "image check: the drill's line not needed": (IMAGE_CHECK, '  *"$LINE"*) ;;\n', "  *) ;;\n"),
+    "image check: root accepted": (IMAGE_CHECK, '[ "$user" != 0 ] ||', "true ||"),
+    "image check: files not compared": (IMAGE_CHECK, '[ -z "$extra$missing" ] ||', "true ||"),
+    "image check: any processor accepted": (IMAGE_CHECK, '[ "$machine" = arm64 ] ||', "true ||"),
     # the site bucket: each file with its content type and max-age=300; every page of the listing; the in-memory
     # bucket's hooks run outside its lock, so uploads at once reach them together
     "publisher: page sent without its content type": (PUBLISHER_BUCKET, "                               ContentType=content_type,\n", ""),

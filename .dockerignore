@@ -1,0 +1,9 @@
+# What Docker may see of the checkout: the build's code and its pins, and never data/. The last line that matches a file
+# decides. At the root because Docker's older builder, the Mac's, reads this file nowhere else.
+*
+!src/model
+!src/nightly
+!model-task-stack/requirements.txt
+**/__pycache__
+**/*.pyc
+**/.DS_Store
