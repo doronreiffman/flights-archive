@@ -39,12 +39,11 @@ ROOT = Path(__file__).resolve().parent.parent
 # (tests/test_timeline_check.py with tests/test_publish.py: 5.9 to 6.5 s, and 8.4 s once in a review's run), but for
 # one 12.5 s run of tests/test_mutation_check.py (about 5.5 s as a rule). Mutated, the slowest runs take 20 to 23 s
 # (two planted bugs in the runner leave a hung test or a held pipe the full 20 s) and every other one 14 s at most.
-# Measured again 2026-11-18, once every model build stages each date folder (src/model/stage.py): the model tests took
-# 8.7 to 9.0 s, against 7.0 to 7.3 s for the build before staging on the same Mac that hour; tests/test_model_stage.py
-# 0.8 to 1.6 s, and the day-boundary cases of tests/test_model_tagged.py, each built twice, 2.8 to 3.6 s. Once a
-# staged day is reused while its marker matches, with the tests of that reuse (each builds twice and compares),
-# tests/test_model_stage.py took 5.2 to 5.4 s (2026-11-18).
-# 120 s is about ten times the slowest unmutated run: room for a slower CI runner and for a break that slows its tests
+# Measured again 2026-12-28, unmutated, on a Mac that was not idle (load average about 7, short of memory), with the
+# tests that build a long made-up history: the model tests took 19.5 and 22.8 s in two runs. One run each of four
+# others: tests/test_model_stage.py 10.8 s, tests/test_mutation_check.py 7.5 s, tests/test_timeline_check.py with
+# tests/test_publish.py 16.1 s, and the day-boundary cases of tests/test_model_tagged.py, each built twice, 4.4 s.
+# 120 s is about five times the slowest of these: room for a slower CI runner and for a break that slows its tests
 # without hanging them.
 TIME_LIMIT = 120
 MODEL = ("src/model/rules.py", ["tests/test_model.py", "tests/test_model_receipts.py"])
@@ -369,6 +368,8 @@ MODEL_MUTATIONS = {
     "R4 old key judged by first status": ("WHERE o.last_status NOT IN ({terminal})", "WHERE o.first_status NOT IN ({terminal})"),
     "R4 window without abs": ("AND abs(epoch(n.sched_utc - o.sched_utc)) <= {RETIME_WINDOW_HOURS} * 3600", "AND epoch(n.sched_utc - o.sched_utc) <= {RETIME_WINDOW_HOURS} * 3600"),
     "R5 terminal not in group key": ("coalesce(r.terminal::VARCHAR, ''), coalesce(r.counters, '')", "coalesce(r.counters, '')"),
+    "R5 direction not in group key": ("r.snapshot_id, r.direction, r.airport, r.sched_local::VARCHAR,", "r.snapshot_id, r.airport, r.sched_local::VARCHAR,"),
+    "R5 scheduled time not in group key": ("r.snapshot_id, r.direction, r.airport, r.sched_local::VARCHAR,", "r.snapshot_id, r.direction, r.airport,"),
     "R6 no airline tie-break": ("NULLS LAST, airline, flight_id", "NULLS LAST, flight_id"),
     "R7 horizon 6h": ("VANISH_HORIZON_HOURS = 1", "VANISH_HORIZON_HOURS = 6"),
     "R7 gap from first appearance": ("WHEN nxt.fetched_at - s.last_seen_at > INTERVAL {GAP_HOURS} HOUR THEN 'gap'", "WHEN nxt.fetched_at - o.first_seen_at > INTERVAL {GAP_HOURS} HOUR THEN 'gap'"),

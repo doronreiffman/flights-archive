@@ -349,6 +349,15 @@ def test_terminal_splits_a_codeshare_group(raw):
     assert {r["codeshare_size"] for r in q(run(raw), "SELECT * FROM flights")} == {1}
 
 
+@pytest.mark.parametrize("other, size", [({}, 2), ({"direction": "A"}, 1), ({"sched_local": "2026-10-28T10:05:00"}, 1)],
+                         ids=["alike", "direction", "scheduled time"])
+def test_direction_and_scheduled_time_each_split_a_codeshare_group(raw, other, size):
+    """Two flights on one board, alike in every field of the group key, their estimate too, or differing in one."""
+    est = "2026-10-28T10:30:00"
+    write_snapshot(raw, at(6), [row(airline="EY", flight_no="607", est_local=est), row(airline="LY", flight_no="9614", est_local=est, **other)])
+    assert [r["codeshare_size"] for r in q(run(raw), "SELECT * FROM flights")] == [size, size]
+
+
 def test_operator_tie_breaks_on_airline_code(raw):
     write_snapshot(raw, at(6), [row(airline="BB", flight_no="607"), row(airline="AA", flight_no="607")])
     assert {r["operating_airline"] for r in q(run(raw), "SELECT * FROM flights")} == {"AA"}
@@ -498,7 +507,8 @@ def test_build_flights_holds_no_copy_of_the_whole_history(long_history):
     rules.build_observations(long_history)  # which build_flights reads
     # Measured 2026-12-28 on this history: build_flights passes from 71 MB up. With every sighting held beside its group
     # key, or the boards of every flight counted at once, it fails up to 356 MB. The tagged one stops in its codeshares,
-    # which also list every group's members, and still fails at 2,500 MB.
+    # which also list every group's members, and still fails at 2,500 MB. What this limit cannot see is a narrower copy
+    # of the whole history, each sighting's group key alone: that fits from 121 MB up.
     long_history.execute("SET memory_limit = '150MB'")
     rules.build_flights(long_history)
     assert one(long_history, """SELECT count(*) AS n, min(codeshare_size) AS lo, max(codeshare_size) AS hi,
