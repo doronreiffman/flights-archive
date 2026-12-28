@@ -355,7 +355,7 @@ MODEL_MUTATIONS = {
     "R4 any later snapshot": ("AND n.first_rn = o.last_rn + 1", "AND n.first_rn > o.last_rn"),
     "R4 ties linked": ("WHERE r_old = 1 AND n_old = 1 AND r_new = 1 AND n_new = 1", "WHERE r_old = 1 AND r_new = 1"),
     "R5 est not in group key": ("coalesce(r.est_local::VARCHAR, ''), coalesce(r.terminal::VARCHAR, '')", "coalesce(r.terminal::VARCHAR, '')"),
-    "R5 group at first appearance": ("SELECT flight_id, arg_max(group_key, snap_rn) AS group_key", "SELECT flight_id, arg_min(group_key, snap_rn) AS group_key"),
+    "R5 group at first appearance": ("arg_max(struct_pack(snapshot_id := r.snapshot_id,", "arg_min(struct_pack(snapshot_id := r.snapshot_id,"),
     "R6 operator by string order": ("ORDER BY try_cast(regexp_extract(flight_no, '[0-9]+') AS INTEGER) NULLS LAST, airline, flight_id", "ORDER BY flight_no, airline, flight_id"),
     "R7 vanished and dropped swapped": ("THEN 'vanished'\n                    ELSE 'dropped' END", "THEN 'dropped'\n                    ELSE 'vanished' END"),
     "R7 gap threshold 3h": ("GAP_HOURS = 1", "GAP_HOURS = 3"),
@@ -374,7 +374,19 @@ MODEL_MUTATIONS = {
         "FROM r WHERE (flight_id || group_key) IN (SELECT flight_id || group_key FROM at_last) GROUP BY group_key"),
     "R5 codeshare filter on the first appearance": (
         "FROM r WHERE group_key IN (SELECT group_key FROM at_last) GROUP BY group_key",
-        "FROM r WHERE group_key IN (SELECT arg_min(group_key, snap_rn) FROM r GROUP BY flight_id) GROUP BY group_key"),
+        "FROM r WHERE group_key IN (SELECT arg_min({group_key}, s.snap_rn) FROM rows r JOIN keymap k USING (key_id) "
+        "JOIN snapshots s USING (snapshot_id) GROUP BY k.flight_id) GROUP BY group_key"),
+    "R5 every group's members listed, not only the groups a flight ends in": (
+        "FROM r WHERE group_key IN (SELECT group_key FROM at_last) GROUP BY group_key", "FROM r GROUP BY group_key"),
+    "R5 every sighting held with its group key": ("WITH r AS NOT MATERIALIZED (", "WITH r AS MATERIALIZED ("),
+    "R5 basis from the last sighting's own counters, NULL included": (
+        "arg_max(r.counters, s.snap_rn) AS counters", "arg_max(struct_pack(c := r.counters), s.snap_rn).c AS counters"),
+    "R5 basis skips empty counters as it skips NULL": (
+        "arg_max(r.counters, s.snap_rn) AS counters", "arg_max(nullif(r.counters, ''), s.snap_rn) AS counters"),
+    "R5 group key from the last counters that are not NULL": (
+        "SELECT flight_id, {group_key} AS group_key, counters FROM last_seen",
+        "SELECT flight_id, {group_key.replace('r.counters', 'counters')} AS group_key, counters FROM last_seen"),
+    "R5 codeshare_size of another type": ("len(g.members) AS codeshare_size", "len(g.members)::INTEGER AS codeshare_size"),
     "Final state from a bare arg_max (NULL skipped)": ("o.fin.est_local AS est_local_final, o.fin.est_utc AS est_utc_final,", "coalesce(o.fin.est_local, o.fst.sched_local) AS est_local_final, o.fin.est_utc AS est_utc_final,"),
     "R8 uncanceled never": ("o.canceled_rn IS NOT NULL AND o.last_not_canceled_rn > o.canceled_rn AS uncanceled", "false AS uncanceled"),
     "reader buffer 256 MB": ("MAX_REPLY_BYTES = 32 * 1024 * 1024", "MAX_REPLY_BYTES = 256 * 1024 * 1024"),

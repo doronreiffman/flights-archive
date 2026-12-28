@@ -461,17 +461,32 @@ def build_observations(con) -> None:
 def build_flights(con) -> None:
     """R5-R8: one row per marketed flight; its codeshare group is the physical movement."""
     latest = con.execute("SELECT max(snap_rn) FROM snapshots").fetchone()[0] or 0
-    # R5/R6: the group a flight sat in at its last appearance, and the operator guess.
-    con.execute("""
-        CREATE OR REPLACE TABLE codeshares AS
-        WITH r AS (
-            SELECT k.flight_id, r.snapshot_id, s.snap_rn, r.airline, r.flight_no, r.counters,
-                   md5(concat_ws('|', r.snapshot_id, r.direction, r.airport, r.sched_local::VARCHAR,
-                                 coalesce(r.est_local::VARCHAR, ''), coalesce(r.terminal::VARCHAR, ''), coalesce(r.counters, ''))) AS group_key
+    # R5/R6: the group a flight sat in at its last appearance, and the operator guess. Every sighting held with its
+    # group key is a copy of the whole history, and spills files that grow each night until the nightly function's disk
+    # is full. So at_last holds the key of each flight's last sighting alone, and the history is then read once more,
+    # and not held, for the sightings with one of those keys: a member's own last sighting can be elsewhere.
+    group_key = """md5(concat_ws('|', r.snapshot_id, r.direction, r.airport, r.sched_local::VARCHAR,
+                                 coalesce(r.est_local::VARCHAR, ''), coalesce(r.terminal::VARCHAR, ''), coalesce(r.counters, '')))"""
+    # arg_max skips NULL values. The key takes the last sighting as it is, so that travels as a struct, named r for
+    # group_key to read; the basis rests on the flight's last counters that are not NULL, from an earlier sighting or not.
+    con.execute(f"""
+        CREATE OR REPLACE TEMP TABLE at_last AS
+        WITH last_seen AS (
+            SELECT k.flight_id,
+                   arg_max(struct_pack(snapshot_id := r.snapshot_id, direction := r.direction, airport := r.airport,
+                                       sched_local := r.sched_local, est_local := r.est_local, terminal := r.terminal,
+                                       counters := r.counters), s.snap_rn) AS r,
+                   arg_max(r.counters, s.snap_rn) AS counters
             FROM rows r JOIN keymap k USING (key_id) JOIN snapshots s USING (snapshot_id)
-        ), at_last AS (
-            SELECT flight_id, arg_max(group_key, snap_rn) AS group_key, arg_max(counters, snap_rn) AS counters
-            FROM r GROUP BY flight_id
+            GROUP BY k.flight_id
+        )
+        SELECT flight_id, {group_key} AS group_key, counters FROM last_seen
+    """)
+    con.execute(f"""
+        CREATE OR REPLACE TABLE codeshares AS
+        WITH r AS NOT MATERIALIZED (
+            SELECT k.flight_id, r.airline, r.flight_no, {group_key} AS group_key
+            FROM rows r JOIN keymap k USING (key_id) JOIN snapshots s USING (snapshot_id)
         ), groups AS (
             SELECT group_key,
                    list(struct_pack(flight_id := flight_id, airline := airline, flight_no := flight_no,

@@ -394,6 +394,114 @@ def test_codeshare_group_holds_partners_last_seen_elsewhere(raw):
     assert one(con, "SELECT count(*) AS n FROM codeshares")["n"] == 3
 
 
+def codeshares_by(module, con) -> tuple[list, list]:
+    """The codeshares table that module.build_flights makes on con: its columns with their types, and its rows."""
+    module.build_flights(con)
+    return (con.execute("DESCRIBE codeshares").fetchall(), con.execute("SELECT * FROM codeshares ORDER BY flight_id").fetchall())
+
+
+def test_the_codeshares_are_the_tagged_statements(raw):
+    """tests/test_model_tagged.py compares flights; this one compares the table flights reads, on one connection."""
+    ey, ly, w4 = (dict(airline=airline, flight_no=flight_no, counters="12-21")
+                  for airline, flight_no in (("EY", "607"), ("LY", "9614"), ("W4", "6406")))
+    lh, af = dict(airline="LH", flight_no="681", airport="MUC"), dict(airline="AF", flight_no="950", airport="ATH")
+    iz = dict(airline="IZ", flight_no="200", airport="ATH")
+    write_snapshot(raw, at(6), [row(**ey), row(**ly, terminal=1), row(**lh), row(**af), row(**iz, sched_local="2026-10-28T08:00:00")])
+    write_snapshot(raw, at(6, 15), [row(**f) for f in (ey, ly, w4, lh, af, iz)])
+    write_snapshot(raw, at(6, 30), [row(**f) for f in (ey, ly, lh, af, iz)])
+    con = run(raw)
+    now, tagged = codeshares_by(rules, con), codeshares_by(check_script().tagged_rules(), con)
+    # What the archive holds, read from the boards, the key map and the tagged statement's table, which now stands.
+    got = {f["airline"]: f for f in q(con, """
+        SELECT any_value(r.airline) AS airline, count(DISTINCT k.key_id) AS keys, max(s.snap_rn) AS last_board,
+               list(r.terminal ORDER BY s.snap_rn) AS terminals, any_value(c.codeshare_size) AS size, any_value(c.codeshare_group_id) AS grp
+        FROM rows r JOIN keymap k USING (key_id) JOIN snapshots s USING (snapshot_id) JOIN codeshares c USING (flight_id)
+        GROUP BY flight_id""")}
+    assert {airline: f["size"] for airline, f in got.items()} == {"EY": 2, "LY": 2, "W4": 3, "LH": 1, "AF": 2, "IZ": 2}
+    assert got["EY"]["grp"] == got["LY"]["grp"] and got["AF"]["grp"] == got["IZ"]["grp"]
+    # W4's group is on the second board, and its two partners were last seen on the third.
+    assert {airline: f["last_board"] for airline, f in got.items()} == {"EY": 3, "LY": 3, "W4": 2, "LH": 3, "AF": 3, "IZ": 3}
+    assert (got["EY"]["terminals"], got["LY"]["terminals"]) == ([3, 3, 3], [1, 3, 3])  # apart on the first board
+    assert {airline for airline, f in got.items() if f["keys"] == 2} == {"IZ"}  # retimed into AF's group
+    assert now == tagged
+
+
+def test_codeshare_basis_rests_on_the_last_counters_that_are_not_null(raw):
+    """The group key takes the last sighting's own counters, NULL as empty: both flights end in one group."""
+    write_snapshot(raw, at(6), [row(flight_no="1"), row(flight_no="2")])
+    write_snapshot(raw, at(6, 15), [row(flight_no="1", counters=None), row(flight_no="2", counters="")])
+    con = run(raw)
+    assert con.execute("SELECT flight_no, counters FROM rows ORDER BY fetched_at, flight_no").fetchall() == [
+        ("1", "1-5"), ("2", "1-5"), ("1", None), ("2", "")]
+    got = q(con, "SELECT flight_no, codeshare_basis, codeshare_size FROM flights ORDER BY flight_no")
+    assert [tuple(f.values()) for f in got] == [("1", "counters", 2), ("2", "time-only", 2)]
+
+
+# No step holds the whole history at once ---------------------------------------
+# A step that does gives the right rows too, and fills the nightly function's disk with temporary files. So each step
+# runs on a long made-up history, in little memory and with no room for temporary files, where the tagged one cannot.
+
+@pytest.fixture(scope="module")
+def long_history(tmp_path_factory):
+    """A connection, with the build's own two threads, ready for the steps after link_retimes: 2,000,000 made-up
+    sightings, of 500 flights on each of 4,000 boards. The flights are 250 pairs that share a movement, and nothing
+    about them changes. As in the build, the sightings are read from a file, so they take none of DuckDB's memory."""
+    folder = tmp_path_factory.mktemp("long-history")
+    con = build.connect(folder / "duckdb-tmp")
+    con.execute(f"""
+        COPY (SELECT strftime(t, '%Y-%m-%d/%H%M%SZ-') || md5(t::VARCHAR)[:12] AS snapshot_id, t AS fetched_at, 0 AS page, f AS row_id,
+                     CASE WHEN f % 2 = 0 THEN 'EY' ELSE 'LY' END AS airline, f::VARCHAR AS flight_no, 'AN AIRLINE' AS airline_name,
+                     TIMESTAMP '2026-10-28 10:00' + to_minutes(f // 2) AS sched_local, sched_local AS est_local,
+                     'D' AS direction, 'JFK' AS airport, 'NEW YORK-JFK' AS airport_name,
+                     'ניו יורק' AS city_he, 'NEW YORK' AS city_en, 'ארהב' AS country_he, 'USA' AS country_en,
+                     3 AS terminal, '1-5' AS counters, 'A' AS zone, 'ON TIME' AS status, 'בזמן' AS status_he,
+                     md5(f::VARCHAR) AS key_id, sched_local AS sched_utc, false AS sched_ambiguous, false AS sched_nonexistent,
+                     est_local AS est_utc, false AS est_ambiguous, false AS est_nonexistent
+              FROM (SELECT TIMESTAMP '2026-10-01' + to_minutes(b * 5) AS t, f FROM range(4000) boards(b), range(500) flights(f)))
+        TO '{folder / "rows.parquet"}' (FORMAT PARQUET)""")
+    con.execute(f"CREATE VIEW staged_rows AS SELECT * FROM '{folder / 'rows.parquet'}'")
+    con.execute("""CREATE TABLE staged_counts AS
+                   SELECT snapshot_id, fetched_at, false AS incomplete, 1 AS pages, count(*) AS rows_raw, 0 AS duplicate_rows, 0 AS key_conflicts
+                   FROM staged_rows GROUP BY ALL""")
+    rules.load_receipts(con, None)
+    rules.convert_times_and_dedupe(con)
+    rules.link_retimes(con)
+    con.execute("SET max_temp_directory_size = '0B'")
+    yield con
+    con.close()
+
+
+class UpToFlights:
+    """A DuckDB connection that skips the statement writing `flights`, so that build_flights runs its codeshares part
+    alone: the flights statement needs more memory than these tests allow."""
+
+    def __init__(self, con):
+        self.con = con
+
+    def execute(self, sql, *args):
+        return None if "TABLE flights AS" in sql else self.con.execute(sql, *args)
+
+
+def test_the_codeshares_step_holds_no_copy_of_the_whole_history(long_history):
+    # Measured 2026-12-28 on this history: the step passes from 65 MB up; with every sighting held beside its key it
+    # fails up to 359 MB, and the tagged one, which also lists every group's members, still fails at 2,500 MB.
+    long_history.execute("SET memory_limit = '150MB'")
+    rules.build_flights(UpToFlights(long_history))
+    assert one(long_history, "SELECT count(*) AS n, min(codeshare_size) AS lo, max(codeshare_size) AS hi FROM codeshares") == {
+        "n": 500, "lo": 2, "hi": 2}
+    with pytest.raises(duckdb.OutOfMemoryException):
+        check_script().tagged_rules().build_flights(UpToFlights(long_history))
+
+
+def test_the_observations_step_holds_no_copy_of_the_whole_history(long_history):
+    # Measured 2026-12-28 on this history: the step passes from 140 MB up, and the tagged one fails up to 1,066 MB.
+    long_history.execute("SET memory_limit = '400MB'")
+    rules.build_observations(long_history)
+    assert one(long_history, "SELECT count(*) AS n FROM observations")["n"] == 500
+    with pytest.raises(duckdb.OutOfMemoryException):
+        check_script().tagged_rules().build_observations(long_history)
+
+
 # R7 outcomes ----------------------------------------------------------------
 
 def test_outcomes(raw):
