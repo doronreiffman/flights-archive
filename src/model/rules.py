@@ -75,6 +75,9 @@ KEY = ("airline", "flight_no", "direction", "airport", "sched_local")
 # constant within a key; sched_local changes only across a retime link.
 TRACKED = ("sched_local", "est_local", "status", "status_he", "terminal", "counters", "zone",
            "airline_name", "airport_name", "city_he", "city_en", "country_he", "country_en")
+# Where each of R3's groups of flights starts, after the first (build_observations). A flight_id is an md5 in
+# lower-case hex, so its first character cuts the flights into 16 groups of about the same size.
+FLIGHT_GROUP_STARTS = ("1", "2", "3", "4", "5", "6", "7", "8", "9", "a", "b", "c", "d", "e", "f")
 
 _RECORD_TYPE = "STRUCT(" + ", ".join(['"_id" BIGINT'] + [f"{k} VARCHAR" for k in COLUMNS]) + ")"
 _SNAPSHOT_PATH = r"date=(\d{4}-\d{2}-\d{2})/(\d{6})Z-([0-9a-f]{12})/page-(\d{3})\.json\.gz$"
@@ -408,18 +411,32 @@ def link_retimes(con) -> None:
 
 
 def build_observations(con) -> None:
-    """R3: one row per flight per change, compared with the flight's previous appearance."""
+    """R3: one row per flight per change, compared with the flight's previous appearance.
+
+    The statement runs on one group of flights at a time, 16 in all, in ascending order of flight_id: over the whole
+    history at once it sorts every sighting of every flight, and spills files that grow each night until the nightly
+    function's disk is full. A sighting is compared only with the same flight's previous one, so the rows and their
+    order are those of one statement, as long as a group is cut on the flight's id, never on the row's own key_id: a
+    retimed flight has several keys."""
     tracked = list(TRACKED)
     lags = ", ".join(f"lag({c}) OVER w AS prev_{c}" for c in tracked)
     diffs = ", ".join(f"CASE WHEN {c} IS DISTINCT FROM prev_{c} THEN '{c}' END" for c in tracked)
-    con.execute(f"""
-        CREATE OR REPLACE TABLE observations AS
+    # The first group has no lower bound and the last no upper one, so every possible id falls in exactly one group.
+    groups = [f"k.flight_id < '{FLIGHT_GROUP_STARTS[0]}'",
+              *(f"k.flight_id >= '{start}' AND k.flight_id < '{end}'"
+                for start, end in zip(FLIGHT_GROUP_STARTS, FLIGHT_GROUP_STARTS[1:])),
+              f"k.flight_id >= '{FLIGHT_GROUP_STARTS[-1]}'"]
+    for n, group in enumerate(groups):
+        into = "CREATE OR REPLACE TABLE observations AS" if n == 0 else "INSERT INTO observations"
+        con.execute(f"""
+        {into}
         WITH seq AS (
             SELECT k.flight_id, r.*, s.snap_rn,
                    lag(r.key_id) OVER w AS prev_key_id,
                    lag(s.confirmed_until) OVER w AS prev_observed_at,
                    {lags}
             FROM rows r JOIN keymap k USING (key_id) JOIN snapshots s USING (snapshot_id)
+            WHERE {group}
             WINDOW w AS (PARTITION BY k.flight_id ORDER BY s.snap_rn)
         ), marked AS (
             SELECT *, CASE WHEN prev_key_id IS NULL THEN []::VARCHAR[] ELSE list_filter([{diffs}], lambda x: x IS NOT NULL) END AS changed_fields,

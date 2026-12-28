@@ -1,13 +1,14 @@
 """Rules R1-R8 of docs/data-model.md, each on a tiny synthetic world of snapshots."""
 import hashlib
 import json
+import re
 from pathlib import Path
 
 import duckdb
 import pytest
 
 from model import build, report, rules
-from model_helpers import at, build as run, one, q, row, write_snapshot
+from model_helpers import at, build as run, check_script, one, q, row, write_snapshot
 
 FIXTURES = Path(__file__).parent / "fixtures"
 
@@ -139,6 +140,89 @@ def test_changes_emit_observation_naming_changed_fields(raw):
     assert obs[1]["prev_observed_at"] == at(6) and obs[2]["prev_observed_at"] == at(6, 15)
     assert obs[2]["changed_fields"] == ["counters"]
     assert str(obs[1]["est_utc"]) == "2026-10-28 08:30:00"
+
+
+# R3 in 16 groups of flights ---------------------------------------------------
+# build_observations runs its statement on one group of flights at a time, by the first character of flight_id.
+
+HEX = "0123456789abcdef"
+
+
+def forty_flights(raw):
+    """The model of three boards listing LY 1 to LY 40. On the second and third, LY 1 is retimed three hours later and
+    LY 2 is delayed; the rest never change. The ids are md5s of these fields, so which group a flight falls in is fixed
+    by them: each test asserts what it needs of that."""
+    first = {n: row(flight_no=str(n)) for n in range(1, 41)}
+    then = first | {1: row(flight_no="1", sched_local="2026-10-28T13:00:00"), 2: row(flight_no="2", status="DELAYED")}
+    for when, board in ((at(6), first), (at(6, 15), then), (at(6, 30), then)):
+        write_snapshot(raw, when, list(board.values()))
+    return run(raw)
+
+
+def test_the_groups_give_the_tagged_statements_rows_in_its_order(raw):
+    con = forty_flights(raw)
+
+    def built_by(module) -> tuple[list, list]:
+        module.build_observations(con)
+        return (con.execute("DESCRIBE observations").fetchall(), con.execute("SELECT * FROM observations").fetchall())
+
+    now, tagged = built_by(rules), built_by(check_script().tagged_rules())
+    # What the archive holds, read from the key map, the rows and the tagged statement's table, which now stands.
+    keys = q(con, "SELECT flight_id, list(key_id) AS keys FROM keymap GROUP BY flight_id")
+    assert {f["flight_id"][0] for f in keys} == set(HEX)
+    assert [len({key[0] for key in f["keys"]}) for f in keys if len(f["keys"]) > 1] == [2]
+    assert one(con, "SELECT count(*) n FROM observations WHERE change_kind = 'change'")["n"] == 1
+    assert one(con, "SELECT (SELECT count(*) FROM rows) - (SELECT count(*) FROM observations) AS unchanged")["unchanged"] > 0
+    assert now == tagged
+
+
+def test_a_retimed_flight_with_keys_in_two_groups_keeps_its_history(raw):
+    obs = q(forty_flights(raw), "SELECT * FROM observations WHERE flight_no = '1' ORDER BY snap_rn")
+    assert obs[0]["key_id"][0] != obs[1]["key_id"][0]
+    assert [(o["change_kind"], o["prev_observed_at"], o["changed_fields"]) for o in obs] == [
+        ("first", None, []), ("retime", at(6), ["sched_local", "est_local"])]
+    assert obs[0]["flight_id"] == obs[1]["flight_id"]
+
+
+def test_every_flight_id_falls_in_exactly_one_group(raw):
+    # The ids a group starts at, the last ids of each group, and ids no md5 gives: below '0', between '9' and 'a', above 'f'.
+    ids = [*HEX, *(c + "f" * 31 for c in HEX), "", " ", "/", "A", "g", "~", "é"]
+    write_snapshot(raw, at(6), [row(flight_no=str(n)) for n in range(len(ids))])
+    con = run(raw)
+    keys = [k["key_id"] for k in q(con, "SELECT key_id FROM keymap")]
+    for flight_id, key_id in zip(ids, keys, strict=True):
+        con.execute("UPDATE keymap SET flight_id = ? WHERE key_id = ?", [flight_id, key_id])
+    rules.build_observations(con)
+    assert [o["flight_id"] for o in q(con, "SELECT flight_id FROM observations")] == sorted(ids)
+
+
+class Recorded:
+    """A DuckDB connection that keeps each statement writing `observations`, with the first characters of the flight
+    ids the table holds after it."""
+
+    def __init__(self, con):
+        self.con, self.writes = con, []
+
+    def __getattr__(self, name):
+        return getattr(self.con, name)
+
+    def execute(self, sql, *args):
+        result = self.con.execute(sql, *args)
+        if re.search(r"\b(TABLE|INTO) observations\b", sql):
+            held = self.con.cursor().execute("SELECT DISTINCT flight_id[1] FROM observations").fetchall()
+            self.writes.append((sql, {c for c, in held}))
+        return result
+
+
+def test_the_build_runs_sixteen_groups_one_after_the_other(raw, monkeypatch):
+    """One statement over every flight gives the right rows too, but sorts the whole history at once."""
+    connect = rules.connect
+    monkeypatch.setattr(rules, "connect", lambda: Recorded(connect()))
+    writes = forty_flights(raw).writes
+    assert len(writes) == 16
+    # The statements are one text, so what follows its first line differs only in the filter.
+    assert len({sql.split("WITH seq AS", 1)[1] for sql, _ in writes}) == 16
+    assert [held for _, held in writes] == [set(HEX[:n]) for n in range(1, 17)]
 
 
 # R4 retime linking ----------------------------------------------------------
