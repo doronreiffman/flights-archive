@@ -319,6 +319,9 @@ DECISION_SITE = ("src/timeline/build.py", DECISION)
 DECISION_CHECK = ("src/timeline/check.py", DECISION)
 FREE_FORECAST = ("src/timeline/forecast.py", FREE_RULES)
 
+# The two loops over the groups of flights in src/model/rules.py, told apart by the table each writes.
+OBSERVATIONS_LOOP = 'in enumerate(FLIGHT_GROUPS):\n        into = "CREATE OR REPLACE TABLE observations AS"'
+BOARDS_SEEN_LOOP = 'in enumerate(FLIGHT_GROUPS):\n        into = "CREATE OR REPLACE TEMP TABLE seen AS"'
 # name -> (file, text as it stands, the broken replacement) ; model entries use MODEL below
 MODEL_MUTATIONS = {
     "R9 sightings ignored, a snapshot confirms only itself": ("coalesce(s.last_sighting, b.fetched_at) AS confirmed_until", "b.fetched_at AS confirmed_until"),
@@ -339,15 +342,15 @@ MODEL_MUTATIONS = {
     "R2 conflict keeps highest id": ("PARTITION BY snapshot_id, {key} ORDER BY row_id)", "PARTITION BY snapshot_id, {key} ORDER BY row_id DESC)"),
     "R3 counters not tracked": ('"est_local", "status", "status_he", "terminal", "counters", "zone",', '"est_local", "status", "status_he", "terminal", "zone",'),
     "R3 unchanged rows emitted": ("WHERE change_kind <> 'change' OR len(changed_fields) > 0", "WHERE true"),
-    "R3 groups cut on the row's key, not the flight's id": ("            WHERE {group}\n", "            WHERE {group.replace('k.flight_id', 'r.key_id')}\n"),
-    "R3 first group skipped": ("in enumerate(groups):", "in enumerate(groups[1:]):"),
-    "R3 last group skipped": ("in enumerate(groups):", "in enumerate(groups[:-1]):"),
-    "R3 one group run twice": ("in enumerate(groups):", "in enumerate(groups[:8] + groups[7:]):"),
-    "R3 first group given a lower bound": ("""[f"k.flight_id < '{FLIGHT_GROUP_STARTS[0]}'",""", """[f"k.flight_id >= '0' AND k.flight_id < '{FLIGHT_GROUP_STARTS[0]}'","""),
-    "R3 last group given an upper bound": ("""f"k.flight_id >= '{FLIGHT_GROUP_STARTS[-1]}'"]""", """f"k.flight_id >= '{FLIGHT_GROUP_STARTS[-1]}' AND k.flight_id < 'g'"]"""),
+    "R3 groups cut on the row's key, not the flight's id": ("            WHERE {group}\n            WINDOW", "            WHERE {group.replace('k.flight_id', 'r.key_id')}\n            WINDOW"),
+    "R3 first group skipped": (OBSERVATIONS_LOOP, OBSERVATIONS_LOOP.replace("FLIGHT_GROUPS", "FLIGHT_GROUPS[1:]")),
+    "R3 last group skipped": (OBSERVATIONS_LOOP, OBSERVATIONS_LOOP.replace("FLIGHT_GROUPS", "FLIGHT_GROUPS[:-1]")),
+    "R3 one group run twice": (OBSERVATIONS_LOOP, OBSERVATIONS_LOOP.replace("FLIGHT_GROUPS", "FLIGHT_GROUPS[:8] + FLIGHT_GROUPS[7:]")),
+    "R3 first group given a lower bound": ("""(f"k.flight_id < '{FLIGHT_GROUP_STARTS[0]}'",""", """(f"k.flight_id >= '0' AND k.flight_id < '{FLIGHT_GROUP_STARTS[0]}'","""),
+    "R3 last group given an upper bound": ("""f"k.flight_id >= '{FLIGHT_GROUP_STARTS[-1]}'")""", """f"k.flight_id >= '{FLIGHT_GROUP_STARTS[-1]}' AND k.flight_id < 'g'")"""),
     "R3 an id equal to a group's start in no group": ("k.flight_id >= '{start}' AND", "k.flight_id > '{start}' AND"),
-    "R3 all flights in one group": ("in enumerate(groups):", 'in enumerate(["true"]):'),
-    "R3 groups run in reverse order": ("in enumerate(groups):", "in enumerate(groups[::-1]):"),
+    "R3 all flights in one group": (OBSERVATIONS_LOOP, OBSERVATIONS_LOOP.replace("FLIGHT_GROUPS", '["true"]')),
+    "R3 groups run in reverse order": (OBSERVATIONS_LOOP, OBSERVATIONS_LOOP.replace("FLIGHT_GROUPS", "FLIGHT_GROUPS[::-1]")),
     "R3 a group's rows left unsorted": ("        ORDER BY flight_id, snap_rn\n", "\n"),
     "R4 window 24h": ("RETIME_WINDOW_HOURS = 12", "RETIME_WINDOW_HOURS = 24"),
     "R4 terminal new status allowed": ("WHERE o.last_status NOT IN ({terminal}) AND n.first_status NOT IN ({terminal})", "WHERE o.last_status NOT IN ({terminal})"),
@@ -387,6 +390,11 @@ MODEL_MUTATIONS = {
         "SELECT flight_id, {group_key} AS group_key, counters FROM last_seen",
         "SELECT flight_id, {group_key.replace('r.counters', 'counters')} AS group_key, counters FROM last_seen"),
     "R5 codeshare_size of another type": ("len(g.members) AS codeshare_size", "len(g.members)::INTEGER AS codeshare_size"),
+    "R7 every flight's boards counted at once": (BOARDS_SEEN_LOOP, BOARDS_SEEN_LOOP.replace("FLIGHT_GROUPS", '["true"]')),
+    "R7 boards counted in groups cut on the row's key, not the flight's id": ("            WHERE {group}\n            GROUP BY k.flight_id", "            WHERE {group.replace('k.flight_id', 'r.key_id')}\n            GROUP BY k.flight_id"),
+    "R7 boards not counted for the last group": (BOARDS_SEEN_LOOP, BOARDS_SEEN_LOOP.replace("FLIGHT_GROUPS", "FLIGHT_GROUPS[:-1]")),
+    "R7 boards counted twice for one group": (BOARDS_SEEN_LOOP, BOARDS_SEEN_LOOP.replace("FLIGHT_GROUPS", "FLIGHT_GROUPS[:8] + FLIGHT_GROUPS[7:]")),
+    "R7 boards counted in another type": ("count(DISTINCT r.snapshot_id) AS snapshots_seen", "count(DISTINCT r.snapshot_id)::INTEGER AS snapshots_seen"),
     "Final state from a bare arg_max (NULL skipped)": ("o.fin.est_local AS est_local_final, o.fin.est_utc AS est_utc_final,", "coalesce(o.fin.est_local, o.fst.sched_local) AS est_local_final, o.fin.est_utc AS est_utc_final,"),
     "R8 uncanceled never": ("o.canceled_rn IS NOT NULL AND o.last_not_canceled_rn > o.canceled_rn AS uncanceled", "false AS uncanceled"),
     "reader buffer 256 MB": ("MAX_REPLY_BYTES = 32 * 1024 * 1024", "MAX_REPLY_BYTES = 256 * 1024 * 1024"),

@@ -394,10 +394,11 @@ def test_codeshare_group_holds_partners_last_seen_elsewhere(raw):
     assert one(con, "SELECT count(*) AS n FROM codeshares")["n"] == 3
 
 
-def codeshares_by(module, con) -> tuple[list, list]:
-    """The codeshares table that module.build_flights makes on con: its columns with their types, and its rows."""
+def flights_by(module, con, table: str) -> tuple[list, list]:
+    """`table` as module.build_flights makes it on con, `codeshares` or `flights`: its columns with their types, and
+    its rows."""
     module.build_flights(con)
-    return (con.execute("DESCRIBE codeshares").fetchall(), con.execute("SELECT * FROM codeshares ORDER BY flight_id").fetchall())
+    return (con.execute(f"DESCRIBE {table}").fetchall(), con.execute(f"SELECT * FROM {table} ORDER BY flight_id").fetchall())
 
 
 def test_the_codeshares_are_the_tagged_statements(raw):
@@ -410,7 +411,7 @@ def test_the_codeshares_are_the_tagged_statements(raw):
     write_snapshot(raw, at(6, 15), [row(**f) for f in (ey, ly, w4, lh, af, iz)])
     write_snapshot(raw, at(6, 30), [row(**f) for f in (ey, ly, lh, af, iz)])
     con = run(raw)
-    now, tagged = codeshares_by(rules, con), codeshares_by(check_script().tagged_rules(), con)
+    now, tagged = (flights_by(module, con, "codeshares") for module in (rules, check_script().tagged_rules()))
     # What the archive holds, read from the boards, the key map and the tagged statement's table, which now stands.
     got = {f["airline"]: f for f in q(con, """
         SELECT any_value(r.airline) AS airline, count(DISTINCT k.key_id) AS keys, max(s.snap_rn) AS last_board,
@@ -435,6 +436,18 @@ def test_codeshare_basis_rests_on_the_last_counters_that_are_not_null(raw):
         ("1", "1-5"), ("2", "1-5"), ("1", None), ("2", "")]
     got = q(con, "SELECT flight_no, codeshare_basis, codeshare_size FROM flights ORDER BY flight_no")
     assert [tuple(f.values()) for f in got] == [("1", "counters", 2), ("2", "time-only", 2)]
+
+
+def test_the_flights_are_the_tagged_statements_with_a_flight_in_every_group(raw):
+    """Each flight's boards are counted one group of flights at a time, the groups build_observations uses."""
+    con = forty_flights(raw)
+    now, tagged = (flights_by(module, con, "flights") for module in (rules, check_script().tagged_rules()))
+    # What the archive holds, read from the key map and the tagged statement's table, which now stands.
+    keys = q(con, "SELECT flight_id, list(key_id) AS keys FROM keymap GROUP BY flight_id")
+    assert {f["flight_id"][0] for f in keys} == set(HEX)
+    assert [len({key[0] for key in f["keys"]}) for f in keys if len(f["keys"]) > 1] == [2]
+    assert one(con, "SELECT snapshots_seen FROM flights WHERE retimes = 1")["snapshots_seen"] == 3
+    assert now == tagged
 
 
 # No step holds the whole history at once ---------------------------------------
@@ -471,28 +484,6 @@ def long_history(tmp_path_factory):
     con.close()
 
 
-class UpToFlights:
-    """A DuckDB connection that skips the statement writing `flights`, so that build_flights runs its codeshares part
-    alone: the flights statement needs more memory than these tests allow."""
-
-    def __init__(self, con):
-        self.con = con
-
-    def execute(self, sql, *args):
-        return None if "TABLE flights AS" in sql else self.con.execute(sql, *args)
-
-
-def test_the_codeshares_step_holds_no_copy_of_the_whole_history(long_history):
-    # Measured 2026-12-28 on this history: the step passes from 65 MB up; with every sighting held beside its key it
-    # fails up to 359 MB, and the tagged one, which also lists every group's members, still fails at 2,500 MB.
-    long_history.execute("SET memory_limit = '150MB'")
-    rules.build_flights(UpToFlights(long_history))
-    assert one(long_history, "SELECT count(*) AS n, min(codeshare_size) AS lo, max(codeshare_size) AS hi FROM codeshares") == {
-        "n": 500, "lo": 2, "hi": 2}
-    with pytest.raises(duckdb.OutOfMemoryException):
-        check_script().tagged_rules().build_flights(UpToFlights(long_history))
-
-
 def test_the_observations_step_holds_no_copy_of_the_whole_history(long_history):
     # Measured 2026-12-28 on this history: the step passes from 140 MB up, and the tagged one fails up to 1,066 MB.
     long_history.execute("SET memory_limit = '400MB'")
@@ -500,6 +491,21 @@ def test_the_observations_step_holds_no_copy_of_the_whole_history(long_history):
     assert one(long_history, "SELECT count(*) AS n FROM observations")["n"] == 500
     with pytest.raises(duckdb.OutOfMemoryException):
         check_script().tagged_rules().build_observations(long_history)
+
+
+def test_build_flights_holds_no_copy_of_the_whole_history(long_history):
+    long_history.execute("SET memory_limit = '400MB'")
+    rules.build_observations(long_history)  # which build_flights reads
+    # Measured 2026-12-28 on this history: build_flights passes from 71 MB up. With every sighting held beside its group
+    # key, or the boards of every flight counted at once, it fails up to 356 MB. The tagged one stops in its codeshares,
+    # which also list every group's members, and still fails at 2,500 MB.
+    long_history.execute("SET memory_limit = '150MB'")
+    rules.build_flights(long_history)
+    assert one(long_history, """SELECT count(*) AS n, min(codeshare_size) AS lo, max(codeshare_size) AS hi,
+                                       min(snapshots_seen) AS fewest, max(snapshots_seen) AS most FROM flights""") == {
+        "n": 500, "lo": 2, "hi": 2, "fewest": 4000, "most": 4000}
+    with pytest.raises(duckdb.OutOfMemoryException):
+        check_script().tagged_rules().build_flights(long_history)
 
 
 # R7 outcomes ----------------------------------------------------------------

@@ -75,9 +75,14 @@ KEY = ("airline", "flight_no", "direction", "airport", "sched_local")
 # constant within a key; sched_local changes only across a retime link.
 TRACKED = ("sched_local", "est_local", "status", "status_he", "terminal", "counters", "zone",
            "airline_name", "airport_name", "city_he", "city_en", "country_he", "country_en")
-# Where each of R3's groups of flights starts, after the first (build_observations). A flight_id is an md5 in
-# lower-case hex, so its first character cuts the flights into 16 groups of about the same size.
+# The groups of flights that build_observations and build_flights take one after the other, each an SQL condition on
+# k.flight_id. A flight_id is an md5 in lower-case hex, so its first character cuts the flights into 16 groups of about
+# the same size. The first group has no lower bound and the last no upper one, so every possible id falls in exactly one.
 FLIGHT_GROUP_STARTS = ("1", "2", "3", "4", "5", "6", "7", "8", "9", "a", "b", "c", "d", "e", "f")
+FLIGHT_GROUPS = (f"k.flight_id < '{FLIGHT_GROUP_STARTS[0]}'",
+                 *(f"k.flight_id >= '{start}' AND k.flight_id < '{end}'"
+                   for start, end in zip(FLIGHT_GROUP_STARTS, FLIGHT_GROUP_STARTS[1:])),
+                 f"k.flight_id >= '{FLIGHT_GROUP_STARTS[-1]}'")
 
 _RECORD_TYPE = "STRUCT(" + ", ".join(['"_id" BIGINT'] + [f"{k} VARCHAR" for k in COLUMNS]) + ")"
 _SNAPSHOT_PATH = r"date=(\d{4}-\d{2}-\d{2})/(\d{6})Z-([0-9a-f]{12})/page-(\d{3})\.json\.gz$"
@@ -421,12 +426,7 @@ def build_observations(con) -> None:
     tracked = list(TRACKED)
     lags = ", ".join(f"lag({c}) OVER w AS prev_{c}" for c in tracked)
     diffs = ", ".join(f"CASE WHEN {c} IS DISTINCT FROM prev_{c} THEN '{c}' END" for c in tracked)
-    # The first group has no lower bound and the last no upper one, so every possible id falls in exactly one group.
-    groups = [f"k.flight_id < '{FLIGHT_GROUP_STARTS[0]}'",
-              *(f"k.flight_id >= '{start}' AND k.flight_id < '{end}'"
-                for start, end in zip(FLIGHT_GROUP_STARTS, FLIGHT_GROUP_STARTS[1:])),
-              f"k.flight_id >= '{FLIGHT_GROUP_STARTS[-1]}'"]
-    for n, group in enumerate(groups):
+    for n, group in enumerate(FLIGHT_GROUPS):
         into = "CREATE OR REPLACE TABLE observations AS" if n == 0 else "INSERT INTO observations"
         con.execute(f"""
         {into}
@@ -503,6 +503,18 @@ def build_flights(con) -> None:
                CASE WHEN coalesce(a.counters, '') <> '' THEN 'counters' ELSE 'time-only' END AS codeshare_basis
         FROM at_last a JOIN groups g USING (group_key)
     """)
+    # The boards each flight was on, one group of flights at a time as in build_observations: a distinct count holds the
+    # name of every board of every flight it counts.
+    for n, group in enumerate(FLIGHT_GROUPS):
+        into = "CREATE OR REPLACE TEMP TABLE seen AS" if n == 0 else "INSERT INTO seen"
+        con.execute(f"""
+            {into}
+            SELECT k.flight_id, count(DISTINCT r.snapshot_id) AS snapshots_seen,
+                   max(s.snap_rn) AS last_rn, max(s.confirmed_until) AS last_seen_at
+            FROM rows r JOIN keymap k USING (key_id) JOIN snapshots s USING (snapshot_id)
+            WHERE {group}
+            GROUP BY k.flight_id
+        """)
     terminal = ", ".join(f"'{s}'" for s in TERMINAL_STATUSES)
     fin_fields = ("sched_local", "sched_utc", "sched_ambiguous", "sched_nonexistent", "est_local", "est_utc",
                   "status", "status_he", "terminal", "counters", "zone", "airline_name", "airport_name",
@@ -510,12 +522,7 @@ def build_flights(con) -> None:
     fin = ", ".join(f"{c} := {c}" for c in fin_fields)
     con.execute(f"""
         CREATE OR REPLACE TABLE flights AS
-        WITH seen AS (
-            SELECT k.flight_id, count(DISTINCT r.snapshot_id) AS snapshots_seen,
-                   max(s.snap_rn) AS last_rn, max(s.confirmed_until) AS last_seen_at
-            FROM rows r JOIN keymap k USING (key_id) JOIN snapshots s USING (snapshot_id)
-            GROUP BY k.flight_id
-        ), chain AS (
+        WITH chain AS (
             SELECT flight_id, list(key_id ORDER BY hop) AS key_ids, count(*) - 1 AS retimes
             FROM keymap GROUP BY flight_id
         ), obs AS (
