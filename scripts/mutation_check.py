@@ -348,6 +348,7 @@ MODEL_MUTATIONS = {
     "R3 an id equal to a group's start in no group": ("k.flight_id >= '{start}' AND", "k.flight_id > '{start}' AND"),
     "R3 all flights in one group": ("in enumerate(groups):", 'in enumerate(["true"]):'),
     "R3 groups run in reverse order": ("in enumerate(groups):", "in enumerate(groups[::-1]):"),
+    "R3 a group's rows left unsorted": ("        ORDER BY flight_id, snap_rn\n", "\n"),
     "R4 window 24h": ("RETIME_WINDOW_HOURS = 12", "RETIME_WINDOW_HOURS = 24"),
     "R4 terminal new status allowed": ("WHERE o.last_status NOT IN ({terminal}) AND n.first_status NOT IN ({terminal})", "WHERE o.last_status NOT IN ({terminal})"),
     "R4 links across gaps": ("          AND epoch(n.first_seen_at - o.last_confirmed_at) <= {GAP_HOURS} * 3600\n", "\n"),
