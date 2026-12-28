@@ -2,7 +2,7 @@
 
 Grade: production-lean, the data model's own grade ([data-model.md](data-model.md)): tested rules, a mutation check, a fresh review before anything ships, code only, no new infrastructure.
 
-Status: the design is built, to [lighter-build-plan.md](lighter-build-plan.md); the comparison against the tagged code is under "The comparison against the tagged code" below. Figures outside that section are the design's: its runs of 18 November on the unchanged build and the prototype, and earlier builds where a date is given. The exception is the stage's size under "The nightly function (b)" and "Cost", taken from that section. The built code was measured on the archive of 18 November and its cuts only, not at four or eight times its size. Written 2026-11-18. The measurements and the prototype are an agent's (Fable 5.2); I settled the four calls under "For the owner" on 2026-11-18, all as recommended. It tested step 1 of "Nightly run" in [data-model.md](data-model.md) rather than assuming it, and replaced that step.
+Status: the design is built, to [lighter-build-plan.md](lighter-build-plan.md); the comparison against the tagged code is under "The comparison against the tagged code" below. Figures outside that section are the design's: its runs of 18 November on the unchanged build and the prototype, and earlier builds where a date is given. The exception is the stage's size under "The nightly function (b)" and "Cost", taken from that section. The built code was measured on the archive of 18 November and its cuts only, not at four or eight times its size. Since 28 December 2026 no step holds the whole history at once, a later change with a proof of its own: "No step holds the whole history", at the end. Written 2026-11-18. The measurements and the prototype are an agent's (Fable 5.2); I settled the four calls under "For the owner" on 2026-11-18, all as recommended. It tested step 1 of "Nightly run" in [data-model.md](data-model.md) rather than assuming it, and replaced that step.
 
 Data: Israel Airports Authority, published on data.gov.il (dataset `flydata`). The counts here are of archived boards, not official figures.
 
@@ -151,7 +151,7 @@ The proposal's second stage, rebuild only flights that can still change, is not 
 
 So a windowed build could only use a horizon ("not listed for N days") plus a guard that falls back to a full rebuild when a sealed key is seen again, and every line of the table would need its own test. This design keeps nothing that those rules decide, so the question does not arise.
 
-If (b) later needs less work per night than the whole-history statements, the measurements point at a narrower step than a time window: retime links are cheap over the whole history (`keys`, `links` and `keymap` took under 3 s together at 8×), and observations are computed flight by flight, so the two costly statements could be run only for flights with a new row or a changed chain. That is its own design, with its own proof, when q2 needs it.
+If (b) later needs less work per night than the whole-history statements, the measurements point at a narrower step than a time window: retime links are cheap over the whole history (`keys`, `links` and `keymap` took under 3 s together at 8×), and observations are computed flight by flight, so the two costly statements could be run only for flights with a new row or a changed chain. That is its own design, with its own proof, when q2 needs it. (A plainer step was found on 28 December 2026: the same statements over the whole history, on one group of flights at a time. See the end.)
 
 ## The nightly function (b)
 
@@ -352,3 +352,43 @@ The tagged build of the whole archive took 100.6 s here, against 450 s for 1,837
 | staged, later | 4× synthetic (7,243) | 1 GB | 2 | 114 s | 1.30 GB | 1.20 GB | 2.8 GB | completed |
 | staged, 77 new days | 8× synthetic (14,451) | 1 GB | 2 | 320 s | 1.36 GB | 1.29 GB | 5.8 GB | completed |
 | staged, later | 8× synthetic (14,451) | 1 GB | 2 | 200 s | 1.32 GB | 1.32 GB | 6.0 GB | completed |
+
+## No step holds the whole history (28 December 2026, q40)
+
+**The problem.** Every build works over the whole history, and at its 1 GB memory limit three steps wrote what did not fit to temporary files: 2.4 GB on 28 December, and more each night. The nightly function's disk is 10 GB at most, full in about May 2027 ([nightly-model.md](nightly-model.md), "Sizing").
+
+**What changed**, all in `src/model/rules.py`. Every build still reads the whole history, and nothing new is kept between builds.
+
+1. **`build_observations`** sorted every sighting of every flight at once. It now runs the same statement on 16 groups of flights, one after the other.
+2. **The codeshares part of `build_flights`** held every sighting beside its group key, to read it three times. It now finds each flight's last sighting first, and reads the history once more for the members of those groups alone.
+3. **The count of boards each flight was on**, also in `build_flights`, held the name of every board of every flight. It is now counted in the same 16 groups.
+
+**Why the rows are the same.** A sighting is compared only with the same flight's previous one, and a flight's boards are its own, so a flight has to stay whole and nothing else. A group is a range of `flight_id`. A retimed flight has several keys and one `flight_id`, so it is never split. A `flight_id` is an md5 in hexadecimal, so its first character gives 16 groups of about the same size, and the first and the last group are open-ended, so no id can fall outside. One detail of the codeshares is kept as it was: the group key takes the last sighting's own check-in counters, while `codeshare_basis` rests on the flight's last counters that are not NULL, which can be older.
+
+**Tests**, in `tests/test_model.py`, each with planted bugs in `scripts/mutation_check.py`. The rows are compared with the tagged code's, on archives with a flight in every group and a retimed flight whose keys lie in two groups. A version that holds the whole history again gives the right rows, so no comparison can see it: two tests therefore run the steps on 2,000,000 made-up sightings in little memory, with no room for temporary files, where the tagged code fails.
+
+**The proof, in two parts** (my call, 28 December 2026, under "The record", condition 2, in [flight-lookup.md](flight-lookup.md)). The tagged build took 903 s and 8.69 GB of memory at 2,755 snapshots, and the archive holds 5,672. So the whole archive is compared with the build as it stood, which was proven against the tag on 18 November and whose code had not changed since, and the tag itself is compared on cuts it can still build. Run on 28 December on the 8 GB development Mac, with other programs open. The new code is commit b80fe00, the old one 8bb9e72.
+
+| Cut | Snapshots | To (UTC) | Against the build as it stood | Against the tag | Temporary files, old and new | Build, old and new |
+|---|---|---|---|---|---|---|
+| quarter | 1,418 | 13 November, 10:30 | identical | identical | 0.34 and 0 GB | 30.5 and 24.3 s |
+| four tenths | 2,268 | 22 November, 11:32 | not run | identical, by a step between | not measured | not measured |
+| half | 2,836 | 28 November, 11:32 | identical | not run | 1.09 and 0 GB | 59.1 and 47.8 s |
+| three quarters | 4,254 | 13 December, 10:16 | identical | not run | 1.62 and 0 GB | 75.5 and 64.9 s |
+| whole | 5,672 | 28 December, 09:46 | identical | not run | 2.39 and 0 GB | 91.7 and 82.5 s |
+
+"Identical" is the four checks of "The frozen record" above, and `observations` also kept every row in its place. "0 GB" means under 5 MB of temporary files, looked for about ten times a second. The quarter ends before counting began on 16 November, so the cut at four tenths was added: its `progress.json` holds counted flights. There the tagged build was compared with the first of the three changes alone (77a1093), identical, and that commit with the finished code, identical. A second run of the tagged build on that cut was stopped by the Mac for want of memory. The comparisons with the tag are `scripts/tagged_check.py`; the others ran from a local script that uses the same four checks.
+
+**At twice the size.** On an archive of 11,078 boards, the real one followed by copies of its last 19 days, the steps wrote this much, one run each unless a range is given:
+
+| Step | Before | After |
+|---|---|---|
+| observations | 5.08 GB | 0.01 GB |
+| codeshares | 3.4 GB | 0.01 GB |
+| boards per flight, and `flights` | 1.6 to 2.9 GB | 0.01 GB |
+
+The first change alone looked enough at today's size, where the other two steps write little. Measuring every step at the larger size showed that it would have moved the full disk by about a month.
+
+**What it does not do.** The night is not much shorter: preparing each day's boards is most of it, and run time is the next limit to meet ([nightly-model.md](nightly-model.md), "Sizing"). Cost: $0 a month.
+
+**Deploying it.** The model's code has a new fingerprint, so the model's stack, the site publish and the nightly record are deployed the same day, in that order ([operations.md](operations.md), "The order of deploys"). The way back is the same three deploys from the commit before. Not deployed yet.
