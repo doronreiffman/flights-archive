@@ -367,17 +367,18 @@ The tagged build of the whole archive took 100.6 s here, against 450 s for 1,837
 
 **Tests**, in `tests/test_model.py`, each with planted bugs in `scripts/mutation_check.py`. The rows are compared with the tagged code's, on archives with a flight in every group and a retimed flight whose keys lie in two groups. A version that holds the whole history again gives the right rows, so no comparison can see it: two tests therefore run the steps on 2,000,000 made-up sightings in little memory, with no room for temporary files, where the tagged code fails.
 
-**The proof, in two parts** (my call, 28 December 2026, under "The record", condition 2, in [flight-lookup.md](flight-lookup.md)). The tagged build took 903 s and 8.69 GB of memory at 2,755 snapshots, and the archive holds 5,672. So the whole archive is compared with the build as it stood, which was proven against the tag on 18 November and whose code had not changed since, and the tag itself is compared on cuts it can still build. Run on 28 December on the 8 GB development Mac, with other programs open. The new code is commit b80fe00, the old one 8bb9e72.
+**The proof, in two parts** (my call, 28 December 2026, under "The record", condition 2, in [flight-lookup.md](flight-lookup.md)). The tagged build took 903 s and 8.69 GB of memory at 2,755 snapshots, and the archive holds 5,672. So the whole archive is compared with the build as it stood, which was proven against the tag on 18 November, on that day's 1,922 snapshots, and whose code had not changed since. And the tag itself is compared on pieces it can still build, which together hold every snapshot. Run on 28 December on the 8 GB development Mac, with other programs open. The new code is commit b80fe00, the old one 8bb9e72.
 
-| Cut | Snapshots | To (UTC) | Against the build as it stood | Against the tag | Temporary files, old and new | Build, old and new |
-|---|---|---|---|---|---|---|
-| quarter | 1,418 | 13 November, 10:30 | identical | identical | 0.34 and 0 GB | 30.5 and 24.3 s |
-| four tenths | 2,268 | 22 November, 11:32 | not run | identical, by a step between | not measured | not measured |
-| half | 2,836 | 28 November, 11:32 | identical | not run | 1.09 and 0 GB | 59.1 and 47.8 s |
-| three quarters | 4,254 | 13 December, 10:16 | identical | not run | 1.62 and 0 GB | 75.5 and 64.9 s |
-| whole | 5,672 | 28 December, 09:46 | identical | not run | 2.39 and 0 GB | 91.7 and 82.5 s |
+| Cut | Snapshots | To (UTC) | Against the build as it stood | Temporary files, old and new | Build, old and new |
+|---|---|---|---|---|---|
+| quarter | 1,418 | 13 November, 10:30 | identical | 0.34 and 0 GB | 30.5 and 24.3 s |
+| half | 2,836 | 28 November, 11:32 | identical | 1.09 and 0 GB | 59.1 and 47.8 s |
+| three quarters | 4,254 | 13 December, 10:16 | identical | 1.62 and 0 GB | 75.5 and 64.9 s |
+| whole | 5,672 | 28 December, 09:46 | identical | 2.39 and 0 GB | 91.7 and 82.5 s |
 
-"Identical" is the four checks of "The frozen record" above, and `observations` also kept every row in its place. "0 GB" means under 5 MB of temporary files, looked for about ten times a second. The quarter ends before counting began on 16 November, so the cut at four tenths was added: its `progress.json` holds counted flights. There the tagged build was compared with the first of the three changes alone (77a1093), identical, and that commit with the finished code, identical. A second run of the tagged build on that cut was stopped by the Mac for want of memory. The comparisons with the tag are `scripts/tagged_check.py`; the others ran from a local script that uses the same four checks.
+Against the tag, the finished code was identical on the quarter, on the rest of the archive in three stretches of about 1,135 snapshots from 22 November on, and on everything after the quarter in five stretches of about 851. A stretch begins at a stored snapshot and takes the receipts from that moment on, as "The frozen record" above foresaw. The tagged build sets itself no memory limit: of the first 2,268 snapshots at once it finished one run in 302 s, and the Mac stopped the next for want of memory.
+
+"Identical" is the four checks of "The frozen record" above, and `observations` also kept every row in its place. "0 GB" means under 5 MB of temporary files, looked for about ten times a second. The quarter ends before counting began on 16 November; the stretches after it hold counted flights. What pieces cannot show is a flight's history across two of them: the comparison on the whole archive shows that. The quarter's comparison with the tag is `scripts/tagged_check.py`; the others ran from local scripts that use its builds and its four checks.
 
 **At twice the size.** On an archive of 11,078 boards, the real one followed by copies of its last 19 days, the steps wrote this much, one run each unless a range is given:
 
@@ -385,10 +386,12 @@ The tagged build of the whole archive took 100.6 s here, against 450 s for 1,837
 |---|---|---|
 | observations | 5.08 GB | 0.01 GB |
 | codeshares | 3.4 GB | 0.01 GB |
-| boards per flight, and `flights` | 1.6 to 2.9 GB | 0.01 GB |
+| boards per flight, and `flights` | 1.6 to 3.0 GB | 0.01 GB |
 
-The first change alone looked enough at today's size, where the other two steps write little. Measuring every step at the larger size showed that it would have moved the full disk by about a month.
+The first change alone looked enough at the archive's size that day, where it took 2.3 GB of temporary files down to about 1 GB. Measuring every step at the larger size showed that it would have moved the full disk by about a month.
+
+**What still grows.** Two of the steps hold a sixteenth of the history at a time, not a fixed amount, so a much longer archive brings temporary files back: at about four times this one by a review's estimate, and about 1 GB at eight times, against the 10 GB of disk. More groups would answer that.
 
 **What it does not do.** The night is not much shorter: preparing each day's boards is most of it, and run time is the next limit to meet ([nightly-model.md](nightly-model.md), "Sizing"). Cost: $0 a month.
 
-**Deploying it.** The model's code has a new fingerprint, so the model's stack, the site publish and the nightly record are deployed the same day, in that order ([operations.md](operations.md), "The order of deploys"). The way back is the same three deploys from the commit before. Not deployed yet.
+**Deploying it.** The model's code has a new fingerprint, so the model's stack, the site publish and the nightly record are deployed the same day, in that order ([operations.md](operations.md), "The order of deploys"). Between the first and the second comes one build by hand: the other two refuse a model built by other code, their dry runs too, so they can do nothing until the new code has built one. The way back is the same, in the same order, from the commit before. Not deployed yet.
