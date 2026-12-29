@@ -10,6 +10,8 @@ Keeps the history of the Ben Gurion airport flight board, which overwrites itsel
 
 Built by Doron Reiffman ([LinkedIn](https://www.linkedin.com/in/doronreiffman)).
 
+https://github.com/user-attachments/assets/fac29345-59ed-4665-9013-f9f90d496e94
+
 ![The front page of Will It Fly?: "Find your flight" over a search box for a flight number or city; the chance of cancellation by how soon you fly, for all airlines, from 1.6% three days away down to 0.5% three hours away, and about 8% of departures and 5% of arrivals delayed an hour or more; then the total since 27 October: 6,353 flights, 107 cancelled, 1.7%.](docs/img/front-page.png)
 
 ![The page for BZ 317 from Vienna: its flight on Wednesday 18 November, scheduled to land at 19:15, with "Chance it's cancelled: about 4%" and "Chance it's delayed an hour or more: about 17%", worked out mostly from Bluebird Airways' history because BZ 317 has only 12 flights so far; then its record so far (12 flights, 1 cancelled, 3 delayed an hour or more) and its days as a strip: 11 landed, 1 cancelled, 2 upcoming.](docs/img/timeline.png)
