@@ -14,7 +14,7 @@
 
 **Spec:** [nightly-container.md](nightly-container.md) at 96570cf, approved by the owner on 2026-12-25 with its four recommended answers. Executors read it whole; its words win over any paraphrase here, except where "What this plan decided" says otherwise.
 
-**Status:** written 2026-12-25 by an agent (Opus 5.6), and reviewed the same day by a fresh one (Opus 5.6: ready after fixes; six Important findings and eight Minor, all folded in). Approved by the owner on 2026-12-25, to be built with a fresh agent for each task, a review after each and a whole-branch review at the end.
+**Status:** written 2026-12-25 by an agent (Opus 5.6), and reviewed the same day by a fresh one (Opus 5.6: ready after fixes; six Important findings and eight Minor, all folded in). Approved by the owner on 2026-12-25, to be built with a fresh agent for each task, a review after each and a whole-branch review at the end. On trial since 2026-12-28; it was decided that day that the task will not take over, so Tasks 11 and 12 will not be done ([nightly-container.md](nightly-container.md)).
 
 **Cost (the design's):** both jobs side by side about $0.90 a month, of which the task about $0.47; the task alone after that. One run by hand is about 1.5 cents.
 

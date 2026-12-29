@@ -272,9 +272,25 @@ After the first result is stored, each night's run is compared with it by the fr
 - **Memory: 3,008 MB** on arm64 (designer's call), the size the other two run at. The record needs about 430 MB today, by the guess above. Scaled by the same ratio, it grows by about 6 to 8 MB a day. At 1,024 MB it would run out in two and a half to three months. The extra room costs about 2 cents a month. Lambda gives processor time in proportion to memory (`docs/nightly-model.md:157`).
 - **Timeout: 900 s.** Assumed run: 20 s today.
 - **Temporary disk: the default 512 MB.** A night puts about 9 MB of tables on it.
-- **A memory rule, proposed and the owner's to set**: the model's own line, 2,400 MB on the function's own figure (`docs/nightly-model.md:205`). On a straight line, with the growth scaled by the same ratio as the starting figure, that is about eight to ten months away. That is a guess.
+- **A memory rule, proposed here and set on 2026-12-29 (below)**: the model's own line, 2,400 MB on the function's own figure (`docs/nightly-model.md:205`). On a straight line, with the growth scaled by the same ratio as the starting figure, that is about eight to ten months away. That is a guess.
 - The loader holds every row in memory, and it is a frozen file. A night that no longer fits is a question for the owner, not a patch (`docs/nightly-site.md:309`).
 - The first week's summaries go into this document, and the rules for acting are set then, as for the other two.
+
+The first seven scheduled nights, read from the log group on 2026-12-29. Each one recorded, and there is no error line. Each wrote its note once, and no result yet.
+
+| night (UTC) | total | the record itself | function's memory peak | AWS's "Max Memory Used" | `/tmp` peak |
+|---|---|---|---|---|---|
+| 2026-12-23 | 10.1 s | 9.3 s | 493.5 MB | 551 MB | 10.1 MB |
+| 2026-12-24 | 6.7 s | 5.9 s | 497.1 MB | 554 MB | 10.3 MB |
+| 2026-12-25 | 10.7 s | 9.9 s | 508.3 MB | 566 MB | 10.6 MB |
+| 2026-12-26 | 10.2 s | 9.4 s | 516.0 MB | 575 MB | 10.8 MB |
+| 2026-12-27 | 10.9 s | 10.2 s | 520.8 MB | 582 MB | 10.9 MB |
+| 2026-12-28 | 11.1 s | 10.3 s | 528.8 MB | 590 MB | 11.2 MB |
+| 2026-12-29 | 11.4 s | 10.7 s | 535.8 MB | 596 MB | 11.5 MB |
+
+Memory grew by about 7 MB a night, inside the 6 to 8 MB guessed above. On a straight line it passes 2,400 MB in about nine months.
+
+**The rules for acting** (my call, 2026-12-29): look into a night whose memory passes 2,400 MB on the function's own figure, or whose total passes 60 s. No alert reports either; the nights are read about weekly, with the other two functions'.
 
 ### 9. Alerts and the summary
 

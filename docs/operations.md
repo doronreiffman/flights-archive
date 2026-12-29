@@ -146,9 +146,9 @@ It reads `latest.json` and the five tables from the model bucket, refuses tables
 
 **Cost**: see [nightly-model.md](nightly-model.md), "Cost".
 
-## Nightly model build as a task (built, not deployed)
+## Nightly model build as a task (on trial, not taking over)
 
-The same build packed as a container, to take the function's place before its 10 GB disk fills (about May 2027). Design: [nightly-container.md](nightly-container.md). The owner's checklist, step by step: [nightly-container-plan.md](nightly-container-plan.md), "Deploy and prove". Until the switch the task writes to a trial bucket and has no permission on the bucket the site reads.
+The same build packed as a container. It was built to take the function's place before its 10 GB disk fills (about May 2027). Deployed 2026-12-28 on its trial bucket, it runs every night beside the function until a smaller change to the build has proven itself, and is then removed; it will not take over ([nightly-container.md](nightly-container.md)). What follows about the live bucket and the switch describes what the script can do, not a plan. The owner's checklist, step by step: [nightly-container-plan.md](nightly-container-plan.md), "Deploy and prove". The task writes to a trial bucket and has no permission on the bucket the site reads.
 
 **Deploying** (on the owner's go, in a terminal window, from a clean committed tree): `sh scripts/deploy_task.sh DISABLED TRIAL`. The first word is the schedule's state, the second the bucket: `TRIAL`, or `LIVE` for the one the site reads. Both are always given. A deploy that would put the task on the live bucket, or take it off it, asks for the second word again. The script deploys the image store's stack, builds and checks the image, pushes it, saves the ping address in an encrypted parameter and deploys the task's stack; `sam` asks before each of the two change sets.
 
@@ -159,7 +159,7 @@ The same build packed as a container, to take the function's place before its 10
 
 **A run by hand:** `sh scripts/run_task.sh`, or with `--drill` (fails on purpose before anything is read, to prove the alert), or with `--limit 90` (stopped after that many seconds). It names the bucket the run will write first, then waits for the end and prints what AWS says of it, which AWS shows for one hour only. Ctrl-C ends the script, not the run.
 
-**The log** is the group `/flights-archive-model-task/nightly`, kept 30 days: the program's own lines in one stream for each run, and AWS's line on every task that stopped, with its reason (not seen yet: the first task shows whether it arrives). To see both:
+**The log** is the group `/flights-archive-model-task/nightly`, kept 30 days: the program's own lines in one stream for each run, and AWS's line on every task that stopped, with its reason (seen since the first tasks, 2026-12-28). To see both:
 
 ```bash
 aws logs tail /flights-archive-model-task/nightly --since 15m --profile flights-sam --region il-central-1
@@ -169,7 +169,7 @@ aws logs tail /flights-archive-model-task/nightly --since 15m --profile flights-
 
 **Going back** after the switch, while the function exists and its disk still holds a night: `sh scripts/deploy_nightly.sh ENABLED`, then `sh scripts/deploy_task.sh DISABLED LIVE` from the commit the task was deployed from (`git switch --detach <commit>`, and `git switch main` after), then the function's check on and the task's off in healthchecks.io.
 
-**Cost:** about $0.47 a month, and $0.90 while both run side by side, both estimates until a task has run ([nightly-container.md](nightly-container.md), "Cost").
+**Cost:** about $0.35 to $0.40 a month on top of the function, from the first scheduled night: 212 s from creation to stop at $0.106 an hour, about 11,600 files copied, and under $0.05 for the stored images, whose size there is not measured ([nightly-container.md](nightly-container.md), "Cost", estimated $0.47).
 
 ## Nightly site publish
 
@@ -380,4 +380,19 @@ Publishing (live since 2026-10-30; since 2026-12-10 a function publishes every n
 
 ## Cost
 
-About $1 to $2 for the first year before the alarms (they add at most $0.70 a month at list price, likely $0 within the free tier: [alarms.md](alarms.md), "Cost"), a cautious figure: about 3,000 snapshots a month at about 47 KB each, so about 0.14 GB a month (measured 2026-10-29: 39 snapshots, 1.8 MB), plus a few cents of S3 requests. Receipts add about 3,300 small writes a month, about $0.02 at il-central-1 prices (AWS Price List, 2026-10-29). Lambda and EventBridge Scheduler stay inside their free allowances. Storage grows every year because nothing is deleted.
+**About $1 a month at AWS's list prices**, before the two alarms and the container trial, which are listed under the table. Worked out on 2026-12-29 from AWS's public price files for il-central-1 (published 10 to 17 December 2026) and measured use: the collector's 30 days from 29 November to 28 December, and the last four nights of the nightly jobs.
+
+| A month at the present pace | List price |
+|---|---|
+| Collector and archive: 21,600 checks, 2,843 boards, 2,882 receipts, 0.29 GB stored | $0.16 |
+| Nightly model build: 267 s a night, 11,638 files copied | $0.49 |
+| Nightly site publish: 141 s a night, 1,385 files uploaded, the forecast model's rehearsal included | $0.40 |
+| Nightly record: 11 s a night | $0.01 |
+| **Total** (added up before rounding) | **$1.07** |
+
+- **The two alarms** add at most $0.80 a month ($0.60 for two metrics, $0.20 for two alarms), and nothing inside AWS's free allowance. [alarms.md](alarms.md), "Cost", says $0.70: what they added when they replaced an older alarm.
+- **The container trial** adds about $0.35 to $0.40 a month until it is removed ([above](#nightly-model-build-as-a-task-on-trial-not-taking-over)).
+- **It grows with the archive**, to perhaps $3 to $4 a month after a year: every night the model build copies the whole archive and the site publish uploads every page. The estimates are in [nightly-model.md](nightly-model.md), [nightly-site.md](nightly-site.md) and [forecast-model.md](forecast-model.md), each under "Cost".
+- **Lambda's free allowance** is not taken off. CloudFront is the one line taken as free, inside its own allowance ([publishing.md](publishing.md), "Cost"). Logs, emails and schedules come to under a cent each.
+- **Storage requests are counted from the code and the stored files**, since AWS does not count them for these buckets.
+- **Not checked against a bill:** the account also runs another project, and the two are not split there.

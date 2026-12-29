@@ -2,7 +2,7 @@
 
 Grade: production for one person's portfolio project. That means cheap and boring: tested code, a mutation check (the code is broken on purpose and a test must fail), a fresh review before anything ships, and no part without a one-sentence reason.
 
-Status: approved by me on 2026-12-25, with the recommended answers to its four questions ([For the owner](#for-the-owner)). Written 2026-12-25 by an agent (Fable 5.2); its quotes, sums and claims about the code checked by another (Opus 5.6). No AWS command and no Docker build was run for the design itself. AWS's rules are quoted from AWS's own pages, read that day ([Sources](#sources)); what could not be sourced is under [Unverified](#unverified). I chose the container task on 2026-12-25, over more memory, narrower statements and AWS CodeBuild (my call), and this document does not reopen that. Built from [nightly-container-plan.md](nightly-container-plan.md) and reviewed on 2026-12-27, **not deployed yet**: what differs from the text below is under [As built](#as-built).
+Status: approved by me on 2026-12-25, with the recommended answers to its four questions ([For the owner](#for-the-owner)). Written 2026-12-25 by an agent (Fable 5.2); its quotes, sums and claims about the code checked by another (Opus 5.6). No AWS command and no Docker build was run for the design itself. AWS's rules are quoted from AWS's own pages, read that day ([Sources](#sources)); what could not be sourced is under [Unverified](#unverified). I chose the container task on 2026-12-25, over more memory, narrower statements and AWS CodeBuild (my call), and this document does not reopen that. Built from [nightly-container-plan.md](nightly-container-plan.md) and reviewed on 2026-12-27; what differs from the text below is under [As built](#as-built). **On trial since 2026-12-28, and it will not take over** (my call, that day): a smaller change to the build itself, not live yet, deals with the cause, the temporary files. Until that change has proven itself the task runs every night beside the function, on a bucket the site does not read; then it is removed. What it measured is under [The trial](#the-trial).
 
 Data: Israel Airports Authority, published on data.gov.il (dataset `flydata`). The counts here are of archived boards, not official figures.
 
@@ -159,7 +159,7 @@ Prices are AWS's public price list files for il-central-1, published 2026-12-10 
 | **The task, all in** | **$0.47** | **$2.11** |
 | **Both, side by side** | **$0.90** | $4.61, a ceiling |
 
-Fargate bills by the second with a one-minute minimum. The task's "now" assumes it runs as fast as the function, plus about a minute of start-up; neither is measured. If Lambda's free allowance covers the function's run time today, the real change is from about $0.15 to $0.47 a month. The parameter, the cluster, the network and the schedule cost nothing; the logs and the trial bucket, about a cent.
+Fargate bills by the second with a one-minute minimum. The task's "now" assumes it runs as fast as the function, plus about a minute of start-up; neither was measured when this was written ([The trial](#the-trial) has both). If Lambda's free allowance covers the function's run time today, the real change is from about $0.15 to $0.47 a month. The parameter, the cluster, the network and the schedule cost nothing; the logs and the trial bucket, about a cent.
 
 ## 9. Left out on purpose
 
@@ -207,9 +207,24 @@ AWS's and GitHub's pages, read 2026-12-25. Each quote was checked against the pa
 - arm64 on Fargate: https://docs.aws.amazon.com/AmazonECS/latest/developerguide/ecs-arm64.html names one place without it, a zone of US East. Stopped tasks: https://docs.aws.amazon.com/AmazonECS/latest/developerguide/stopped-task-errors.html: "Stopped tasks only appear in the console for 1 hour." Task events: https://docs.aws.amazon.com/AmazonECS/latest/developerguide/ecs_cwe_events.html: "If the state of a task or service changes, an event is generated and is sent to Amazon EventBridge."
 - GitHub: https://docs.github.com/en/actions/reference/runners/github-hosted-runners: "Use of the standard GitHub-hosted runners is free and unlimited on public repositories", with `ubuntu-24.04-arm` in its table. Dependabot lists `docker` among the kinds of file it updates: https://docs.github.com/en/code-security/dependabot/ecosystems-supported-by-dependabot/supported-ecosystems-and-repositories.
 
+## The trial
+
+Deployed on 2026-12-28 on its trial bucket, the schedule on since that day at 01:40 UTC, beside the function. Four full runs, three by hand that day and the first scheduled night, by their own summary lines, with the function's scheduled nights of the same dates. Three more tasks that day were stopped early on purpose, to prove the alert, the time limit and a stop by hand.
+
+| Run (UTC) | Boards | Total | Copy | Build | Memory | Temporary disk |
+|---|---|---|---|---|---|---|
+| Function, 2026-12-28 01:40 | 5,639 | 224.9 s | 34.4 s | 187.9 s | 1,147.6 MB | 2,713.5 MB |
+| Task, 2026-12-28 10:00 | 5,672 | 161.5 s | 30.9 s | 127.8 s | 1,143.2 MB | 3,662.5 MB |
+| Task, 2026-12-28 10:10 | 5,673 | 169.3 s | 26.3 s | 140.2 s | 1,149.1 MB | 3,435.5 MB |
+| Task, 2026-12-28 10:29 | 5,674 | 137.5 s | 22.5 s | 112.6 s | 1,188.5 MB | 3,629.4 MB |
+| Function, 2026-12-29 01:40 | 5,734 | 282.9 s | 38.4 s | 241.4 s | 1,151.3 MB | 2,871.7 MB |
+| Task, 2026-12-29 01:41 | 5,734 | 165.0 s | 29.6 s | 132.8 s | 1,143.4 MB | 3,727.0 MB |
+
+The task was faster than the function on each date and used more temporary disk; why it used more was not looked into. From its creation to its stop the scheduled task took 212 s, 47 s more than its own total. These runs also settle what the design could not know before them: the schedule's role and an outbound rule for HTTPS alone are enough, and AWS's line on each stopped task reaches the log group.
+
 ## As built
 
-Built 2026-12-25 to 27 (the plan's Tasks 1 to 7; every change on the way is in the plan's "Deviations"). Nothing is deployed. Where the text above says something else, this holds:
+Built 2026-12-25 to 27 (the plan's Tasks 1 to 7; every change on the way is in the plan's "Deviations"). It was first deployed on 2026-12-28 ([The trial](#the-trial)). Where the text above says something else, this holds:
 
 - **Two stacks, not one.** The image store and the trial bucket are in `flights-archive-model-task-base`, everything else in `flights-archive-model-task`: a task definition needs an image, and an image needs a store.
 - **The task is told its region** (`AWS_DEFAULT_REGION`). Without it boto3 looks in us-east-1.
@@ -219,13 +234,13 @@ Built 2026-12-25 to 27 (the plan's Tasks 1 to 7; every change on the way is in t
 - **Going back takes both words:** the task's script is given `DISABLED LIVE`, from the commit it was deployed from (section 6, step 9).
 - **Two clean-up rules in the image store:** the newest five images, and parts without a tag after a day.
 - **A stop in the moment after the pointer has moved** (about 0.1 s of a night) is reported as a failure although `latest.json` already names the new, complete model. The unchanged `run()` does the same with any error there. So "Nothing is uploaded after an error, and the pointer stays" (section 5) does not hold in that moment.
-- **Settled from "Unverified" below:** the image's size (347 MB on the disk, about 85 MB packed). How an EventBridge rule writes to a log group (by a policy on the group, read in AWS's pages; the first task shows whether it works). That Dependabot moves a tag and its digest together (read in its code; the first pull request shows it). Most of the rest waits for the first runs on AWS; the plan's table "Coverage" says what waits longer.
+- **Settled from "Unverified" below:** the image's size (347 MB on the disk, about 85 MB packed). How an EventBridge rule writes to a log group (by a policy on the group; seen working on 2026-12-28). That Dependabot moves a tag and its digest together (read in its code; the first pull request shows it). Some of the rest was settled by the first runs ([The trial](#the-trial)); the plan's table "Coverage" says what waits longer.
 
 ## Unverified
 
 Each of these is marked UNVERIFIED where the design leans on it, or is an assumption behind a figure.
 
-- **A task's speed and start-up.** No task has run. The "5 minutes a night", the room of 8 to 11 months and the 18-minute figure all assume the function's speed and about a minute of start-up.
+- **A task's speed and start-up.** Not known when this was written; [The trial](#the-trial) has the first figures. The "5 minutes a night", the room of 8 to 11 months and the 18-minute figure all assume the function's speed and about a minute of start-up.
 - **Memory in a task.** In the function, AWS's memory figure grew with the files on the temporary disk and the nights still built. How Fargate counts such files, and whether 4 GB always holds, is not known.
 - **The disk reading in a task**: what it counts and what size it reports. The image's size is a guess (about 0.1 GB packed, under 0.5 GB on the task's disk) until one is built.
 - **What Scheduler does when `RunTask` answers "accepted" with a list of failures** (no machine free, for one): whether it retries or counts that as delivered. Its default retry policy was not read either; the template sets its own.

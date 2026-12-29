@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1202 350" width="1202" height="350" role="img" aria-label="How the flight archive works">
+<style>
+text{font-family:-apple-system,"Segoe UI",Helvetica,Arial,sans-serif;text-anchor:middle}
+.t{font-size:17px;font-weight:600;fill:#f0f6fc}
+.s{font-size:13.5px;fill:#9198a1}
+.box{fill:#161b22;stroke:#3d444d;stroke-width:1.5}
+.key{fill:#13233f;stroke:#4c8dff;stroke-width:1.5}
+.a{fill:none;stroke:#9198a1;stroke-width:1.5}
+</style>
+<defs><marker id="h" viewBox="0 0 10 10" refX="1" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M0 0L10 5L0 10z" fill="#9198a1"/></marker></defs>
+<rect class="box" x="12" y="30" width="212" height="84" rx="8"/><text class="t" x="118.0" y="63">data.gov.il</text><text class="s" x="118.0" y="83">the airport’s flight board</text>
+<rect class="box" x="334" y="30" width="212" height="84" rx="8"/><text class="t" x="440.0" y="63">Collector</text><text class="s" x="440.0" y="83">AWS Lambda, Tel Aviv</text>
+<rect class="key" x="656" y="30" width="212" height="84" rx="8"/><text class="t" x="762.0" y="63">Archive</text><text class="s" x="762.0" y="83">S3, locked for 10 years</text>
+<rect class="box" x="978" y="30" width="212" height="84" rx="8"/><text class="t" x="1084.0" y="63">Nightly model build</text><text class="s" x="1084.0" y="83">01:40 UTC · Lambda</text><text class="s" x="1084.0" y="100">DuckDB to Parquet tables</text>
+<rect class="box" x="978" y="214" width="212" height="84" rx="8"/><text class="t" x="1084.0" y="247">Nightly record</text><text class="s" x="1084.0" y="267">02:20 UTC · Lambda</text><text class="s" x="1084.0" y="284">a test, kept private until done</text>
+<rect class="box" x="656" y="214" width="212" height="84" rx="8"/><text class="t" x="762.0" y="247">Nightly site publish</text><text class="s" x="762.0" y="267">02:00 UTC · Lambda</text><text class="s" x="762.0" y="284">builds and checks every page</text>
+<rect class="box" x="334" y="214" width="212" height="84" rx="8"/><text class="t" x="440.0" y="247">Will It Fly?</text><text class="s" x="440.0" y="267">static pages</text><text class="s" x="440.0" y="284">S3 and CloudFront</text>
+<path class="a" d="M224 72H324" marker-end="url(#h)"/>
+<text class="s" x="279.0" y="46">every 2 min:</text><text class="s" x="279.0" y="62">changed?</text>
+<path class="a" d="M546 72H646" marker-end="url(#h)"/>
+<text class="s" x="601.0" y="46">new board</text><text class="s" x="601.0" y="62">and receipt</text>
+<path class="a" d="M868 72H968" marker-end="url(#h)"/>
+<text class="s" x="923.0" y="62">a full copy</text>
+<path class="a" d="M1084.0 114V204" marker-end="url(#h)"/>
+<path class="a" d="M1084.0 159H762.0V204" marker-end="url(#h)"/>
+<text class="s" x="923.0" y="150">the newest tables</text>
+<path class="a" d="M656 256H556" marker-end="url(#h)"/>
+<text class="s" x="601.0" y="246">upload</text>
+<text class="s" x="12" y="336" style="text-anchor:start">Every job reports to healthchecks.io, which sends an alert when a night fails or a job stops running.</text>
+</svg>
