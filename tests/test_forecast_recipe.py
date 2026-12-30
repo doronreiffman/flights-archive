@@ -20,7 +20,26 @@ ROOT = Path(__file__).resolve().parent.parent
 HELD = ("src/timeline/recipe.py", "src/timeline/airports.py", "src/timeline/weather.py", "src/timeline/pooled.py",
         "src/timeline/chances.py", "src/timeline/trial.py", "src/timeline/learn.py", "src/timeline/blend.py",
         "tests/test_forecast_free_rules.py")
-HELD_SHA256: dict[str, str] = {}  # each held file's SHA-256 in the tagged commit; empty until there is a start
+HELD_SHA256: dict[str, str] = {  # each held file's SHA-256 in the tagged commit; empty until there is a start
+    "src/timeline/recipe.py":
+        "9f18c6b0c2be9545f9372102cfa5e6e3d548b65bbbc0886f665eb904984d8734",
+    "src/timeline/airports.py":
+        "724781aab2d8854ffd988839f62a3108b07bbfc0e885fbfeab4d65ae6dab2f1c",
+    "src/timeline/weather.py":
+        "256065493233a030bbecb850419e287dbe3ac21a87860b2c68685637fd9f285a",
+    "src/timeline/pooled.py":
+        "c568c4cede05b57c580bd6533897a34b47da21bbc1e72db1a2aa0ab9e5e773c3",
+    "src/timeline/chances.py":
+        "c4d4296a992b09a8f1b46866c9f2c3dc2c27180ef81ac7310543d75af58495e3",
+    "src/timeline/trial.py":
+        "4946fa5628b017dfc5fbc818ee72264a6cfed2996d1b235e37c0bffdc9040ea5",
+    "src/timeline/learn.py":
+        "72ac93b569a96212cb6d35cc4fa930f55ab898c55fc10fe7fec103399e27588c",
+    "src/timeline/blend.py":
+        "58ecdf930fcd2174b34fd3418c28cc08642bdbd5cd7cf21e23e5c95a9d302bfc",
+    "tests/test_forecast_free_rules.py":
+        "4950ff2c3e28f15a9a971b4294a84c440a39dcaf5ded1dde6b5b1dd71419f21b",
+}
 FEEDERS = ("src/timeline/inputs.py", "src/timeline/forecast.py")  # free: they open files for the held ones
 
 MAY_IMPORT = {f"timeline.{name}" for name in ("recipe", "airports", "weather", "pooled", "chances", "trial", "blend",

@@ -15,7 +15,7 @@ from typing import NamedTuple
 TAG = "forecast-v1"
 # The first Israel midnight after the tag's push, naive UTC. While there is none the line keeps this exact form, so
 # that a script can tell by the text alone.
-START: datetime | None = None
+START: datetime | None = datetime(2026, 12, 30, 22)  # 31 December 2026, 00:00 in Israel
 HALVES = ("delays", "cancellations")
 
 
