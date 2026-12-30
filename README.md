@@ -46,6 +46,8 @@ This project keeps that record. It saves every version of the board, writes down
 
 ## How it works
 
+*The flights in this film are made up, and the model is experimental.*
+
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/img/flow-dark.svg">
   <img alt="How it works: every 2 minutes the collector, an AWS Lambda function in Tel Aviv, checks whether data.gov.il's flight board changed; a new board and its receipt go into the archive on S3, locked for 10 years. Every night at 01:40 UTC a second function copies the archive and builds tables from it (DuckDB to Parquet). At 02:00 UTC a third reads the newest tables, builds and checks the pages of Will It Fly? and uploads them to S3 and CloudFront. At 02:20 UTC a fourth runs a test on the same tables and keeps its running counts private until it is done. Every job reports to healthchecks.io, which sends an alert when a night fails or a job stops running." src="docs/img/flow-light.svg">
