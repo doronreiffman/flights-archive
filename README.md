@@ -46,6 +46,8 @@ This project keeps that record. It saves every version of the board, writes down
 
 ## How it works
 
+https://github.com/user-attachments/assets/3357a96d-455c-408c-baf4-3d3f87b3ad20
+
 *The flights in this film are made up, and the model is experimental.*
 
 <picture>
